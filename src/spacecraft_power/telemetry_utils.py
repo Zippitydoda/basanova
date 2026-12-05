@@ -1,0 +1,134 @@
+"""Shared telemetry palettes, span/segment helpers, and safe CSV export utilities."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Sequence
+
+import numpy as np
+import pandas as pd
+
+if TYPE_CHECKING:
+    from .simulation import SimulationResult
+
+ACTIVITY_COLORS: dict[str, str] = {
+    "charging": "#22c55e",
+    "warmup": "#86efac",
+    "slew_slow": "#fdba74",
+    "slew_fast": "#fb923c",
+    "imaging": "#2563eb",
+    "processing": "#9333ea",
+    "downlinking": "#dc2626",
+}
+
+COMPONENT_PALETTE: list[str] = [
+    "#264653",
+    "#2a9d8f",
+    "#e9c46a",
+    "#f4a261",
+    "#e76f51",
+    "#6d597a",
+    "#355070",
+    "#b56576",
+]
+
+COMPARISON_PALETTE: list[str] = [
+    "#2563eb",
+    "#16a34a",
+    "#d97706",
+    "#dc2626",
+    "#7c3aed",
+    "#0891b2",
+    "#db2777",
+    "#4f46e5",
+]
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def find_true_spans(x_vals: np.ndarray, mask: np.ndarray) -> list[tuple[float, float]]:
+    """Return contiguous (x_start, x_end) intervals where mask is True."""
+    spans: list[tuple[float, float]] = []
+    if len(x_vals) < 2 or len(mask) == 0:
+        return spans
+
+    in_span = False
+    x_start = 0.0
+    for idx, flag in enumerate(mask):
+        if flag and not in_span:
+            in_span = True
+            x_start = float(x_vals[idx])
+        elif not flag and in_span:
+            in_span = False
+            spans.append((x_start, float(x_vals[idx])))
+    if in_span:
+        spans.append((x_start, float(x_vals[-1])))
+    return spans
+
+
+def iter_activity_segments(activity_series: Sequence[str]) -> list[tuple[int, int, str]]:
+    """Return contiguous (start_idx, end_idx_exclusive, activity_name) segments."""
+    n = len(activity_series)
+    if n == 0:
+        return []
+
+    segments: list[tuple[int, int, str]] = []
+    seg_start = 0
+    for idx in range(1, n + 1):
+        if idx == n or activity_series[idx] != activity_series[seg_start]:
+            segments.append((seg_start, idx, activity_series[seg_start]))
+            seg_start = idx
+    return segments
+
+
+def sanitize_csv_cell(value: object) -> object:
+    """Neutralize spreadsheet formula triggers (CWE-1236) on string cells only."""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
+
+
+def result_to_dataframe(
+    res: SimulationResult,
+    *,
+    sanitize_strings: bool = True,
+) -> pd.DataFrame:
+    """Build the canonical telemetry DataFrame from a SimulationResult."""
+    activities = (
+        [sanitize_csv_cell(act) for act in res.activity_series]
+        if sanitize_strings
+        else list(res.activity_series)
+    )
+    cols: dict[str, object] = {
+        "time_sec": res.time_sec,
+        "time_min": res.time_min,
+        "orbit_number": res.orbit_number,
+        "activity": activities,
+        "in_eclipse": res.in_eclipse.astype(int),
+        "shadow_factor": res.shadow_factor,
+        "panel_sun_angle_deg": res.panel_sun_angle_deg,
+        "cosine_factor": res.cosine_factor,
+        "solar_power_w": res.solar_power_w,
+        "total_load_w": res.total_load_w,
+        "net_power_w": res.net_power_w,
+        "battery_energy_wh": res.battery_energy_wh,
+        "battery_soc_pct": res.battery_soc_pct,
+    }
+    for comp_name, watts in res.component_power_w.items():
+        cols[f"load_{comp_name}_w"] = watts
+    return pd.DataFrame(cols)
+
+
+def result_to_csv_bytes(res: SimulationResult) -> bytes:
+    """Serialize simulation telemetry to UTF-8 CSV bytes with formula sanitization."""
+    df = result_to_dataframe(res, sanitize_strings=True)
+    return df.to_csv(index=False).encode("utf-8")
+
+
+def export_timeseries_csv(res: SimulationResult, csv_path: str | Path) -> Path:
+    """Write simulation telemetry to a CSV file with formula sanitization."""
+    out = Path(csv_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    df = result_to_dataframe(res, sanitize_strings=True)
+    df.to_csv(out, index=False, encoding="utf-8")
+    return out

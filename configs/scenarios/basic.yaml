@@ -1,0 +1,32 @@
+name: Basic (Hand-Calculation Verification)
+description: >
+  Single circular 500 km equatorial orbit with a strictly constant 50 W load and
+  continuous sun-pointing attitude. Starting at 60% SoC (300 Wh) avoids upper
+  battery saturation so net energy change matches a closed-form hand calculation.
+
+orbit:
+  altitude_km: 500.0
+  inclination_deg: 0.0
+  num_orbits: 1.0
+  start_at: dawn
+  time_step_sec: 2.0
+
+initial_soc_pct: 60.0
+solar_mode: cosine_3d
+normalize_solar_distance: true
+auto_eclipse_heaters: false
+default_activity: charging
+
+# Exactly 50.0 W constant bus load:
+# flight_computer (high = 25 W) + data_processor (low = 20 W) + gps_receiver (low = 3 W) + radio (idle = 2 W) = 50 W
+default_component_modes:
+  flight_computer: high
+  reaction_wheels: off
+  star_tracker: off
+  gps_receiver: low
+  camera: off
+  data_processor: low
+  radio: idle
+  heaters: off
+
+events: []

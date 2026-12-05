@@ -1,0 +1,103 @@
+name: On the Edge (Maximum Sustainable Ops)
+description: >
+  Five-orbit maximum sustainable duty cycle at 500 km: three daytime imaging
+  collections (including a noon pass with steep cosine loss), onboard processing,
+  one daytime downlink, and one extended eclipse downlink per orbit. Skims just
+  above the 30% survival threshold (~31.5% min SoC) while staying barely power
+  positive (~+1.5 Wh/orbit net margin).
+
+orbit:
+  altitude_km: 500.0
+  inclination_deg: 0.0
+  num_orbits: 5.0
+  start_at: dawn
+  time_step_sec: 5.0
+
+initial_soc_pct: 31.5
+solar_mode: cosine_3d
+auto_eclipse_heaters: true
+default_activity: charging
+
+events:
+  # Morning Target #1
+  - orbit: all
+    start_min: 3.0
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to target 1
+  - orbit: all
+    start_min: 4.0
+    duration_min: 6.0
+    activity: imaging
+    label: Imaging 1
+  - orbit: all
+    start_min: 10.0
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to sun
+  - orbit: all
+    start_min: 11.0
+    duration_min: 6.5
+    activity: processing
+    label: Processing 1
+
+  # Subsolar Noon Target #2 (maximum cosine loss on +Z solar panels!)
+  - orbit: all
+    start_min: 23.0
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to target 2
+  - orbit: all
+    start_min: 24.0
+    duration_min: 9.0
+    activity: imaging
+    label: Noon imaging 2
+  - orbit: all
+    start_min: 33.0
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to sun
+  - orbit: all
+    start_min: 34.0
+    duration_min: 6.5
+    activity: processing
+    label: Processing 2
+
+  # Afternoon Downlink #1 + Target #3
+  - orbit: all
+    start_min: 41.0
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to day GS
+  - orbit: all
+    start_min: 42.0
+    duration_min: 6.5
+    activity: downlinking
+    label: Day downlink
+  - orbit: all
+    start_min: 48.5
+    duration_min: 4.5
+    activity: imaging
+    label: Imaging 3
+  - orbit: all
+    start_min: 53.0
+    duration_min: 5.5
+    activity: processing
+    label: Processing 3
+
+  # Extended Eclipse Ground Station Downlink #2
+  - orbit: all
+    start_min: 63.0
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to night GS
+  - orbit: all
+    start_min: 64.0
+    duration_min: 19.0
+    activity: downlinking
+    label: Eclipse downlink
+  - orbit: all
+    start_min: 83.0
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to dawn sun

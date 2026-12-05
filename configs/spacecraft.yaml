@@ -1,0 +1,155 @@
+name: EarthScout-100
+description: >
+  100 kg low-Earth-orbit optical imaging microsatellite with body-fixed solar
+  arrays, 500 Wh Li-ion battery, 3-axis reaction wheel attitude control, optical
+  camera payload, onboard image processor, and X/S-band transceiver.
+mass_kg: 100.0
+
+solar_array:
+  max_power_w: 200.0
+  efficiency: 0.25
+  # Body +Z is the solar array normal vector
+  panel_normal_B: [0.0, 0.0, 1.0]
+
+geometry:
+  # Body +X: optical payload camera boresight (orthogonal to +Z solar array normal)
+  camera_boresight_B: [1.0, 0.0, 0.0]
+  # Body +Y: high-gain downlink antenna boresight (orthogonal to +Z solar array normal)
+  antenna_boresight_B: [0.0, 1.0, 0.0]
+
+battery:
+  capacity_wh: 500.0
+  min_soc_pct: 30.0
+  default_initial_soc_pct: 80.0
+
+components:
+  flight_computer:
+    default_mode: low
+    notes: Never fully off
+    modes:
+      idle: 10.0
+      low: 15.0
+      medium: 20.0
+      high: 25.0
+
+  reaction_wheels:
+    default_mode: low
+    notes: Low holding steady, medium slow slew, high fast slew
+    modes:
+      off: 0.0
+      low: 2.0
+      medium: 20.0
+      high: 40.0
+
+  star_tracker:
+    default_mode: low
+    notes: Tells the spacecraft where it is pointing
+    modes:
+      off: 0.0
+      low: 5.0
+
+  gps_receiver:
+    default_mode: low
+    notes: Tells the spacecraft where it is in 3D space
+    modes:
+      off: 0.0
+      low: 3.0
+
+  camera:
+    default_mode: off
+    notes: Low warming up, high imaging
+    modes:
+      off: 0.0
+      low: 10.0
+      high: 60.0
+
+  data_processor:
+    default_mode: off
+    notes: Runs right after each image
+    modes:
+      off: 0.0
+      low: 20.0
+      medium: 50.0
+      high: 80.0
+
+  radio:
+    default_mode: low
+    notes: Idle standby, low listening, high transmitting
+    modes:
+      idle: 2.0
+      low: 8.0
+      high: 90.0
+
+  heaters:
+    default_mode: off
+    eclipse_mode: low
+    notes: Off in sunlight, automatically on (low = 10 W) in eclipse
+    modes:
+      off: 0.0
+      low: 10.0
+
+activities:
+  charging:
+    description: Arrays pointed directly at the sun; bus in quiet nominal state
+    pointing: sun
+    boresight: panel
+    solar_fraction: 1.0
+    component_modes: {}
+
+  warmup:
+    description: Pre-heating camera optics while keeping arrays pointed at the sun
+    pointing: sun
+    boresight: panel
+    solar_fraction: 1.0
+    component_modes:
+      camera: low
+
+  slew_slow:
+    description: Moderate-rate attitude slew between pointing targets
+    pointing: slew
+    boresight: panel
+    solar_fraction: 0.65
+    component_modes:
+      flight_computer: medium
+      reaction_wheels: medium
+
+  slew_fast:
+    description: Agile high-rate attitude slew between pointing targets
+    pointing: slew
+    boresight: panel
+    solar_fraction: 0.60
+    component_modes:
+      flight_computer: medium
+      reaction_wheels: high
+
+  imaging:
+    description: Whole spacecraft turns to track a ground target and capture imagery
+    pointing: ground_target
+    boresight: camera
+    solar_fraction: 0.45
+    component_modes:
+      flight_computer: high
+      reaction_wheels: low
+      camera: high
+      data_processor: low
+
+  processing:
+    description: Camera off; onboard processor compresses/processes raw imagery while sun-pointing
+    pointing: sun
+    boresight: panel
+    solar_fraction: 1.0
+    component_modes:
+      flight_computer: medium
+      camera: off
+      data_processor: high
+
+  downlinking:
+    description: Antenna tracks ground station while high-power radio transmits data
+    pointing: ground_target
+    boresight: antenna
+    solar_fraction: 0.40
+    component_modes:
+      flight_computer: medium
+      reaction_wheels: low
+      data_processor: low
+      radio: high
