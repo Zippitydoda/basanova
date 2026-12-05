@@ -15,7 +15,12 @@ from plotly.subplots import make_subplots
 from plotly.utils import PlotlyJSONEncoder
 
 from .simulation import SimulationResult
-from .telemetry_utils import ACTIVITY_COLORS, iter_activity_segments
+from .telemetry_utils import (
+    ACTIVITY_COLORS,
+    display_activity_label,
+    display_activity_series,
+    iter_activity_segments,
+)
 
 VIZ_ACTIVITY_COLORS = ACTIVITY_COLORS
 _PLOTLY_JS_CACHE: str | None = None
@@ -205,7 +210,7 @@ def _orbit_activity_traces(result: SimulationResult) -> list[go.Scatter3d]:
         return []
 
     grouped: dict[str, dict[str, list]] = {}
-    for seg_start, seg_end, act in iter_activity_segments(result.activity_series):
+    for seg_start, seg_end, act in iter_activity_segments(display_activity_series(result)):
         end_i = min(seg_end + 1, n)  # overlap 1 vertex so segments connect seamlessly
         bucket = grouped.setdefault(
             act,
@@ -319,8 +324,8 @@ def _dynamic_spacecraft_traces_at(
     [2] Active boresight / target line-of-sight beam (cyan/red/green)
     """
     r_km = result.r_BN_N_m[idx] / 1000.0
-    act = result.activity_series[idx]
     in_ecl = bool(result.in_eclipse[idx])
+    act = display_activity_label(result.activity_series[idx], in_ecl)
     soc = float(result.battery_soc_pct[idx])
     p_sol = float(result.solar_power_w[idx])
     p_load = float(result.total_load_w[idx])
@@ -401,8 +406,9 @@ def _hud_annotation_at(result: SimulationResult, idx: int) -> dict:
     """High-contrast live telemetry HUD pinned to the top-right corner of the 3D scene."""
     t_min = float(result.time_min[idx])
     orb = float(result.orbit_number[idx]) + 1.0
-    state_str = "🌑 ECLIPSE" if bool(result.in_eclipse[idx]) else "☀️ SUNLIGHT"
-    act_str = result.activity_series[idx].upper()
+    in_ecl = bool(result.in_eclipse[idx])
+    state_str = "🌑 ECLIPSE" if in_ecl else "☀️ SUNLIGHT"
+    act_str = display_activity_label(result.activity_series[idx], in_ecl).upper()
     tilt = float(result.panel_sun_angle_deg[idx])
     cos_f = float(result.cosine_factor[idx])
     sol = float(result.solar_power_w[idx])
@@ -654,7 +660,7 @@ def build_2d_ground_track_figure(result: SimulationResult, step_idx: int = 0) ->
         col=1,
     )
 
-    colors_pts = [VIZ_ACTIVITY_COLORS.get(a, "#64748b") for a in result.activity_series]
+    colors_pts = [VIZ_ACTIVITY_COLORS.get(a, "#64748b") for a in display_activity_series(result)]
     fig.add_trace(
         go.Scatter(
             x=r_km[:, 0],
@@ -787,8 +793,8 @@ def build_realtime_visualizer_html(
     frames_payload: list[dict[str, object]] = []
     for idx in indices:
         r_km = result.r_BN_N_m[idx] / 1000.0
-        act = str(result.activity_series[idx])
         in_ecl = bool(result.in_eclipse[idx])
+        act = display_activity_label(str(result.activity_series[idx]), in_ecl)
         soc = float(result.battery_soc_pct[idx])
         p_sol = float(result.solar_power_w[idx])
         p_load = float(result.total_load_w[idx])

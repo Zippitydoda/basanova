@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 ACTIVITY_COLORS: dict[str, str] = {
     "charging": "#22c55e",
+    "eclipse standby": "#94a3b8",
     "warmup": "#86efac",
     "slew_slow": "#fdba74",
     "slew_fast": "#fb923c",
@@ -79,6 +80,21 @@ def iter_activity_segments(activity_series: Sequence[str]) -> list[tuple[int, in
             segments.append((seg_start, idx, activity_series[seg_start]))
             seg_start = idx
     return segments
+
+
+def display_activity_label(activity: str, in_eclipse: bool) -> str:
+    """Return user-facing activity label, replacing 'charging' with 'eclipse standby' in shadow."""
+    if in_eclipse and activity == "charging":
+        return "eclipse standby"
+    return activity
+
+
+def display_activity_series(res: SimulationResult) -> list[str]:
+    """Return per-timestep user-facing activity labels accounting for eclipse state."""
+    return [
+        display_activity_label(act, bool(ecl))
+        for act, ecl in zip(res.activity_series, res.in_eclipse)
+    ]
 
 
 def sanitize_csv_cell(value: object) -> object:

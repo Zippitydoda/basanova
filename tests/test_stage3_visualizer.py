@@ -9,10 +9,12 @@ from streamlit.testing.v1 import AppTest
 
 from spacecraft_power.cli import main as cli_main
 from spacecraft_power.models import load_scenario, load_spacecraft
+from spacecraft_power.plotly_charts import build_telemetry_figure
 from spacecraft_power.simulation import run_simulation
 from spacecraft_power.visualizer import (
     build_2d_ground_track_figure,
     build_3d_orbit_visualizer,
+    build_realtime_visualizer_html,
     save_3d_visualizer_html,
 )
 
@@ -98,3 +100,47 @@ def test_streamlit_stage3_visualizer_and_vizard_button():
     viz_buttons[0].click().run()
     assert not at.exception
     assert len(at.session_state["vizard_bin_bytes"]) > 10_000
+
+
+def test_eclipse_standby_label_in_visualizer_and_charts():
+    sc = load_spacecraft(SPACECRAFT_YAML)
+    easy = load_scenario(SCENARIOS_DIR / "easy.yaml")
+    res = run_simulation(sc, easy, num_orbits=1.0)
+
+    sun_idx = next(
+        i for i, (act, ecl) in enumerate(zip(res.activity_series, res.in_eclipse))
+        if act == "charging" and not ecl
+    )
+    ecl_idx = next(
+        i for i, (act, ecl) in enumerate(zip(res.activity_series, res.in_eclipse))
+        if act == "charging" and ecl
+    )
+
+    fig_sun = build_3d_orbit_visualizer(res, step_idx=sun_idx, animate=False)
+    assert "CHARGING" in fig_sun.data[-3].text[0]
+    assert "CHARGING" in fig_sun.layout.annotations[0].text
+
+    fig_ecl = build_3d_orbit_visualizer(res, step_idx=ecl_idx, animate=False)
+    marker_text = fig_ecl.data[-3].text[0]
+    hud_text = fig_ecl.layout.annotations[0].text
+    assert "ECLIPSE STANDBY" in marker_text
+    assert "CHARGING" not in marker_text
+    assert "ECLIPSE STANDBY" in hud_text
+    assert "CHARGING" not in hud_text
+    assert any(trace.name == "Orbit: eclipse standby" for trace in fig_ecl.data)
+
+    html_doc = build_realtime_visualizer_html(res, include_plotlyjs=False)
+    assert '"act":"eclipse standby"' in html_doc
+
+    fig_tel = build_telemetry_figure(res)
+    assert any(trace.name == "Act: eclipse standby" for trace in fig_tel.data)
+
+    edge = load_scenario(SCENARIOS_DIR / "on_the_edge.yaml")
+    res_edge = run_simulation(sc, edge, num_orbits=1.0)
+    dl_idx = next(
+        i for i, (act, ecl) in enumerate(zip(res_edge.activity_series, res_edge.in_eclipse))
+        if act == "downlinking" and ecl
+    )
+    fig_dl = build_3d_orbit_visualizer(res_edge, step_idx=dl_idx, animate=False)
+    assert "DOWNLINKING" in fig_dl.data[-3].text[0]
+    assert "ECLIPSE STANDBY" not in fig_dl.data[-3].text[0]

@@ -11,6 +11,7 @@ from .telemetry_utils import (
     ACTIVITY_COLORS,
     COMPARISON_PALETTE,
     COMPONENT_PALETTE,
+    display_activity_series,
     find_true_spans,
     iter_activity_segments,
 )
@@ -73,12 +74,14 @@ def build_telemetry_figure(
         col=1,
     )
 
+    display_acts = display_activity_series(result)
+
     # Row 1: Battery SoC + stored Wh customdata
     fig.add_trace(
         go.Scatter(
             x=x,
             y=result.battery_soc_pct,
-            customdata=np.column_stack((result.battery_energy_wh, result.activity_series)),
+            customdata=np.column_stack((result.battery_energy_wh, display_acts)),
             mode="lines",
             name="Battery SoC (%)",
             line={"color": "#0f172a", "width": 2.6},
@@ -195,7 +198,7 @@ def build_telemetry_figure(
 
     seen_acts: set[str] = set()
     if len(x) > 1:
-        for seg_start, seg_end, act in iter_activity_segments(result.activity_series):
+        for seg_start, seg_end, act in iter_activity_segments(display_acts):
             x0 = float(x[seg_start])
             x1 = float(x[min(seg_end, len(x) - 1)])
             col = ACTIVITY_COLORS.get(act, "#64748b")

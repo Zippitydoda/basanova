@@ -14,6 +14,7 @@ from .telemetry_utils import (
     ACTIVITY_COLORS,
     COMPARISON_PALETTE,
     COMPONENT_PALETTE,
+    display_activity_series,
     find_true_spans,
     iter_activity_segments,
 )
@@ -211,7 +212,7 @@ def plot_simulation_result(
     # Colored activity bar along the top strip [100..120] of Panel 4
     seen_acts: set[str] = set()
     if len(t_min) > 1:
-        for seg_start, seg_end, act in iter_activity_segments(result.activity_series):
+        for seg_start, seg_end, act in iter_activity_segments(display_activity_series(result)):
             t0 = float(t_min[seg_start])
             t1 = float(t_min[min(seg_end, len(t_min) - 1)])
             col = ACTIVITY_COLORS.get(act, "#64748b")
