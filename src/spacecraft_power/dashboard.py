@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
@@ -52,6 +53,57 @@ ORBIT_TYPE_PRESETS: dict[str, tuple[float, float]] = {
 }
 
 
+@dataclass(frozen=True)
+class OrbitSidebarSettings:
+    """Orbit parameters selected in the dashboard sidebar."""
+
+    altitude_km: float
+    inclination_deg: float
+    raan_deg: float
+    num_orbits: float
+    start_at: str
+    time_step_sec: float
+
+
+@dataclass(frozen=True)
+class SimModeSettings:
+    """Solar, thermal, slew, and fault-handling modes selected in the sidebar."""
+
+    solar_mode: str
+    auto_heaters: bool
+    halt_on_breach: bool
+    auto_slew: bool
+
+
+@dataclass(frozen=True)
+class BusSizingSettings:
+    """Solar array and battery sizing parameters selected in the sidebar."""
+
+    max_solar_w: float
+    battery_wh: float
+    initial_soc: float
+    min_soc_limit: float
+
+
+@dataclass(frozen=True)
+class SidebarConfig:
+    """Grouped sidebar selections for the active simulation."""
+
+    selected_preset: str
+    orbit: OrbitSidebarSettings
+    modes: SimModeSettings
+    bus: BusSizingSettings
+
+
+@dataclass(frozen=True)
+class OrbitSummaryInfo:
+    """Derived orbital period and sunlight/eclipse durations in minutes."""
+
+    period_min: float
+    sun_min: float
+    ecl_min: float
+
+
 @st.cache_data(show_spinner=False)
 def _cached_load_spacecraft(path_str: str) -> SpacecraftConfig:
     return load_spacecraft(path_str)
@@ -85,7 +137,8 @@ def _cached_verify(spacecraft_cfg: SpacecraftConfig, scenario_cfg: ScenarioConfi
     show_spinner=False,
     hash_funcs={SimulationResult: lambda _: ""},
 )
-def _cached_realtime_viz_html(result: SimulationResult, sim_key: str) -> str:
+def _cached_realtime_viz_html(result: SimulationResult, sim_key: str) -> str:  # pylint: disable=unused-argument
+    # `sim_key` is intentionally hashed by @st.cache_data while `result` is ignored.
     return build_realtime_visualizer_html(result, include_plotlyjs=True)
 
 
@@ -144,181 +197,149 @@ def _on_orbit_type_change() -> None:
         st.session_state.raan_deg = raan
 
 
-def _render_sidebar(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> dict[str, object]:
+def _render_sidebar_preset_controls(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> str:
+    preset_labels = {k: k.replace("_", " ").title() for k in presets}
+    selected_preset = st.selectbox(
+        "Scenario Preset",
+        options=list(presets.keys()),
+        index=list(presets.keys()).index(st.session_state.active_preset),
+        format_func=lambda k: preset_labels[k],
+    )
+    col_reset1, col_reset2 = st.columns(2)
+    if selected_preset != st.session_state.active_preset:
+        _load_preset_into_state(selected_preset, presets[selected_preset], base_sc)
+        st.rerun()
+
+    if col_reset1.button("Reset Preset", width="stretch"):
+        _load_preset_into_state(selected_preset, presets[selected_preset], base_sc)
+        st.rerun()
+
+    if col_reset2.button(
+        "Quiet Orbit",
+        width="stretch",
+        help="Clear all activities to test pure sun-pointing recovery",
+    ):
+        st.session_state.events_df = events_to_dataframe([])
+        st.rerun()
+    return selected_preset
+
+
+def _render_orbit_sidebar_controls() -> OrbitSidebarSettings:
+    st.subheader("Orbit & Geometry")
+    altitude_km = st.slider("Orbit Altitude (km)", 200.0, 2000.0, step=25.0, key="altitude_km")
+    st.selectbox(
+        "Orbit Plane Preset (Stage 3)",
+        options=["equatorial", "iss", "polar_noon", "sso_dawn_dusk", "custom"],
+        format_func=lambda k: {
+            "equatorial": "Equatorial (i=0°)",
+            "iss": "Mid-Inclination ISS (i=51.6°)",
+            "polar_noon": "Polar Noon-Midnight (i=90°, Ω=0°)",
+            "sso_dawn_dusk": "Sun-Sync Dawn-Dusk (i=97.4°, Ω=90°)",
+            "custom": "Custom Inclination / RAAN",
+        }[k],
+        key="orbit_type",
+        on_change=_on_orbit_type_change,
+    )
+    inc_cols = st.columns(2)
+    inclination_deg = inc_cols[0].slider("Inclination i (°)", 0.0, 110.0, step=0.5, key="inclination_deg")
+    raan_deg = inc_cols[1].slider("RAAN Ω (°)", 0.0, 180.0, step=5.0, key="raan_deg")
+    num_orbits = st.slider("Number of Orbits", 1.0, 12.0, step=1.0, key="num_orbits")
+    time_cols = st.columns(2)
+    start_at = time_cols[0].selectbox(
+        "Orbit Start",
+        options=["dawn", "noon"],
+        format_func=lambda s: "Dawn (Sunrise)" if s == "dawn" else "Subsolar Noon",
+        key="start_at",
+    )
+    time_step_sec = time_cols[1].selectbox("Step Size (s)", options=[2.0, 5.0, 10.0, 15.0], key="time_step_sec")
+    return OrbitSidebarSettings(
+        altitude_km=float(altitude_km),
+        inclination_deg=float(inclination_deg),
+        raan_deg=float(raan_deg),
+        num_orbits=float(num_orbits),
+        start_at=str(start_at),
+        time_step_sec=float(time_step_sec),
+    )
+
+
+def _render_mode_sidebar_controls() -> SimModeSettings:
+    solar_mode = st.selectbox(
+        "Off-Sun Solar Array Model",
+        options=["cosine_3d", "fixed_fraction", "zero_off_sun"],
+        format_func=lambda m: {
+            "cosine_3d": "3D Cosine Loss (Basilisk Attitude)",
+            "fixed_fraction": "Fixed Fraction per Activity",
+            "zero_off_sun": "Zero Power When Off-Sun (Worst Case)",
+        }[m],
+        key="solar_mode",
+    )
+    auto_heaters = st.checkbox(
+        "Auto-enable Heaters in Eclipse (10 W)",
+        key="auto_heaters",
+    )
+    halt_on_breach = st.checkbox(
+        "Shut Down Bus Below Safe Limit (Dead Mode)",
+        key="halt_on_breach",
+        help="Disconnect solar array and zero all loads once SoC crosses below minimum limit",
+    )
+    auto_slew = st.checkbox(
+        "Auto-Insert Transition Slews (1 min)",
+        key="auto_slew",
+        help="Automatically insert 1-minute slews in free schedule gaps whenever pointing changes",
+    )
+    return SimModeSettings(
+        solar_mode=str(solar_mode),
+        auto_heaters=bool(auto_heaters),
+        halt_on_breach=bool(halt_on_breach),
+        auto_slew=bool(auto_slew),
+    )
+
+
+def _render_bus_sidebar_controls() -> BusSizingSettings:
+    st.subheader("Solar Array & Battery Sizing")
+    max_solar_w = st.slider("Solar Array Max Power (W)", 50.0, 600.0, step=10.0, key="max_solar_w")
+    battery_wh = st.slider("Battery Capacity (Wh)", 100.0, 1500.0, step=25.0, key="battery_wh")
+    initial_soc = st.slider("Initial Battery SoC (%)", 5.0, 100.0, step=0.5, key="initial_soc")
+    min_soc_limit = st.slider("Min Safe SoC Limit (%)", 5.0, 60.0, step=5.0, key="min_soc_limit")
+    return BusSizingSettings(
+        max_solar_w=float(max_solar_w),
+        battery_wh=float(battery_wh),
+        initial_soc=float(initial_soc),
+        min_soc_limit=float(min_soc_limit),
+    )
+
+
+def _render_sidebar(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> SidebarConfig:
     with st.sidebar:
         st.title("🛰️ EPS Controls")
         st.caption("Basilisk Astrodynamics Power Simulator")
-
-        preset_labels = {k: k.replace("_", " ").title() for k in presets}
-        selected_preset = st.selectbox(
-            "Scenario Preset",
-            options=list(presets.keys()),
-            index=list(presets.keys()).index(st.session_state.active_preset),
-            format_func=lambda k: preset_labels[k],
-        )
-        col_reset1, col_reset2 = st.columns(2)
-        if selected_preset != st.session_state.active_preset:
-            _load_preset_into_state(selected_preset, presets[selected_preset], base_sc)
-            st.rerun()
-
-        if col_reset1.button("Reset Preset", width="stretch"):
-            _load_preset_into_state(selected_preset, presets[selected_preset], base_sc)
-            st.rerun()
-
-        if col_reset2.button(
-            "Quiet Orbit",
-            width="stretch",
-            help="Clear all activities to test pure sun-pointing recovery",
-        ):
-            st.session_state.events_df = events_to_dataframe([])
-            st.rerun()
-
+        selected_preset = _render_sidebar_preset_controls(base_sc, presets)
         st.divider()
-        st.subheader("Orbit & Geometry")
-        altitude_km = st.slider(
-            "Orbit Altitude (km)",
-            min_value=200.0,
-            max_value=2000.0,
-            step=25.0,
-            key="altitude_km",
-        )
-
-        st.selectbox(
-            "Orbit Plane Preset (Stage 3)",
-            options=["equatorial", "iss", "polar_noon", "sso_dawn_dusk", "custom"],
-            format_func=lambda k: {
-                "equatorial": "Equatorial (i=0°)",
-                "iss": "Mid-Inclination ISS (i=51.6°)",
-                "polar_noon": "Polar Noon-Midnight (i=90°, Ω=0°)",
-                "sso_dawn_dusk": "Sun-Sync Dawn-Dusk (i=97.4°, Ω=90°)",
-                "custom": "Custom Inclination / RAAN",
-            }[k],
-            key="orbit_type",
-            on_change=_on_orbit_type_change,
-        )
-        inc_col1, inc_col2 = st.columns(2)
-        inclination_deg = inc_col1.slider(
-            "Inclination i (°)",
-            min_value=0.0,
-            max_value=110.0,
-            step=0.5,
-            key="inclination_deg",
-        )
-        raan_deg = inc_col2.slider(
-            "RAAN Ω (°)",
-            min_value=0.0,
-            max_value=180.0,
-            step=5.0,
-            key="raan_deg",
-        )
-
-        num_orbits = st.slider(
-            "Number of Orbits",
-            min_value=1.0,
-            max_value=12.0,
-            step=1.0,
-            key="num_orbits",
-        )
-        solar_mode = st.selectbox(
-            "Off-Sun Solar Array Model",
-            options=["cosine_3d", "fixed_fraction", "zero_off_sun"],
-            format_func=lambda m: {
-                "cosine_3d": "3D Cosine Loss (Basilisk Attitude)",
-                "fixed_fraction": "Fixed Fraction per Activity",
-                "zero_off_sun": "Zero Power When Off-Sun (Worst Case)",
-            }[m],
-            key="solar_mode",
-        )
-
-        c1, c2 = st.columns(2)
-        start_at = c1.selectbox(
-            "Orbit Start",
-            options=["dawn", "noon"],
-            format_func=lambda s: "Dawn (Sunrise)" if s == "dawn" else "Subsolar Noon",
-            key="start_at",
-        )
-        time_step_sec = c2.selectbox(
-            "Step Size (s)",
-            options=[2.0, 5.0, 10.0, 15.0],
-            key="time_step_sec",
-        )
-        auto_heaters = st.checkbox(
-            "Auto-enable Heaters in Eclipse (10 W)",
-            key="auto_heaters",
-        )
-        halt_on_breach = st.checkbox(
-            "Shut Down Bus Below Safe Limit (Dead Mode)",
-            key="halt_on_breach",
-            help="Disconnect solar array and zero all loads once SoC crosses below minimum limit",
-        )
-        auto_slew = st.checkbox(
-            "Auto-Insert Transition Slews (1 min)",
-            key="auto_slew",
-            help="Automatically insert 1-minute slews in free schedule gaps whenever pointing changes",
-        )
-
+        orbit_cfg = _render_orbit_sidebar_controls()
+        mode_cfg = _render_mode_sidebar_controls()
         st.divider()
-        st.subheader("Solar Array & Battery Sizing")
-        max_solar_w = st.slider(
-            "Solar Array Max Power (W)",
-            min_value=50.0,
-            max_value=600.0,
-            step=10.0,
-            key="max_solar_w",
-        )
-        battery_wh = st.slider(
-            "Battery Capacity (Wh)",
-            min_value=100.0,
-            max_value=1500.0,
-            step=25.0,
-            key="battery_wh",
-        )
-        initial_soc = st.slider(
-            "Initial Battery SoC (%)",
-            min_value=5.0,
-            max_value=100.0,
-            step=0.5,
-            key="initial_soc",
-        )
-        min_soc_limit = st.slider(
-            "Min Safe SoC Limit (%)",
-            min_value=5.0,
-            max_value=60.0,
-            step=5.0,
-            key="min_soc_limit",
-        )
+        bus_cfg = _render_bus_sidebar_controls()
 
-    return {
-        "selected_preset": selected_preset,
-        "altitude_km": altitude_km,
-        "inclination_deg": inclination_deg,
-        "raan_deg": raan_deg,
-        "num_orbits": num_orbits,
-        "solar_mode": solar_mode,
-        "start_at": start_at,
-        "time_step_sec": time_step_sec,
-        "auto_heaters": auto_heaters,
-        "halt_on_breach": halt_on_breach,
-        "auto_slew": auto_slew,
-        "max_solar_w": max_solar_w,
-        "battery_wh": battery_wh,
-        "initial_soc": initial_soc,
-        "min_soc_limit": min_soc_limit,
-    }
+    return SidebarConfig(
+        selected_preset=selected_preset,
+        orbit=orbit_cfg,
+        modes=mode_cfg,
+        bus=bus_cfg,
+    )
 
 
-def _render_kpis_and_pin_bar(
-    result: SimulationResult,
-    active_scen: ScenarioConfig,
-    cfg: dict[str, object],
-) -> None:
+def _render_kpis(result: SimulationResult, active_scen: ScenarioConfig) -> None:
     s = result.summary
     st.title(f"Spacecraft Power & Orbit Mission Studio — {active_scen.name}")
+    margin_per_orb = s.net_energy_generated_minus_load_wh / s.num_orbits
     if s.healthy:
         ppos_note = (
-            f"Power Positive ({s.net_energy_generated_minus_load_wh / s.num_orbits:+.2f} Wh/orbit)"
+            f"Power Positive ({margin_per_orb:+.2f} Wh/orbit)"
             if s.power_positive
-            else f"Net Energy Deficit ({s.net_energy_generated_minus_load_wh / s.num_orbits:+.2f} Wh/orbit — survives window, but will eventually drain over more orbits)"
+            else (
+                f"Net Energy Deficit ({margin_per_orb:+.2f} Wh/orbit — "
+                "survives window, but will eventually drain over more orbits)"
+            )
         )
         st.success(
             f"**BATTERY HEALTHY (PASS)** — Lowest SoC reached: **{s.min_soc_pct:.2f}%** "
@@ -335,63 +356,60 @@ def _render_kpis_and_pin_bar(
             f"{breach_txt}, reaching a minimum of **{s.min_soc_pct:.2f}%**."
         )
 
-    m1, m2, m3, m4, m5, m6 = st.columns(6)
-    m1.metric(
+    cols = st.columns(6)
+    cols[0].metric(
         "Verdict",
         "HEALTHY" if s.healthy else "DEAD",
         delta="Power +" if s.power_positive else "Deficit",
         delta_color="normal" if s.power_positive else "inverse",
     )
-    m2.metric(
+    cols[1].metric(
         "Lowest SoC",
         f"{s.min_soc_pct:.2f}%",
         delta=f"{s.min_soc_pct - s.min_soc_limit_pct:+.2f}% vs limit",
     )
-    m3.metric(
+    cols[2].metric(
         "Final SoC",
         f"{s.final_soc_pct:.2f}%",
         delta=f"{s.net_soc_change_pct:+.2f}% vs start",
     )
-    m4.metric(
+    cols[3].metric(
         "Solar Generated",
         f"{s.total_energy_generated_wh:.1f} Wh",
         delta=f"avg {s.avg_solar_power_w:.1f} W",
         delta_color="off",
     )
-    m5.metric(
+    cols[4].metric(
         "Total Bus Load",
         f"{s.total_energy_consumed_wh:.1f} Wh",
         delta=f"avg {s.avg_load_power_w:.1f} W",
         delta_color="off",
     )
-    m6.metric(
+    cols[5].metric(
         "Margin / Orbit",
-        f"{s.net_energy_generated_minus_load_wh / s.num_orbits:+.2f} Wh",
+        f"{margin_per_orb:+.2f} Wh",
         delta=f"{s.net_energy_generated_minus_load_wh:+.1f} Wh total",
     )
 
-    selected_preset = str(cfg["selected_preset"])
-    altitude_km = float(cfg["altitude_km"])
-    inclination_deg = float(cfg["inclination_deg"])
-    max_solar_w = float(cfg["max_solar_w"])
-    battery_wh = float(cfg["battery_wh"])
-    solar_mode = str(cfg["solar_mode"])
 
+def _render_pin_bar(result: SimulationResult, cfg: SidebarConfig) -> None:
     default_pin_label = (
-        f"{selected_preset.replace('_', ' ').title()} | {altitude_km:.0f}km i={inclination_deg:.0f}° | "
-        f"{max_solar_w:.0f}W/{battery_wh:.0f}Wh | {solar_mode}"
+        f"{cfg.selected_preset.replace('_', ' ').title()} | "
+        f"{cfg.orbit.altitude_km:.0f}km i={cfg.orbit.inclination_deg:.0f}° | "
+        f"{cfg.bus.max_solar_w:.0f}W/{cfg.bus.battery_wh:.0f}Wh | {cfg.modes.solar_mode}"
     )
-    pin_col1, pin_col2, pin_col3 = st.columns([3.2, 1.3, 1.0])
-    run_label = pin_col1.text_input(
+    pin_cols = st.columns([3.2, 1.3, 1.0])
+    run_label = pin_cols[0].text_input(
         "Run Label for Comparison",
         value=default_pin_label,
         label_visibility="collapsed",
         placeholder="Name this run to compare...",
     )
-    if pin_col2.button("📌 Save Run to Comparison", width="stretch", type="primary"):
+    if pin_cols[1].button("📌 Save Run to Comparison", width="stretch", type="primary"):
         if len(st.session_state.pinned_runs) >= MAX_PINNED_RUNS:
             st.warning(
-                f"Comparison list reached the {MAX_PINNED_RUNS}-run limit. Clear or remove runs before saving more."
+                f"Comparison list reached the {MAX_PINNED_RUNS}-run limit. "
+                "Clear or remove runs before saving more."
             )
         else:
             existing_names = {lbl for lbl, _ in st.session_state.pinned_runs}
@@ -402,17 +420,16 @@ def _render_kpis_and_pin_bar(
                 suffix += 1
             st.session_state.pinned_runs.append((final_lbl, result))
             st.toast(f"Saved '{final_lbl}' to Compare Runs tab!")
-    pin_col3.info(f"Pinned Runs: **{len(st.session_state.pinned_runs)}/{MAX_PINNED_RUNS}**")
+    pin_cols[2].info(f"Pinned Runs: **{len(st.session_state.pinned_runs)}/{MAX_PINNED_RUNS}**")
 
 
 def _render_viz_tab(
     result: SimulationResult,
     active_sc: SpacecraftConfig,
     active_scen: ScenarioConfig,
-    sim_key: str,
-    selected_preset: str,
-    altitude_km: float,
+    cfg: SidebarConfig,
 ) -> None:
+    sim_key = repr((active_sc, active_scen))
     # Invalidate stale export blobs whenever the simulation configuration changes
     if st.session_state.get("viz_html_key") != sim_key:
         st.session_state.pop("viz_html_bytes", None)
@@ -422,13 +439,15 @@ def _render_viz_tab(
     viz_html = _cached_realtime_viz_html(result, sim_key)
     components.html(viz_html, height=1260, scrolling=False)
 
-    exp_c1, exp_c2 = st.columns(2)
-    if exp_c1.button("🌐 Prepare Standalone 3D Visualizer (.html)", width="stretch"):
+    exp_cols = st.columns(2)
+    if exp_cols[0].button("🌐 Prepare Standalone 3D Visualizer (.html)", width="stretch"):
         st.session_state.viz_html_bytes = viz_html.encode("utf-8")
-        st.session_state.viz_html_name = f"{selected_preset}_{altitude_km:.0f}km_3d_orbit.html"
+        st.session_state.viz_html_name = (
+            f"{cfg.selected_preset}_{cfg.orbit.altitude_km:.0f}km_3d_orbit.html"
+        )
         st.session_state.viz_html_key = sim_key
     if "viz_html_bytes" in st.session_state:
-        exp_c1.download_button(
+        exp_cols[0].download_button(
             f"⬇️ Download {st.session_state.viz_html_name}",
             data=st.session_state.viz_html_bytes,
             file_name=st.session_state.viz_html_name,
@@ -436,15 +455,17 @@ def _render_viz_tab(
             width="stretch",
         )
 
-    if exp_c2.button("🎬 Generate Basilisk Vizard Binary (.bin)", width="stretch"):
+    if exp_cols[1].button("🎬 Generate Basilisk Vizard Binary (.bin)", width="stretch"):
         with tempfile.TemporaryDirectory() as tmpdir:
-            bin_path = Path(tmpdir) / f"{selected_preset}_vizard.bin"
+            bin_path = Path(tmpdir) / f"{cfg.selected_preset}_vizard.bin"
             run_simulation(active_sc, active_scen, vizard_save_path=bin_path)
             st.session_state.vizard_bin_bytes = bin_path.read_bytes()
-            st.session_state.vizard_bin_name = f"{selected_preset}_{altitude_km:.0f}km_vizard.bin"
+            st.session_state.vizard_bin_name = (
+                f"{cfg.selected_preset}_{cfg.orbit.altitude_km:.0f}km_vizard.bin"
+            )
             st.session_state.vizard_bin_key = sim_key
     if "vizard_bin_bytes" in st.session_state:
-        exp_c2.download_button(
+        exp_cols[1].download_button(
             f"⬇️ Download {st.session_state.vizard_bin_name}",
             data=st.session_state.vizard_bin_bytes,
             file_name=st.session_state.vizard_bin_name,
@@ -453,22 +474,20 @@ def _render_viz_tab(
         )
 
 
-def _render_telemetry_tab(
-    result: SimulationResult,
-    selected_preset: str,
-    altitude_km: float,
-) -> None:
-    ctrl_c1, ctrl_c2 = st.columns([3, 1])
-    x_mode = ctrl_c1.radio(
+def _render_telemetry_tab(result: SimulationResult, cfg: SidebarConfig) -> None:
+    ctrl_cols = st.columns([3, 1])
+    x_mode = ctrl_cols[0].radio(
         "Horizontal Axis",
         options=["minutes", "orbits"],
-        format_func=lambda v: "Mission Elapsed Time (minutes)" if v == "minutes" else "Orbit Number",
+        format_func=lambda v: (
+            "Mission Elapsed Time (minutes)" if v == "minutes" else "Orbit Number"
+        ),
         horizontal=True,
     )
-    ctrl_c2.download_button(
+    ctrl_cols[1].download_button(
         "⬇️ Download Telemetry CSV",
         data=result_to_csv_bytes(result),
-        file_name=f"{selected_preset}_{altitude_km:.0f}km_telemetry.csv",
+        file_name=f"{cfg.selected_preset}_{cfg.orbit.altitude_km:.0f}km_telemetry.csv",
         mime="text/csv",
         width="stretch",
     )
@@ -483,16 +502,13 @@ def _render_telemetry_tab(
 def _render_editor_tab(
     active_sc: SpacecraftConfig,
     active_scen: ScenarioConfig,
-    selected_preset: str,
-    altitude_km: float,
-    period_min: float,
-    sun_min: float,
-    ecl_min: float,
+    cfg: SidebarConfig,
+    orbit_info: OrbitSummaryInfo,
 ) -> None:
     st.markdown(
-        f"**Orbit Reference at {altitude_km:.0f} km**: Period = **`{period_min:.2f} min`** "
-        f"| Sunlit Window = **`{sun_min:.1f} min/orb`** "
-        f"| Eclipse Window = **`{ecl_min:.1f} min/orb`**"
+        f"**Orbit Reference at {cfg.orbit.altitude_km:.0f} km**: Period = **`{orbit_info.period_min:.2f} min`** "
+        f"| Sunlit Window = **`{orbit_info.sun_min:.1f} min/orb`** "
+        f"| Eclipse Window = **`{orbit_info.ecl_min:.1f} min/orb`**"
     )
     st.caption(
         "Add, edit, or delete scheduled activities below, then click **Apply Schedule & Component Edits** "
@@ -503,13 +519,12 @@ def _render_editor_tab(
     if slew_warnings:
         warn_lines = "\n".join(f"- {w}" for w in slew_warnings)
         st.warning(
-            "**Missing Transition Slews Detected** (or enable *Auto-Insert Transition Slews* in the sidebar):\n"
-            + warn_lines
+            "**Missing Transition Slews Detected** "
+            "(or enable *Auto-Insert Transition Slews* in the sidebar):\n" + warn_lines
         )
 
     with st.form("schedule_and_components_form"):
         st.subheader("1. Mission Activity Schedule")
-        activity_options = list(active_sc.activities.keys())
         edited_events_df = st.data_editor(
             st.session_state.events_df,
             num_rows="dynamic",
@@ -539,7 +554,7 @@ def _render_editor_tab(
                 ),
                 "activity": st.column_config.SelectboxColumn(
                     "Activity",
-                    options=activity_options,
+                    options=list(active_sc.activities.keys()),
                     default="imaging",
                     required=True,
                 ),
@@ -571,29 +586,27 @@ def _render_editor_tab(
             },
         )
 
-        submitted = st.form_submit_button("🚀 Apply Schedule & Component Edits", type="primary")
-        if submitted:
+        if st.form_submit_button("🚀 Apply Schedule & Component Edits", type="primary"):
             st.session_state.events_df = edited_events_df
             st.session_state.comp_df = edited_comp_df
             st.rerun()
 
-    yaml_str = scenario_to_yaml_string(active_scen)
     st.download_button(
         "💾 Export Modified Scenario as YAML",
-        data=yaml_str.encode("utf-8"),
-        file_name=f"{selected_preset}_custom.yaml",
+        data=scenario_to_yaml_string(active_scen).encode("utf-8"),
+        file_name=f"{cfg.selected_preset}_custom.yaml",
         mime="text/yaml",
     )
 
 
-def _render_compare_tab(
+def _render_compare_action_buttons(
     base_sc: SpacecraftConfig,
     active_sc: SpacecraftConfig,
     active_scen: ScenarioConfig,
     presets: dict[str, Path],
 ) -> None:
-    btn_c1, btn_c2, btn_c3 = st.columns(3)
-    if btn_c1.button("📚 Load All 4 Starter Scenarios", width="stretch"):
+    btn_cols = st.columns(3)
+    if btn_cols[0].button("📚 Load All 4 Starter Scenarios", width="stretch"):
         st.session_state.pinned_runs = []
         for p_path in presets.values():
             p_scen = _cached_load_scenario(str(p_path))
@@ -601,7 +614,7 @@ def _render_compare_tab(
             st.session_state.pinned_runs.append((p_scen.name, p_res))
         st.rerun()
 
-    if btn_c2.button("☀️ Compare All 3 Solar Models (Current Setup)", width="stretch"):
+    if btn_cols[1].button("☀️ Compare All 3 Solar Models (Current Setup)", width="stretch"):
         for m_key, m_title in [
             ("cosine_3d", "3D Cosine Loss"),
             ("fixed_fraction", "Fixed Fraction"),
@@ -627,13 +640,21 @@ def _render_compare_tab(
                 events=active_scen.events,
             )
             m_res = _cached_run_simulation(active_sc, m_scen)
-            lbl = f"{active_scen.name} [{m_title}]"
-            st.session_state.pinned_runs.append((lbl, m_res))
+            st.session_state.pinned_runs.append((f"{active_scen.name} [{m_title}]", m_res))
         st.rerun()
 
-    if btn_c3.button("🗑️ Clear All Pinned Runs", width="stretch"):
+    if btn_cols[2].button("🗑️ Clear All Pinned Runs", width="stretch"):
         st.session_state.pinned_runs = []
         st.rerun()
+
+
+def _render_compare_tab(
+    base_sc: SpacecraftConfig,
+    active_sc: SpacecraftConfig,
+    active_scen: ScenarioConfig,
+    presets: dict[str, Path],
+) -> None:
+    _render_compare_action_buttons(base_sc, active_sc, active_scen, presets)
 
     if not st.session_state.pinned_runs:
         st.info(
@@ -643,13 +664,13 @@ def _render_compare_tab(
         return
 
     all_labels = [lbl for lbl, _ in st.session_state.pinned_runs]
-    sel_col1, sel_col2 = st.columns([3, 1])
-    chosen_labels = sel_col1.multiselect(
+    sel_cols = st.columns([3, 1])
+    chosen_labels = sel_cols[0].multiselect(
         "Displayed Runs",
         options=all_labels,
         default=all_labels,
     )
-    comp_x_mode = sel_col2.radio(
+    comp_x_mode = sel_cols[1].radio(
         "Compare X-Axis",
         options=["orbits", "minutes"],
         format_func=lambda v: "Orbit Number" if v == "orbits" else "Minutes",
@@ -670,9 +691,9 @@ def _render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
         "equatorial orbit using your current altitude, solar array wattage, and battery capacity, "
         "and checks that Basilisk's numerical integration matches closed-form orbital equations."
     )
-    v_col1, v_col2 = st.columns(2)
-    test_load_w = v_col1.slider("Constant Verification Bus Load (W)", 10.0, 150.0, 50.0, 5.0)
-    test_init_soc = v_col2.slider(
+    v_cols = st.columns(2)
+    test_load_w = v_cols[0].slider("Constant Verification Bus Load (W)", 10.0, 150.0, 50.0, 5.0)
+    test_init_soc = v_cols[1].slider(
         "Verification Initial SoC (%) — pick ~50-65% to avoid 100% cap clamping",
         20.0,
         80.0,
@@ -719,89 +740,74 @@ def _render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
     else:
         st.warning(f"Difference: {bench.final_soc_diff_pct:.4f}% SoC")
 
+    ver_rows = [
+        (
+            "Energy Generated (Wh)",
+            bench.hand_energy_generated_wh,
+            bench.bsk_energy_generated_wh,
+            bench.energy_gen_diff_wh,
+        ),
+        (
+            "Energy Consumed (Wh)",
+            bench.hand_energy_consumed_wh,
+            bench.bsk_energy_consumed_wh,
+            bench.energy_load_diff_wh,
+        ),
+        (
+            "Peak Battery SoC (%)",
+            bench.hand_peak_soc_pct,
+            bench.bsk_peak_soc_pct,
+            abs(bench.bsk_peak_soc_pct - bench.hand_peak_soc_pct),
+        ),
+        ("Final Battery SoC (%)", bench.hand_final_soc_pct, bench.bsk_final_soc_pct, bench.final_soc_diff_pct),
+    ]
     ver_df = pd.DataFrame(
         [
             {
-                "Metric": "Energy Generated (Wh)",
-                "Closed-Form Hand Formula": round(bench.hand_energy_generated_wh, 4),
-                "Basilisk Simulation": round(bench.bsk_energy_generated_wh, 4),
-                "Abs Difference": round(bench.energy_gen_diff_wh, 4),
-            },
-            {
-                "Metric": "Energy Consumed (Wh)",
-                "Closed-Form Hand Formula": round(bench.hand_energy_consumed_wh, 4),
-                "Basilisk Simulation": round(bench.bsk_energy_consumed_wh, 4),
-                "Abs Difference": round(bench.energy_load_diff_wh, 4),
-            },
-            {
-                "Metric": "Peak Battery SoC (%)",
-                "Closed-Form Hand Formula": round(bench.hand_peak_soc_pct, 4),
-                "Basilisk Simulation": round(bench.bsk_peak_soc_pct, 4),
-                "Abs Difference": round(abs(bench.bsk_peak_soc_pct - bench.hand_peak_soc_pct), 4),
-            },
-            {
-                "Metric": "Final Battery SoC (%)",
-                "Closed-Form Hand Formula": round(bench.hand_final_soc_pct, 4),
-                "Basilisk Simulation": round(bench.bsk_final_soc_pct, 4),
-                "Abs Difference": round(bench.final_soc_diff_pct, 4),
-            },
+                "Metric": name,
+                "Closed-Form Hand Formula": round(hand_val, 4),
+                "Basilisk Simulation": round(bsk_val, 4),
+                "Abs Difference": round(diff_val, 4),
+            }
+            for name, hand_val, bsk_val, diff_val in ver_rows
         ]
     )
     st.dataframe(ver_df, width="stretch", hide_index=True)
     st.plotly_chart(build_telemetry_figure(bench_res, x_mode="minutes"), width="stretch")
 
 
-def _render_capacity_tab(
-    active_sc: SpacecraftConfig,
-    cfg: dict[str, object],
-) -> None:
+def _render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None:
     st.subheader("Per-Orbit Pass Capacity & Brief Questions")
     st.markdown(
         "Sweeps `0` to `N` full **Imaging + Processing + Downlink** cycles per orbit using your "
         "current sidebar spacecraft sizing, orbit geometry, solar model, and initial SoC."
     )
 
-    c1, c2, c3, c4 = st.columns(4)
-    imaging_min = c1.number_input("Imaging Pass (min)", 1.0, 20.0, 4.0, 0.5)
-    processing_min = c2.number_input("Processing (min)", 1.0, 20.0, 5.0, 0.5)
-    downlink_min = c3.number_input("Downlink Pass (min)", 1.0, 20.0, 5.0, 0.5)
-    max_passes = int(c4.number_input("Max Passes to Test", 1, 8, 5, 1))
+    cols = st.columns(4)
+    imaging_min = float(cols[0].number_input("Imaging Pass (min)", 1.0, 20.0, 4.0, 0.5))
+    processing_min = float(cols[1].number_input("Processing (min)", 1.0, 20.0, 5.0, 0.5))
+    downlink_min = float(cols[2].number_input("Downlink Pass (min)", 1.0, 20.0, 5.0, 0.5))
+    max_passes = int(cols[3].number_input("Max Passes to Test", 1, 8, 5, 1))
 
-    cap_key = repr(
-        (
-            active_sc,
-            cfg["altitude_km"],
-            cfg["inclination_deg"],
-            cfg["raan_deg"],
-            cfg["solar_mode"],
-            cfg["initial_soc"],
-            cfg["num_orbits"],
-            cfg["auto_heaters"],
-            float(imaging_min),
-            float(processing_min),
-            float(downlink_min),
-            max_passes,
-        )
-    )
+    cap_key = repr((active_sc, cfg, imaging_min, processing_min, downlink_min, max_passes))
     if st.session_state.get("capacity_sweep_key") != cap_key:
         st.session_state.pop("capacity_sweep_result", None)
 
     if st.button("🔍 Run Pass Capacity Sweep", type="primary"):
-        sweep = run_pass_capacity_sweep(
+        st.session_state.capacity_sweep_result = run_pass_capacity_sweep(
             active_sc,
-            altitude_km=float(cfg["altitude_km"]),
-            inclination_deg=float(cfg["inclination_deg"]),
-            raan_deg=float(cfg["raan_deg"]),
-            solar_mode=str(cfg["solar_mode"]),
-            initial_soc_pct=float(cfg["initial_soc"]),
-            num_orbits=float(cfg["num_orbits"]),
+            altitude_km=cfg.orbit.altitude_km,
+            inclination_deg=cfg.orbit.inclination_deg,
+            raan_deg=cfg.orbit.raan_deg,
+            solar_mode=cfg.modes.solar_mode,
+            initial_soc_pct=cfg.bus.initial_soc,
+            num_orbits=cfg.orbit.num_orbits,
             max_passes=max_passes,
-            imaging_min=float(imaging_min),
-            processing_min=float(processing_min),
-            downlink_min=float(downlink_min),
-            auto_eclipse_heaters=bool(cfg["auto_heaters"]),
+            imaging_min=imaging_min,
+            processing_min=processing_min,
+            downlink_min=downlink_min,
+            auto_eclipse_heaters=cfg.modes.auto_heaters,
         )
-        st.session_state.capacity_sweep_result = sweep
         st.session_state.capacity_sweep_key = cap_key
 
     sweep: CapacitySweepResult | None = st.session_state.get("capacity_sweep_result")
@@ -809,19 +815,19 @@ def _render_capacity_tab(
         st.info("Click **Run Pass Capacity Sweep** to evaluate 0..N cycles/orbit.")
         return
 
-    q1, q2, q3 = st.columns(3)
-    q1.metric(
+    qcols = st.columns(3)
+    qcols[0].metric(
         "1. Quiet Orbit Recovers?",
         "YES" if sweep.quiet_orbit_recovers else "NO",
         delta="0 passes/orbit",
         delta_color="normal" if sweep.quiet_orbit_recovers else "inverse",
     )
-    q2.metric(
+    qcols[1].metric(
         "2. Max Sustainable Passes",
         f"{sweep.max_sustainable_passes} / orbit",
         delta=f"Healthy in window: {sweep.max_healthy_passes}",
     )
-    q3.metric(
+    qcols[2].metric(
         "3. First Fatal Workload",
         f"{sweep.first_failing_passes} / orbit" if sweep.first_failing_passes is not None else "None",
         delta=f"Limit < {active_sc.battery.min_soc_pct:.0f}% SoC",
@@ -851,41 +857,16 @@ def _render_capacity_tab(
     )
 
 
-def run_dashboard() -> None:
-    st.set_page_config(
-        page_title="Spacecraft Power Model (Basilisk)",
-        page_icon="🛰️",
-        layout="wide",
-    )
-
-    base_sc = _cached_load_spacecraft(str(DEFAULT_SPACECRAFT_PATH))
-    presets = _discover_presets()
-    _init_session_state(base_sc, presets)
-
-    cfg = _render_sidebar(base_sc, presets)
-    selected_preset = str(cfg["selected_preset"])
-    altitude_km = float(cfg["altitude_km"])
-    inclination_deg = float(cfg["inclination_deg"])
-    raan_deg = float(cfg["raan_deg"])
-    num_orbits = float(cfg["num_orbits"])
-    solar_mode = str(cfg["solar_mode"])
-    start_at = str(cfg["start_at"])
-    time_step_sec = float(cfg["time_step_sec"])
-    auto_heaters = bool(cfg["auto_heaters"])
-    halt_on_breach = bool(cfg["halt_on_breach"])
-    auto_slew = bool(cfg["auto_slew"])
-    max_solar_w = float(cfg["max_solar_w"])
-    battery_wh = float(cfg["battery_wh"])
-    initial_soc = float(cfg["initial_soc"])
-    min_soc_limit = float(cfg["min_soc_limit"])
-
-    comp_overrides = dataframe_to_component_overrides(st.session_state.comp_df)
+def _build_active_simulation(
+    base_sc: SpacecraftConfig,
+    cfg: SidebarConfig,
+) -> tuple[SpacecraftConfig, ScenarioConfig, SimulationResult]:
     active_sc = apply_bus_overrides(
         base_sc,
-        max_solar_power_w=max_solar_w,
-        battery_capacity_wh=battery_wh,
-        min_soc_pct=min_soc_limit,
-        component_watt_overrides=comp_overrides,
+        max_solar_power_w=cfg.bus.max_solar_w,
+        battery_capacity_wh=cfg.bus.battery_wh,
+        min_soc_pct=cfg.bus.min_soc_limit,
+        component_watt_overrides=dataframe_to_component_overrides(st.session_state.comp_df),
     )
     active_events = dataframe_to_events(
         st.session_state.events_df,
@@ -893,17 +874,17 @@ def run_dashboard() -> None:
     )
     active_scen = build_updated_scenario(
         st.session_state.base_scenario,
-        altitude_km=altitude_km,
-        inclination_deg=inclination_deg,
-        raan_deg=raan_deg,
-        num_orbits=num_orbits,
-        start_at=start_at,
-        time_step_sec=time_step_sec,
-        initial_soc_pct=initial_soc,
-        solar_mode=solar_mode,
-        auto_eclipse_heaters=auto_heaters,
-        halt_on_breach=halt_on_breach,
-        auto_slew=auto_slew,
+        altitude_km=cfg.orbit.altitude_km,
+        inclination_deg=cfg.orbit.inclination_deg,
+        raan_deg=cfg.orbit.raan_deg,
+        num_orbits=cfg.orbit.num_orbits,
+        start_at=cfg.orbit.start_at,
+        time_step_sec=cfg.orbit.time_step_sec,
+        initial_soc_pct=cfg.bus.initial_soc,
+        solar_mode=cfg.modes.solar_mode,
+        auto_eclipse_heaters=cfg.modes.auto_heaters,
+        halt_on_breach=cfg.modes.halt_on_breach,
+        auto_slew=cfg.modes.auto_slew,
         events=active_events,
     )
 
@@ -918,25 +899,45 @@ def run_dashboard() -> None:
             st.rerun()
         st.stop()
 
+    return active_sc, active_scen, result
+
+
+def run_dashboard() -> None:
+    """Render the interactive Stage 2 & Stage 3 Streamlit mission studio."""
+    st.set_page_config(
+        page_title="Spacecraft Power Model (Basilisk)",
+        page_icon="🛰️",
+        layout="wide",
+    )
+
+    base_sc = _cached_load_spacecraft(str(DEFAULT_SPACECRAFT_PATH))
+    presets = _discover_presets()
+    _init_session_state(base_sc, presets)
+
+    cfg = _render_sidebar(base_sc, presets)
+    active_sc, active_scen, result = _build_active_simulation(base_sc, cfg)
+
     _, _, _, period_sec, _ = compute_orbit_parameters(
-        altitude_km,
-        inclination_deg=inclination_deg,
-        raan_deg=raan_deg,
+        cfg.orbit.altitude_km,
+        inclination_deg=cfg.orbit.inclination_deg,
+        raan_deg=cfg.orbit.raan_deg,
     )
     period_min = period_sec / 60.0
-    s = result.summary
-    sun_min = s.sunlight_fraction * period_min
-    ecl_min = s.eclipse_duration_min_per_orbit
-
+    orbit_info = OrbitSummaryInfo(
+        period_min=period_min,
+        sun_min=result.summary.sunlight_fraction * period_min,
+        ecl_min=result.summary.eclipse_duration_min_per_orbit,
+    )
     st.sidebar.caption(
-        f"Simulated Sunlight: **{sun_min:.1f} min/orb** ({s.sunlight_fraction*100:.1f}%) | "
-        f"Eclipse: **{ecl_min:.1f} min/orb**"
+        f"Simulated Sunlight: **{orbit_info.sun_min:.1f} min/orb** "
+        f"({result.summary.sunlight_fraction * 100:.1f}%) | "
+        f"Eclipse: **{orbit_info.ecl_min:.1f} min/orb**"
     )
 
-    _render_kpis_and_pin_bar(result, active_scen, cfg)
+    _render_kpis(result, active_scen)
+    _render_pin_bar(result, cfg)
 
-    sim_key = repr((active_sc, active_scen))
-    tab_viz, tab_telemetry, tab_editor, tab_compare, tab_capacity, tab_verify = st.tabs(
+    tabs = st.tabs(
         [
             "🌍 3D Orbit & Attitude Visualizer",
             "📈 Telemetry & Power Plots",
@@ -947,35 +948,15 @@ def run_dashboard() -> None:
         ]
     )
 
-    with tab_viz:
-        _render_viz_tab(
-            result,
-            active_sc,
-            active_scen,
-            sim_key,
-            selected_preset,
-            altitude_km,
-        )
-
-    with tab_telemetry:
-        _render_telemetry_tab(result, selected_preset, altitude_km)
-
-    with tab_editor:
-        _render_editor_tab(
-            active_sc,
-            active_scen,
-            selected_preset,
-            altitude_km,
-            period_min,
-            sun_min,
-            ecl_min,
-        )
-
-    with tab_compare:
+    with tabs[0]:
+        _render_viz_tab(result, active_sc, active_scen, cfg)
+    with tabs[1]:
+        _render_telemetry_tab(result, cfg)
+    with tabs[2]:
+        _render_editor_tab(active_sc, active_scen, cfg, orbit_info)
+    with tabs[3]:
         _render_compare_tab(base_sc, active_sc, active_scen, presets)
-
-    with tab_capacity:
+    with tabs[4]:
         _render_capacity_tab(active_sc, cfg)
-
-    with tab_verify:
-        _render_verify_tab(active_sc, altitude_km)
+    with tabs[5]:
+        _render_verify_tab(active_sc, cfg.orbit.altitude_km)
