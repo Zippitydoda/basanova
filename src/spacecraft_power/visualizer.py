@@ -17,6 +17,7 @@ from plotly.utils import PlotlyJSONEncoder
 from .simulation import SimulationResult
 from .telemetry_utils import (
     ACTIVITY_COLORS,
+    dead_mask_for_result,
     display_activity_label,
     display_activity_series,
     iter_activity_segments,
@@ -325,20 +326,25 @@ def _dynamic_spacecraft_traces_at(
     """
     r_km = result.r_BN_N_m[idx] / 1000.0
     in_ecl = bool(result.in_eclipse[idx])
-    act = display_activity_label(result.activity_series[idx], in_ecl)
+    is_dead = bool(
+        result.summary.first_breach_time_min is not None
+        and float(result.time_min[idx]) >= result.summary.first_breach_time_min - 1e-9
+    )
+    act = display_activity_label(result.activity_series[idx], in_ecl, is_dead=is_dead)
     soc = float(result.battery_soc_pct[idx])
     p_sol = float(result.solar_power_w[idx])
     p_load = float(result.total_load_w[idx])
 
     act_color = VIZ_ACTIVITY_COLORS.get(act, "#f8fafc")
-    rim_color = "#64748b" if in_ecl else "#fde047"
+    rim_color = "#ef4444" if is_dead else ("#64748b" if in_ecl else "#fde047")
+    icon = "💀" if is_dead else "🛰️"
 
     sc_marker = go.Scatter3d(
         x=[float(r_km[0])],
         y=[float(r_km[1])],
         z=[float(r_km[2])],
         mode="markers+text",
-        text=[f"<b>  🛰️ {act.upper()}  {soc:.1f}%</b>"],
+        text=[f"<b>  {icon} {act.upper()}  {soc:.1f}%</b>"],
         textposition="top center",
         textfont={"color": "#ffffff", "size": 16},
         marker={
@@ -373,7 +379,7 @@ def _dynamic_spacecraft_traces_at(
 
     # Active target LOS beam (during imaging / downlinking) or boresight vector
     tgt_m = result.target_pos_N_m[idx]
-    if np.all(np.isfinite(tgt_m)):
+    if (not is_dead) and np.all(np.isfinite(tgt_m)):
         tgt_km = tgt_m / 1000.0
         beam_color = "#f87171" if act == "downlinking" else "#38bdf8"
         los_vec = go.Scatter3d(
@@ -407,8 +413,14 @@ def _hud_annotation_at(result: SimulationResult, idx: int) -> dict:
     t_min = float(result.time_min[idx])
     orb = float(result.orbit_number[idx]) + 1.0
     in_ecl = bool(result.in_eclipse[idx])
+    is_dead = bool(
+        result.summary.first_breach_time_min is not None
+        and t_min >= result.summary.first_breach_time_min - 1e-9
+    )
     state_str = "🌑 ECLIPSE" if in_ecl else "☀️ SUNLIGHT"
-    act_str = display_activity_label(result.activity_series[idx], in_ecl).upper()
+    if is_dead:
+        state_str = f"{state_str} | 💀 DEAD"
+    act_str = display_activity_label(result.activity_series[idx], in_ecl, is_dead=is_dead).upper()
     tilt = float(result.panel_sun_angle_deg[idx])
     cos_f = float(result.cosine_factor[idx])
     sol = float(result.solar_power_w[idx])
@@ -790,11 +802,13 @@ def build_realtime_visualizer_html(
         if indices[-1] != n_total - 1:
             indices.append(n_total - 1)
 
+    dead_mask = dead_mask_for_result(result)
     frames_payload: list[dict[str, object]] = []
     for idx in indices:
         r_km = result.r_BN_N_m[idx] / 1000.0
         in_ecl = bool(result.in_eclipse[idx])
-        act = display_activity_label(str(result.activity_series[idx]), in_ecl)
+        is_dead = bool(dead_mask[idx])
+        act = display_activity_label(str(result.activity_series[idx]), in_ecl, is_dead=is_dead)
         soc = float(result.battery_soc_pct[idx])
         p_sol = float(result.solar_power_w[idx])
         p_load = float(result.total_load_w[idx])
@@ -803,7 +817,7 @@ def build_realtime_visualizer_html(
         tip_panel = r_km + vec_len_km * p_norm
 
         tgt_m = result.target_pos_N_m[idx]
-        if np.all(np.isfinite(tgt_m)):
+        if (not is_dead) and np.all(np.isfinite(tgt_m)):
             beam_end = tgt_m / 1000.0
             beam_target = 1
             beam_color = "#f87171" if act == "downlinking" else "#38bdf8"
@@ -822,9 +836,10 @@ def build_realtime_visualizer_html(
                 "t": round(float(result.time_min[idx]), 2),
                 "orb": round(float(result.orbit_number[idx]) + 1.0, 2),
                 "ecl": 1 if in_ecl else 0,
+                "dead": 1 if is_dead else 0,
                 "act": act,
                 "col": VIZ_ACTIVITY_COLORS.get(act, "#f8fafc"),
-                "rim": "#64748b" if in_ecl else "#fde047",
+                "rim": "#ef4444" if is_dead else ("#64748b" if in_ecl else "#fde047"),
                 "tilt": round(float(result.panel_sun_angle_deg[idx]), 1),
                 "cos": round(float(result.cosine_factor[idx]), 2),
                 "sol": round(p_sol, 0),
@@ -1048,6 +1063,7 @@ def build_realtime_visualizer_html(
   const hudOrb = document.getElementById("hudOrb");
   const hudEcl = document.getElementById("hudEcl");
   const hudAct = document.getElementById("hudAct");
+  const hudActSub = document.getElementById("hudActSub");
   const hudTilt = document.getElementById("hudTilt");
   const hudCos = document.getElementById("hudCos");
   const hudPower = document.getElementById("hudPower");
@@ -1071,7 +1087,8 @@ def build_realtime_visualizer_html(
     hudEcl.textContent = f.ecl ? "🌑 ECLIPSE" : "☀️ SUNLIGHT";
     hudEcl.style.color = f.ecl ? "#94a3b8" : "#fde047";
     hudAct.textContent = f.act.toUpperCase();
-    hudAct.style.color = f.col;
+    hudAct.style.color = f.dead ? "#f87171" : f.col;
+    hudActSub.textContent = f.dead ? "Survival Limit Breached!" : "Active Mode";
     hudTilt.textContent = f.tilt.toFixed(1) + "°";
     hudCos.textContent = "cos = " + f.cos.toFixed(2);
     hudPower.textContent = "+" + f.sol.toFixed(0) + "W / -" + f.load.toFixed(0) + "W";
@@ -1109,7 +1126,7 @@ def build_realtime_visualizer_html(
       x: [[f.r[0]]],
       y: [[f.r[1]]],
       z: [[f.r[2]]],
-      text: [["<b>  🛰️ " + f.act.toUpperCase() + "  " + f.soc.toFixed(1) + "%</b>"]],
+      text: [["<b>  " + (f.dead ? "💀 " : "🛰️ ") + f.act.toUpperCase() + "  " + f.soc.toFixed(1) + "%</b>"]],
       "marker.color": [f.col],
       "marker.line.color": [f.rim]
     }}, [iMarker]);

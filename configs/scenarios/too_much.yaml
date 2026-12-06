@@ -1,6 +1,6 @@
 name: Too Much (Battery Depletion Failure)
 description: >
-  Over-demanding five-orbit mission starting from 80% SoC: continuous daytime off-sun
+  Six-orbit over-demanding mission starting from 80% SoC: continuous daytime off-sun
   imaging swaths and downlinks leave almost no sun-pointing recovery window, while
   heavy eclipse downlinks drain the battery well below the 30% survival limit.
 
@@ -25,12 +25,17 @@ events:
     label: Slew to swath 1
   - orbit: all
     start_min: 2.5
-    duration_min: 11.0
+    duration_min: 10.5
     activity: imaging
     label: Extended imaging 1
   - orbit: all
-    start_min: 13.5
-    duration_min: 6.5
+    start_min: 13.0
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to sun 1
+  - orbit: all
+    start_min: 14.0
+    duration_min: 6.0
     activity: processing
     label: Heavy processing 1
 
@@ -54,9 +59,14 @@ events:
   # Afternoon downlink + processing right up to eclipse entry
   - orbit: all
     start_min: 38.0
-    duration_min: 13.0
+    duration_min: 12.0
     activity: downlinking
     label: Extended day downlink
+  - orbit: all
+    start_min: 50.0
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to sun 2
   - orbit: all
     start_min: 51.0
     duration_min: 7.5
@@ -71,16 +81,26 @@ events:
     label: Slew to night GS 1
   - orbit: all
     start_min: 61.0
-    duration_min: 16.0
+    duration_min: 10.0
     activity: downlinking
     label: Night downlink 1
   - orbit: all
-    start_min: 77.0
-    duration_min: 14.0
+    start_min: 71.0
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to night GS 2
+  - orbit: all
+    start_min: 72.0
+    duration_min: 12.0
     activity: downlinking
     label: Night downlink 2
   - orbit: all
-    start_min: 91.0
-    duration_min: 3.0
+    start_min: 84.0
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to sun 3
+  - orbit: all
+    start_min: 85.0
+    duration_min: 9.0
     activity: processing
     label: Night processing

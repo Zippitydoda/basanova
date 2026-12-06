@@ -208,6 +208,9 @@ class ScenarioConfig:
     solar_mode: str = "cosine_3d"
     normalize_solar_distance: bool = True
     auto_eclipse_heaters: bool = True
+    halt_on_breach: bool = False
+    auto_slew: bool = False
+    auto_slew_duration_sec: float = 60.0
     activities: dict[str, ActivityTemplate] = field(default_factory=dict)
     events: list[ScheduledEvent] = field(default_factory=list)
 
@@ -229,6 +232,10 @@ class ScenarioConfig:
             raise ValueError(f"solar_mode must be one of {sorted(VALID_SOLAR_MODES)}")
         if self.initial_soc_pct is not None and not (0.0 <= self.initial_soc_pct <= 100.0):
             raise ValueError(f"initial_soc_pct must be in [0, 100], got {self.initial_soc_pct}")
+        if self.auto_slew_duration_sec <= 0.0:
+            raise ValueError(
+                f"auto_slew_duration_sec must be > 0, got {self.auto_slew_duration_sec}"
+            )
 
         r_orb_m = (_REQ_EARTH_KM + self.orbit.altitude_km) * 1000.0
         period_sec = float(2.0 * np.pi * np.sqrt((r_orb_m**3) / _MU_EARTH_M3_S2))
@@ -478,6 +485,9 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
         )
 
     init_soc = raw.get("initial_soc_pct")
+    auto_slew_dur_sec = _parse_time_seconds(
+        raw, "auto_slew_duration_sec", "auto_slew_duration_min"
+    )
     return ScenarioConfig(
         name=str(raw.get("name", Path(path).stem)),
         description=str(raw.get("description", "")),
@@ -490,6 +500,9 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
         solar_mode=str(raw.get("solar_mode", "cosine_3d")),
         normalize_solar_distance=bool(raw.get("normalize_solar_distance", True)),
         auto_eclipse_heaters=bool(raw.get("auto_eclipse_heaters", True)),
+        halt_on_breach=bool(raw.get("halt_on_breach", False)),
+        auto_slew=bool(raw.get("auto_slew", False)),
+        auto_slew_duration_sec=float(auto_slew_dur_sec) if auto_slew_dur_sec is not None else 60.0,
         activities=activities,
         events=events,
     )

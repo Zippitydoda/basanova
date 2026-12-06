@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from .capacity import format_capacity_sweep_report, run_pass_capacity_sweep
 from .models import VALID_SOLAR_MODES, load_scenario, load_spacecraft
 from .plotting import plot_scenario_comparison, plot_simulation_result
 from .simulation import SimulationResult, run_simulation
@@ -106,6 +107,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override number of orbits to simulate",
     )
     parser.add_argument(
+        "--halt-on-breach",
+        action="store_true",
+        help="Shut down all bus loads and disconnect solar array once battery drops below survival limit",
+    )
+    parser.add_argument(
+        "--auto-slew",
+        action="store_true",
+        help="Automatically insert transition slews between pointing changes in free schedule gaps",
+    )
+    parser.add_argument(
+        "--capacity-sweep",
+        action="store_true",
+        help="Sweep 0..N imaging+processing+downlink cycles/orbit to find max sustainable capacity",
+    )
+    parser.add_argument(
+        "--max-passes",
+        type=int,
+        default=6,
+        help="Maximum passes/orbit to test with --capacity-sweep (default: 6)",
+    )
+    parser.add_argument(
         "-o",
         "--output",
         default=None,
@@ -161,8 +183,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Saved verification plot to: {out_file}")
         return 0 if bench.passed else 1
 
+    if args.capacity_sweep:
+        sweep = run_pass_capacity_sweep(
+            sc_cfg,
+            altitude_km=args.altitude_km if args.altitude_km is not None else 500.0,
+            inclination_deg=args.inclination_deg if args.inclination_deg is not None else 0.0,
+            raan_deg=args.raan_deg if args.raan_deg is not None else 0.0,
+            solar_mode=args.solar_mode if args.solar_mode is not None else "cosine_3d",
+            initial_soc_pct=args.initial_soc,
+            num_orbits=args.orbits if args.orbits is not None else 3.0,
+            max_passes=args.max_passes,
+        )
+        print(format_capacity_sweep_report(sweep))
+        return 0
+
     if not args.scenario:
-        parser.error("Please provide --scenario <file.yaml> (or --verify).")
+        parser.error("Please provide --scenario <file.yaml> (or --verify / --capacity-sweep).")
 
     results: list[SimulationResult] = []
     for scen_file in args.scenario:
@@ -176,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
             solar_mode=args.solar_mode,
             initial_soc_pct=args.initial_soc,
             num_orbits=args.orbits,
+            halt_on_breach=True if args.halt_on_breach else None,
+            auto_slew=True if args.auto_slew else None,
             vizard_save_path=args.vizard_bin if len(args.scenario) == 1 else None,
         )
         results.append(res)

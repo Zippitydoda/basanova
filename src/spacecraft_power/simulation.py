@@ -210,6 +210,248 @@ def _compute_pointing_dcm(
     )
 
 
+def _resolve_slew_template(activities: dict[str, ActivityTemplate]) -> ActivityTemplate:
+    for preferred in ("slew_slow", "slew_fast"):
+        if preferred in activities:
+            return activities[preferred]
+    for tmpl in activities.values():
+        if tmpl.pointing == "slew":
+            return tmpl
+    return ActivityTemplate(
+        name="slew_slow",
+        pointing="slew",
+        boresight="panel",
+        solar_fraction=0.65,
+    )
+
+
+def _pointing_signature(
+    pointing: str,
+    boresight: str,
+    target_pos_N: np.ndarray | None,
+) -> tuple[Any, ...]:
+    tgt_key = None if target_pos_N is None else tuple(np.round(target_pos_N / 1000.0, 1))
+    return (pointing, boresight, tgt_key)
+
+
+def _make_slew_event(
+    slew_tmpl: ActivityTemplate,
+    base_modes: dict[str, str],
+    base_explicit: set[str],
+    start_sec: float,
+    end_sec: float,
+    label: str = "Auto slew",
+) -> ResolvedEvent:
+    comp_modes = dict(base_modes)
+    comp_modes.update(slew_tmpl.component_modes)
+    explicit_set = set(base_explicit) | set(slew_tmpl.component_modes.keys())
+    return ResolvedEvent(
+        activity=slew_tmpl.name,
+        label=label,
+        start_sec=start_sec,
+        end_sec=end_sec,
+        pointing="slew",
+        boresight=slew_tmpl.boresight,
+        solar_fraction=slew_tmpl.solar_fraction,
+        off_sun_deg=slew_tmpl.off_sun_deg,
+        component_modes=comp_modes,
+        explicit_components=explicit_set,
+        target_pos_N=None,
+    )
+
+
+def _insert_auto_slews(
+    resolved: list[ResolvedEvent],
+    *,
+    activities: dict[str, ActivityTemplate],
+    default_act: ActivityTemplate,
+    base_modes: dict[str, str],
+    base_explicit: set[str],
+    total_duration_sec: float,
+    slew_duration_sec: float,
+) -> list[ResolvedEvent]:
+    """Insert transition slew events into gaps whenever attitude pointing changes."""
+    if not resolved:
+        return resolved
+
+    slew_tmpl = _resolve_slew_template(activities)
+    default_sig = _pointing_signature(default_act.pointing, default_act.boresight, None)
+    base_events = list(resolved)
+    auto_slews: list[ResolvedEvent] = []
+
+    def sig_for(ev_item: ResolvedEvent | None) -> tuple[Any, ...]:
+        if ev_item is None:
+            return default_sig
+        return _pointing_signature(ev_item.pointing, ev_item.boresight, ev_item.target_pos_N)
+
+    for idx in range(len(base_events) + 1):
+        prev_ev = base_events[idx - 1] if idx > 0 else None
+        next_ev = base_events[idx] if idx < len(base_events) else None
+
+        gap_a = prev_ev.end_sec if prev_ev is not None else 0.0
+        gap_b = next_ev.start_sec if next_ev is not None else total_duration_sec
+        gap = gap_b - gap_a
+        if gap <= 1e-6:
+            continue
+
+        prev_is_slew = prev_ev is not None and prev_ev.pointing == "slew"
+        next_is_slew = next_ev is not None and next_ev.pointing == "slew"
+        prev_off_default = (prev_ev is not None) and (not prev_is_slew) and (sig_for(prev_ev) != default_sig)
+        next_off_default = (next_ev is not None) and (not next_is_slew) and (sig_for(next_ev) != default_sig)
+
+        if prev_off_default and next_off_default:
+            if gap <= 2.0 * slew_duration_sec:
+                if sig_for(prev_ev) != sig_for(next_ev):
+                    slew_end = min(gap_b, gap_a + slew_duration_sec)
+                    auto_slews.append(
+                        _make_slew_event(
+                            slew_tmpl,
+                            base_modes,
+                            base_explicit,
+                            gap_a,
+                            slew_end,
+                            label=f"Auto slew to {next_ev.label}",
+                        )
+                    )
+            else:
+                auto_slews.append(
+                    _make_slew_event(
+                        slew_tmpl,
+                        base_modes,
+                        base_explicit,
+                        gap_a,
+                        gap_a + slew_duration_sec,
+                        label="Auto slew to sun",
+                    )
+                )
+                auto_slews.append(
+                    _make_slew_event(
+                        slew_tmpl,
+                        base_modes,
+                        base_explicit,
+                        gap_b - slew_duration_sec,
+                        gap_b,
+                        label=f"Auto slew to {next_ev.label}",
+                    )
+                )
+        elif prev_off_default and not next_is_slew:
+            slew_end = min(gap_b, gap_a + slew_duration_sec)
+            auto_slews.append(
+                _make_slew_event(
+                    slew_tmpl,
+                    base_modes,
+                    base_explicit,
+                    gap_a,
+                    slew_end,
+                    label="Auto slew to sun",
+                )
+            )
+        elif next_off_default and not prev_is_slew:
+            slew_start = max(gap_a, gap_b - slew_duration_sec)
+            auto_slews.append(
+                _make_slew_event(
+                    slew_tmpl,
+                    base_modes,
+                    base_explicit,
+                    slew_start,
+                    gap_b,
+                    label=f"Auto slew to {next_ev.label}",
+                )
+            )
+
+    if auto_slews:
+        combined = base_events + auto_slews
+        combined.sort(key=lambda item: (item.start_sec, item.end_sec))
+        return combined
+    return resolved
+
+
+def find_missing_slew_warnings(
+    spacecraft_cfg: SpacecraftConfig,
+    scenario_cfg: ScenarioConfig,
+    *,
+    max_warnings: int = 6,
+) -> list[str]:
+    """Detect transitions between distinct attitudes without an intervening slew event."""
+    if scenario_cfg.auto_slew or not scenario_cfg.events:
+        return []
+
+    _, req, r_orb, period_sec, f0_rad = compute_orbit_parameters(
+        altitude_km=scenario_cfg.orbit.altitude_km,
+        start_at=scenario_cfg.orbit.start_at,
+        initial_true_anomaly_deg=scenario_cfg.orbit.initial_true_anomaly_deg,
+        inclination_deg=scenario_cfg.orbit.inclination_deg,
+        raan_deg=scenario_cfg.orbit.raan_deg,
+    )
+    inc_rad = math.radians(scenario_cfg.orbit.inclination_deg)
+    raan_rad = math.radians(scenario_cfg.orbit.raan_deg)
+    sun_hat_N = np.array([1.0, 0.0, 0.0], dtype=float)
+    total_duration_sec = scenario_cfg.orbit.num_orbits * period_sec
+
+    expanded = _expand_events(
+        spacecraft_cfg=spacecraft_cfg,
+        scenario_cfg=scenario_cfg,
+        period_sec=period_sec,
+        total_duration_sec=total_duration_sec,
+        req_m=req,
+        r_orb_m=r_orb,
+        inc_rad=inc_rad,
+        raan_rad=raan_rad,
+        f0_rad=f0_rad,
+        sun_hat_N=sun_hat_N,
+        solar_mode=scenario_cfg.solar_mode,
+    )
+    if not expanded:
+        return []
+
+    activities = {**spacecraft_cfg.activities, **scenario_cfg.activities}
+    default_act = activities[scenario_cfg.default_activity]
+    default_sig = _pointing_signature(default_act.pointing, default_act.boresight, None)
+
+    def sig_for(ev_item: ResolvedEvent) -> tuple[Any, ...]:
+        return _pointing_signature(ev_item.pointing, ev_item.boresight, ev_item.target_pos_N)
+
+    warnings: list[str] = []
+    seen_pairs: set[tuple[str, str]] = set()
+
+    def add_warn(key: tuple[str, str], msg: str) -> None:
+        if key not in seen_pairs and len(warnings) < max_warnings:
+            seen_pairs.add(key)
+            warnings.append(msg)
+
+    for idx, ev_item in enumerate(expanded):
+        if ev_item.pointing == "slew":
+            continue
+        ev_sig = sig_for(ev_item)
+        prev_ev = expanded[idx - 1] if idx > 0 else None
+        next_ev = expanded[idx + 1] if idx + 1 < len(expanded) else None
+
+        # Check entry transition
+        if ev_sig != default_sig:
+            if prev_ev is None or (ev_ev_gap := ev_item.start_sec - prev_ev.end_sec) > 1e-3:
+                if prev_ev is None or prev_ev.pointing != "slew":
+                    add_warn(
+                        ("enter", ev_item.label),
+                        f"'{ev_item.label}' ({ev_item.start_sec / 60.0:.1f} min) enters '{ev_item.pointing}' without a preceding slew.",
+                    )
+            elif prev_ev.pointing != "slew" and sig_for(prev_ev) != ev_sig:
+                add_warn(
+                    (prev_ev.label, ev_item.label),
+                    f"'{prev_ev.label}' transitions directly to '{ev_item.label}' ({ev_item.start_sec / 60.0:.1f} min) with no slew.",
+                )
+
+        # Check exit transition back to default or next event
+        if ev_sig != default_sig:
+            if next_ev is None or (next_ev.start_sec - ev_item.end_sec) > 1e-3:
+                if next_ev is None or next_ev.pointing != "slew":
+                    add_warn(
+                        ("exit", ev_item.label),
+                        f"'{ev_item.label}' ({ev_item.end_sec / 60.0:.1f} min) returns to '{default_act.name}' without a following slew.",
+                    )
+
+    return warnings
+
+
 def _expand_events(
     spacecraft_cfg: SpacecraftConfig,
     scenario_cfg: ScenarioConfig,
@@ -306,6 +548,17 @@ def _expand_events(
     # Precompute smooth SLERP boundary attitudes for any 'slew' events
     default_act = activities[scenario_cfg.default_activity]
 
+    if scenario_cfg.auto_slew:
+        resolved = _insert_auto_slews(
+            resolved,
+            activities=activities,
+            default_act=default_act,
+            base_modes=base_modes,
+            base_explicit=base_explicit,
+            total_duration_sec=total_duration_sec,
+            slew_duration_sec=scenario_cfg.auto_slew_duration_sec,
+        )
+
     def non_slew_dcm_at(t_query: float, prefer_before: bool) -> np.ndarray:
         r_q = circular_position_N(
             r_orb_m, inc_rad, f0_rad + mean_motion * t_query, raan_rad=raan_rad
@@ -366,6 +619,7 @@ class MissionActivityController(sysModel.SysModel):
         sc_state_msg: Any,
         eclipse_msg: Any,
         component_sinks: dict[str, simplePowerSink.SimplePowerSink],
+        battery_msg: Any = None,
     ) -> None:
         super().__init__()
         self.ModelTag = "missionActivityController"
@@ -383,6 +637,8 @@ class MissionActivityController(sysModel.SysModel):
         self.eclipse_reader = messaging.EclipseMsgReader()
         self.eclipse_reader.subscribeTo(eclipse_msg)
 
+        self.battery_reader = battery_msg.addSubscriber() if battery_msg is not None else None
+
         self.att_state_out_msg = messaging.SCStatesMsg()
         self.viz_state_out_msg = messaging.SCStatesMsg()
 
@@ -398,6 +654,7 @@ class MissionActivityController(sysModel.SysModel):
         )
 
         self._in_reset = False
+        self._dead = False
         self._event_cursor = 0
         self._last_t_sec = -1.0
         self.activity_log: list[str] = []
@@ -409,6 +666,7 @@ class MissionActivityController(sysModel.SysModel):
         self.cosine_factor_log: list[float] = []
 
     def Reset(self, CurrentSimNanos: int) -> None:
+        self._dead = False
         self._event_cursor = 0
         self._last_t_sec = -1.0
         self.activity_log.clear()
@@ -453,55 +711,78 @@ class MissionActivityController(sysModel.SysModel):
         shadow_factor = float(ecl_in.shadowFactor)
         in_eclipse = shadow_factor < 0.5
 
-        ev = self._find_active_event(t_sec)
+        if (
+            not self._in_reset
+            and not self._dead
+            and self.scenario_cfg.halt_on_breach
+            and self.battery_reader is not None
+            and self.battery_reader.isWritten()
+        ):
+            bat_in = self.battery_reader()
+            if bat_in.storageCapacity > 0.0:
+                soc_pct = 100.0 * (bat_in.storageLevel / bat_in.storageCapacity)
+                if soc_pct < self.spacecraft_cfg.battery.min_soc_pct - 1e-6:
+                    self._dead = True
+
         panel_B = np.asarray(self.spacecraft_cfg.solar_array.panel_normal_B, dtype=float)
 
-        if ev is None:
-            act_name = self.default_act.name
-            modes = dict(self.default_modes)
-            explicit_set = self.default_explicit
+        if self._dead:
+            ev = None
+            act_name = "dead (low battery)"
+            modes = {}
+            explicit_set = set()
             bore_B = _resolve_boresight_B(self.spacecraft_cfg, self.default_act.boresight)
-            dcm_BN = _compute_pointing_dcm(
-                spacecraft_cfg=self.spacecraft_cfg,
-                solar_mode=self.solar_mode,
-                pointing=self.default_act.pointing,
-                boresight=self.default_act.boresight,
-                solar_fraction=self.default_act.solar_fraction,
-                off_sun_deg=self.default_act.off_sun_deg,
-                r_BN_N=r_BN_N,
-                sun_hat_N=self.sun_hat_N,
-                target_pos_N=None,
-            )
+            dcm_BN = off_sun_dcm_BN(panel_B, self.sun_hat_N, 0.5 * math.pi)
             mrp = dcm_to_mrp(dcm_BN)
         else:
-            act_name = ev.activity
-            modes = dict(ev.component_modes)
-            explicit_set = ev.explicit_components
-            bore_B = _resolve_boresight_B(self.spacecraft_cfg, ev.boresight)
-            if ev.pointing == "slew" and ev.slew_dcm_from is not None and ev.slew_dcm_to is not None:
-                if self.solar_mode == "zero_off_sun":
-                    dcm_BN = off_sun_dcm_BN(panel_B, self.sun_hat_N, 0.5 * math.pi)
-                    mrp = dcm_to_mrp(dcm_BN)
-                elif self.solar_mode == "fixed_fraction":
-                    frac = max(0.0, min(1.0, ev.solar_fraction))
-                    dcm_BN = off_sun_dcm_BN(panel_B, self.sun_hat_N, math.acos(frac))
-                    mrp = dcm_to_mrp(dcm_BN)
-                else:
-                    u = (t_sec - ev.start_sec) / max(1e-6, ev.end_sec - ev.start_sec)
-                    mrp, dcm_BN = slerp_dcm_to_mrp(ev.slew_dcm_from, ev.slew_dcm_to, u)
-            else:
+            ev = self._find_active_event(t_sec)
+
+            if ev is None:
+                act_name = self.default_act.name
+                modes = dict(self.default_modes)
+                explicit_set = self.default_explicit
+                bore_B = _resolve_boresight_B(self.spacecraft_cfg, self.default_act.boresight)
                 dcm_BN = _compute_pointing_dcm(
                     spacecraft_cfg=self.spacecraft_cfg,
                     solar_mode=self.solar_mode,
-                    pointing=ev.pointing,
-                    boresight=ev.boresight,
-                    solar_fraction=ev.solar_fraction,
-                    off_sun_deg=ev.off_sun_deg,
+                    pointing=self.default_act.pointing,
+                    boresight=self.default_act.boresight,
+                    solar_fraction=self.default_act.solar_fraction,
+                    off_sun_deg=self.default_act.off_sun_deg,
                     r_BN_N=r_BN_N,
                     sun_hat_N=self.sun_hat_N,
-                    target_pos_N=ev.target_pos_N,
+                    target_pos_N=None,
                 )
                 mrp = dcm_to_mrp(dcm_BN)
+            else:
+                act_name = ev.activity
+                modes = dict(ev.component_modes)
+                explicit_set = ev.explicit_components
+                bore_B = _resolve_boresight_B(self.spacecraft_cfg, ev.boresight)
+                if ev.pointing == "slew" and ev.slew_dcm_from is not None and ev.slew_dcm_to is not None:
+                    if self.solar_mode == "zero_off_sun":
+                        dcm_BN = off_sun_dcm_BN(panel_B, self.sun_hat_N, 0.5 * math.pi)
+                        mrp = dcm_to_mrp(dcm_BN)
+                    elif self.solar_mode == "fixed_fraction":
+                        frac = max(0.0, min(1.0, ev.solar_fraction))
+                        dcm_BN = off_sun_dcm_BN(panel_B, self.sun_hat_N, math.acos(frac))
+                        mrp = dcm_to_mrp(dcm_BN)
+                    else:
+                        u = (t_sec - ev.start_sec) / max(1e-6, ev.end_sec - ev.start_sec)
+                        mrp, dcm_BN = slerp_dcm_to_mrp(ev.slew_dcm_from, ev.slew_dcm_to, u)
+                else:
+                    dcm_BN = _compute_pointing_dcm(
+                        spacecraft_cfg=self.spacecraft_cfg,
+                        solar_mode=self.solar_mode,
+                        pointing=ev.pointing,
+                        boresight=ev.boresight,
+                        solar_fraction=ev.solar_fraction,
+                        off_sun_deg=ev.off_sun_deg,
+                        r_BN_N=r_BN_N,
+                        sun_hat_N=self.sun_hat_N,
+                        target_pos_N=ev.target_pos_N,
+                    )
+                    mrp = dcm_to_mrp(dcm_BN)
 
         # Write spacecraft attitude state message consumed by Basilisk SimpleSolarPanel
         att_payload = messaging.SCStatesMsgPayload()
@@ -524,15 +805,18 @@ class MissionActivityController(sysModel.SysModel):
 
         # Update each component's Basilisk SimplePowerSink
         for comp_name, comp_spec in self.spacecraft_cfg.components.items():
-            mode_name = modes[comp_name]
-            if (
-                self.scenario_cfg.auto_eclipse_heaters
-                and in_eclipse
-                and comp_spec.eclipse_mode is not None
-                and comp_name not in explicit_set
-            ):
-                mode_name = comp_spec.eclipse_mode
-            watts = comp_spec.power_for_mode(mode_name)
+            if self._dead:
+                watts = 0.0
+            else:
+                mode_name = modes[comp_name]
+                if (
+                    self.scenario_cfg.auto_eclipse_heaters
+                    and in_eclipse
+                    and comp_spec.eclipse_mode is not None
+                    and comp_name not in explicit_set
+                ):
+                    mode_name = comp_spec.eclipse_mode
+                watts = comp_spec.power_for_mode(mode_name)
             self.component_sinks[comp_name].nodePowerOut = -watts
 
         if not self._in_reset:
@@ -563,6 +847,8 @@ def _apply_runtime_overrides(
     solar_mode: str | None,
     initial_soc_pct: float | None,
     num_orbits: float | None,
+    halt_on_breach: bool | None = None,
+    auto_slew: bool | None = None,
 ) -> ScenarioConfig:
     eff_scenario = scenario_cfg
     orb_updates: dict[str, Any] = {}
@@ -583,6 +869,10 @@ def _apply_runtime_overrides(
         scen_updates["solar_mode"] = str(solar_mode)
     if initial_soc_pct is not None:
         scen_updates["initial_soc_pct"] = float(initial_soc_pct)
+    if halt_on_breach is not None:
+        scen_updates["halt_on_breach"] = bool(halt_on_breach)
+    if auto_slew is not None:
+        scen_updates["auto_slew"] = bool(auto_slew)
     if scen_updates:
         eff_scenario = dataclasses.replace(eff_scenario, **scen_updates)
     return eff_scenario
@@ -630,7 +920,13 @@ def _summarize_simulation(
     final_soc = float(battery_soc_pct[-1])
     net_soc_change = final_soc - init_soc
     net_gen_minus_load = energy_gen_wh - energy_load_wh
-    power_positive = bool(net_gen_minus_load >= -0.05 and final_soc >= init_soc - 0.05)
+    saturated = max_soc_val >= 99.95
+    if saturated and eff_scenario.orbit.num_orbits >= 2.0 and n_steps > 1 and time_sec[-1] > period_sec:
+        prev_orb_soc = float(np.interp(float(time_sec[-1]) - period_sec, time_sec, battery_soc_pct))
+        steady_state_ok = final_soc >= prev_orb_soc - 0.05
+    else:
+        steady_state_ok = saturated or (final_soc >= init_soc - 0.05)
+    power_positive = bool(net_gen_minus_load >= -0.05 and steady_state_ok)
 
     return SimulationSummary(
         spacecraft_name=spacecraft_cfg.name,
@@ -673,6 +969,8 @@ def run_simulation(
     solar_mode: str | None = None,
     initial_soc_pct: float | None = None,
     num_orbits: float | None = None,
+    halt_on_breach: bool | None = None,
+    auto_slew: bool | None = None,
     vizard_save_path: str | Path | None = None,
 ) -> SimulationResult:
     """Execute a full Basilisk orbital & electrical power simulation."""
@@ -684,6 +982,8 @@ def run_simulation(
         solar_mode=solar_mode,
         initial_soc_pct=initial_soc_pct,
         num_orbits=num_orbits,
+        halt_on_breach=halt_on_breach,
+        auto_slew=auto_slew,
     )
 
     if vizard_save_path is not None and Path(vizard_save_path).suffix.lower() != ".bin":
@@ -781,7 +1081,12 @@ def run_simulation(
         sink.nodePowerOut = -comp_spec.power_for_mode(comp_spec.default_mode)
         component_sinks[comp_name] = sink
 
-    # 6. MissionActivityController (sets 3D attitude MRPs & component power states)
+    # 6. Battery & MissionActivityController (sets 3D attitude MRPs & component power states)
+    battery = simpleBattery.SimpleBattery()
+    battery.ModelTag = "mainBattery"
+    battery.storageCapacity = spacecraft_cfg.battery.capacity_j
+    battery.storedCharge_Init = spacecraft_cfg.battery.capacity_j * (init_soc / 100.0)
+
     controller = MissionActivityController(
         spacecraft_cfg=spacecraft_cfg,
         scenario_cfg=eff_scenario,
@@ -792,6 +1097,7 @@ def run_simulation(
         sc_state_msg=scObject.scStateOutMsg,
         eclipse_msg=eclipseObj.eclipseOutMsgs[0],
         component_sinks=component_sinks,
+        battery_msg=battery.batPowerOutMsg,
     )
 
     # 7. Basilisk SimpleSolarPanel
@@ -808,11 +1114,7 @@ def run_simulation(
     solarPanel.sunInMsg.subscribeTo(sunMsg)
     solarPanel.sunEclipseInMsg.subscribeTo(eclipseObj.eclipseOutMsgs[0])
 
-    # 8. Basilisk SimpleBattery connected to solar panel + all component sinks
-    battery = simpleBattery.SimpleBattery()
-    battery.ModelTag = "mainBattery"
-    battery.storageCapacity = spacecraft_cfg.battery.capacity_j
-    battery.storedCharge_Init = spacecraft_cfg.battery.capacity_j * (init_soc / 100.0)
+    # 8. Connect solar panel + all component sinks to Basilisk SimpleBattery
     battery.addPowerNodeToModel(solarPanel.nodePowerOutMsg)
     for sink in component_sinks.values():
         battery.addPowerNodeToModel(sink.nodePowerOutMsg)

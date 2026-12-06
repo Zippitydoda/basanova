@@ -1,6 +1,6 @@
 name: Easy (Nominal Imaging Mission)
 description: >
-  Three-orbit nominal Earth-imaging schedule at 500 km: one daytime imaging pass,
+  Five-orbit nominal Earth-imaging schedule at 500 km: one daytime imaging pass,
   onboard processing, and one daytime ground-station downlink per orbit, with
   comfortably positive power margin and full battery recovery each orbit.
 

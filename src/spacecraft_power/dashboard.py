@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
+from .capacity import CapacitySweepResult, run_pass_capacity_sweep
 from .dashboard_helpers import (
     apply_bus_overrides,
     build_updated_scenario,
@@ -21,8 +22,17 @@ from .dashboard_helpers import (
     scenario_to_yaml_string,
 )
 from .models import OrbitSpec, ScenarioConfig, SpacecraftConfig, load_scenario, load_spacecraft
-from .plotly_charts import build_comparison_figure, build_telemetry_figure
-from .simulation import SimulationResult, compute_orbit_parameters, run_simulation
+from .plotly_charts import (
+    build_capacity_sweep_figure,
+    build_comparison_figure,
+    build_telemetry_figure,
+)
+from .simulation import (
+    SimulationResult,
+    compute_orbit_parameters,
+    find_missing_slew_warnings,
+    run_simulation,
+)
 from .telemetry_utils import result_to_csv_bytes
 from .verification import verify_constant_load_single_orbit
 from .visualizer import build_realtime_visualizer_html
@@ -112,6 +122,8 @@ def _load_preset_into_state(preset_key: str, path: Path, base_sc: SpacecraftConf
     st.session_state.time_step_sec = float(scen.orbit.time_step_sec)
     st.session_state.solar_mode = scen.solar_mode
     st.session_state.auto_heaters = bool(scen.auto_eclipse_heaters)
+    st.session_state.halt_on_breach = bool(scen.halt_on_breach)
+    st.session_state.auto_slew = bool(scen.auto_slew)
     st.session_state.initial_soc = (
         float(scen.initial_soc_pct)
         if scen.initial_soc_pct is not None
@@ -234,6 +246,16 @@ def _render_sidebar(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> dict
             "Auto-enable Heaters in Eclipse (10 W)",
             key="auto_heaters",
         )
+        halt_on_breach = st.checkbox(
+            "Shut Down Bus Below Safe Limit (Dead Mode)",
+            key="halt_on_breach",
+            help="Disconnect solar array and zero all loads once SoC crosses below minimum limit",
+        )
+        auto_slew = st.checkbox(
+            "Auto-Insert Transition Slews (1 min)",
+            key="auto_slew",
+            help="Automatically insert 1-minute slews in free schedule gaps whenever pointing changes",
+        )
 
         st.divider()
         st.subheader("Solar Array & Battery Sizing")
@@ -276,6 +298,8 @@ def _render_sidebar(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> dict
         "start_at": start_at,
         "time_step_sec": time_step_sec,
         "auto_heaters": auto_heaters,
+        "halt_on_breach": halt_on_breach,
+        "auto_slew": auto_slew,
         "max_solar_w": max_solar_w,
         "battery_wh": battery_wh,
         "initial_soc": initial_soc,
@@ -475,6 +499,14 @@ def _render_editor_tab(
         "to immediately re-simulate."
     )
 
+    slew_warnings = find_missing_slew_warnings(active_sc, active_scen)
+    if slew_warnings:
+        warn_lines = "\n".join(f"- {w}" for w in slew_warnings)
+        st.warning(
+            "**Missing Transition Slews Detected** (or enable *Auto-Insert Transition Slews* in the sidebar):\n"
+            + warn_lines
+        )
+
     with st.form("schedule_and_components_form"):
         st.subheader("1. Mission Activity Schedule")
         activity_options = list(active_sc.activities.keys())
@@ -588,6 +620,9 @@ def _render_compare_tab(
                 solar_mode=m_key,
                 normalize_solar_distance=active_scen.normalize_solar_distance,
                 auto_eclipse_heaters=active_scen.auto_eclipse_heaters,
+                halt_on_breach=active_scen.halt_on_breach,
+                auto_slew=active_scen.auto_slew,
+                auto_slew_duration_sec=active_scen.auto_slew_duration_sec,
                 activities=active_scen.activities,
                 events=active_scen.events,
             )
@@ -716,6 +751,106 @@ def _render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
     st.plotly_chart(build_telemetry_figure(bench_res, x_mode="minutes"), width="stretch")
 
 
+def _render_capacity_tab(
+    active_sc: SpacecraftConfig,
+    cfg: dict[str, object],
+) -> None:
+    st.subheader("Per-Orbit Pass Capacity & Brief Questions")
+    st.markdown(
+        "Sweeps `0` to `N` full **Imaging + Processing + Downlink** cycles per orbit using your "
+        "current sidebar spacecraft sizing, orbit geometry, solar model, and initial SoC."
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+    imaging_min = c1.number_input("Imaging Pass (min)", 1.0, 20.0, 4.0, 0.5)
+    processing_min = c2.number_input("Processing (min)", 1.0, 20.0, 5.0, 0.5)
+    downlink_min = c3.number_input("Downlink Pass (min)", 1.0, 20.0, 5.0, 0.5)
+    max_passes = int(c4.number_input("Max Passes to Test", 1, 8, 5, 1))
+
+    cap_key = repr(
+        (
+            active_sc,
+            cfg["altitude_km"],
+            cfg["inclination_deg"],
+            cfg["raan_deg"],
+            cfg["solar_mode"],
+            cfg["initial_soc"],
+            cfg["num_orbits"],
+            cfg["auto_heaters"],
+            float(imaging_min),
+            float(processing_min),
+            float(downlink_min),
+            max_passes,
+        )
+    )
+    if st.session_state.get("capacity_sweep_key") != cap_key:
+        st.session_state.pop("capacity_sweep_result", None)
+
+    if st.button("🔍 Run Pass Capacity Sweep", type="primary"):
+        sweep = run_pass_capacity_sweep(
+            active_sc,
+            altitude_km=float(cfg["altitude_km"]),
+            inclination_deg=float(cfg["inclination_deg"]),
+            raan_deg=float(cfg["raan_deg"]),
+            solar_mode=str(cfg["solar_mode"]),
+            initial_soc_pct=float(cfg["initial_soc"]),
+            num_orbits=float(cfg["num_orbits"]),
+            max_passes=max_passes,
+            imaging_min=float(imaging_min),
+            processing_min=float(processing_min),
+            downlink_min=float(downlink_min),
+            auto_eclipse_heaters=bool(cfg["auto_heaters"]),
+        )
+        st.session_state.capacity_sweep_result = sweep
+        st.session_state.capacity_sweep_key = cap_key
+
+    sweep: CapacitySweepResult | None = st.session_state.get("capacity_sweep_result")
+    if sweep is None:
+        st.info("Click **Run Pass Capacity Sweep** to evaluate 0..N cycles/orbit.")
+        return
+
+    q1, q2, q3 = st.columns(3)
+    q1.metric(
+        "1. Quiet Orbit Recovers?",
+        "YES" if sweep.quiet_orbit_recovers else "NO",
+        delta="0 passes/orbit",
+        delta_color="normal" if sweep.quiet_orbit_recovers else "inverse",
+    )
+    q2.metric(
+        "2. Max Sustainable Passes",
+        f"{sweep.max_sustainable_passes} / orbit",
+        delta=f"Healthy in window: {sweep.max_healthy_passes}",
+    )
+    q3.metric(
+        "3. First Fatal Workload",
+        f"{sweep.first_failing_passes} / orbit" if sweep.first_failing_passes is not None else "None",
+        delta=f"Limit < {active_sc.battery.min_soc_pct:.0f}% SoC",
+        delta_color="off",
+    )
+
+    sweep_df = pd.DataFrame(
+        [
+            {
+                "Passes / Orbit": pt.passes_per_orbit,
+                "Status": "HEALTHY" if pt.healthy else "DEAD",
+                "Power Positive": "Yes" if pt.power_positive else "No",
+                "Min SoC (%)": round(pt.min_soc_pct, 2),
+                "Final SoC (%)": round(pt.final_soc_pct, 2),
+                "Net Margin (Wh/orb)": round(pt.margin_wh_per_orbit, 2),
+                "Breach Time (min)": round(pt.first_breach_time_min, 1)
+                if pt.first_breach_time_min is not None
+                else None,
+            }
+            for pt in sweep.points
+        ]
+    )
+    st.dataframe(sweep_df, width="stretch", hide_index=True)
+    st.plotly_chart(
+        build_capacity_sweep_figure(sweep, min_soc_limit_pct=active_sc.battery.min_soc_pct),
+        width="stretch",
+    )
+
+
 def run_dashboard() -> None:
     st.set_page_config(
         page_title="Spacecraft Power Model (Basilisk)",
@@ -737,6 +872,8 @@ def run_dashboard() -> None:
     start_at = str(cfg["start_at"])
     time_step_sec = float(cfg["time_step_sec"])
     auto_heaters = bool(cfg["auto_heaters"])
+    halt_on_breach = bool(cfg["halt_on_breach"])
+    auto_slew = bool(cfg["auto_slew"])
     max_solar_w = float(cfg["max_solar_w"])
     battery_wh = float(cfg["battery_wh"])
     initial_soc = float(cfg["initial_soc"])
@@ -765,6 +902,8 @@ def run_dashboard() -> None:
         initial_soc_pct=initial_soc,
         solar_mode=solar_mode,
         auto_eclipse_heaters=auto_heaters,
+        halt_on_breach=halt_on_breach,
+        auto_slew=auto_slew,
         events=active_events,
     )
 
@@ -797,12 +936,13 @@ def run_dashboard() -> None:
     _render_kpis_and_pin_bar(result, active_scen, cfg)
 
     sim_key = repr((active_sc, active_scen))
-    tab_viz, tab_telemetry, tab_editor, tab_compare, tab_verify = st.tabs(
+    tab_viz, tab_telemetry, tab_editor, tab_compare, tab_capacity, tab_verify = st.tabs(
         [
             "🌍 3D Orbit & Attitude Visualizer",
             "📈 Telemetry & Power Plots",
             "🛠️ Edit Schedule & Components",
             f"⚖️ Compare Runs ({len(st.session_state.pinned_runs)})",
+            "📊 Capacity Sweep",
             "✅ Hand-Calc Verification",
         ]
     )
@@ -833,6 +973,9 @@ def run_dashboard() -> None:
 
     with tab_compare:
         _render_compare_tab(base_sc, active_sc, active_scen, presets)
+
+    with tab_capacity:
+        _render_capacity_tab(active_sc, cfg)
 
     with tab_verify:
         _render_verify_tab(active_sc, altitude_km)

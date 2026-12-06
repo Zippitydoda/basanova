@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -15,6 +17,9 @@ from .telemetry_utils import (
     find_true_spans,
     iter_activity_segments,
 )
+
+if TYPE_CHECKING:
+    from .capacity import CapacitySweepResult
 
 
 def build_telemetry_figure(
@@ -355,6 +360,90 @@ def build_comparison_figure(
             "xanchor": "left",
             "x": 0.0,
         },
+        template="plotly_white",
+    )
+    return fig
+
+
+def build_capacity_sweep_figure(
+    sweep: CapacitySweepResult,
+    min_soc_limit_pct: float = 30.0,
+) -> go.Figure:
+    """Create a 2-panel chart showing Min SoC (%) and Net Margin (Wh/orbit) vs. passes/orbit."""
+    passes = [pt.passes_per_orbit for pt in sweep.points]
+    min_socs = [pt.min_soc_pct for pt in sweep.points]
+    margins = [pt.margin_wh_per_orbit for pt in sweep.points]
+    bar_colors = [
+        "#16a34a" if (pt.healthy and pt.power_positive) else ("#f59e0b" if pt.healthy else "#dc2626")
+        for pt in sweep.points
+    ]
+
+    fig = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.10,
+        subplot_titles=(
+            "Minimum Battery SoC Reached vs. Passes / Orbit",
+            "Net Energy Margin per Orbit (Wh/orbit)",
+        ),
+    )
+    fig.add_hrect(
+        y0=0.0,
+        y1=min_soc_limit_pct,
+        fillcolor="rgba(248, 113, 113, 0.14)",
+        line_width=0,
+        layer="below",
+        row=1,
+        col=1,
+    )
+    fig.add_hline(
+        y=min_soc_limit_pct,
+        line_dash="dash",
+        line_color="#dc2626",
+        annotation_text=f"Survival Limit ({min_soc_limit_pct:.0f}%)",
+        annotation_position="bottom right",
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=passes,
+            y=min_socs,
+            mode="lines+markers",
+            name="Min SoC (%)",
+            line={"color": "#0f172a", "width": 2.4},
+            marker={"size": 10, "color": bar_colors},
+            hovertemplate="<b>%{x} passes/orbit</b><br>Min SoC: %{y:.2f}%<extra></extra>",
+        ),
+        row=1,
+        col=1,
+    )
+    fig.add_hline(y=0.0, line_color="#64748b", line_width=1.2, row=2, col=1)
+    fig.add_trace(
+        go.Bar(
+            x=passes,
+            y=margins,
+            name="Margin (Wh/orbit)",
+            marker_color=bar_colors,
+            hovertemplate="<b>%{x} passes/orbit</b><br>Margin: %{y:+.2f} Wh/orb<extra></extra>",
+        ),
+        row=2,
+        col=1,
+    )
+
+    fig.update_yaxes(title_text="Min SoC (%)", range=[0, 105], row=1, col=1)
+    fig.update_yaxes(title_text="Margin (Wh/orb)", row=2, col=1)
+    fig.update_xaxes(
+        title_text="Imaging + Processing + Downlink Passes per Orbit",
+        dtick=1,
+        row=2,
+        col=1,
+    )
+    fig.update_layout(
+        height=540,
+        margin={"l": 60, "r": 30, "t": 50, "b": 50},
+        showlegend=False,
         template="plotly_white",
     )
     return fig

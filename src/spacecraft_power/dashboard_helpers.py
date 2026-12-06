@@ -232,6 +232,9 @@ def build_updated_scenario(
     events: list[ScheduledEvent],
     inclination_deg: float | None = None,
     raan_deg: float | None = None,
+    halt_on_breach: bool | None = None,
+    auto_slew: bool | None = None,
+    auto_slew_duration_sec: float | None = None,
     name: str | None = None,
 ) -> ScenarioConfig:
     new_orbit = OrbitSpec(
@@ -252,6 +255,13 @@ def build_updated_scenario(
         initial_soc_pct=float(initial_soc_pct),
         solar_mode=str(solar_mode),
         auto_eclipse_heaters=bool(auto_eclipse_heaters),
+        halt_on_breach=bool(halt_on_breach)
+        if halt_on_breach is not None
+        else base_scenario.halt_on_breach,
+        auto_slew=bool(auto_slew) if auto_slew is not None else base_scenario.auto_slew,
+        auto_slew_duration_sec=float(auto_slew_duration_sec)
+        if auto_slew_duration_sec is not None
+        else base_scenario.auto_slew_duration_sec,
         events=events,
     )
 
@@ -275,6 +285,11 @@ def scenario_to_yaml_string(scenario_cfg: ScenarioConfig) -> str:
         "auto_eclipse_heaters": scenario_cfg.auto_eclipse_heaters,
         "default_activity": scenario_cfg.default_activity,
     }
+    if scenario_cfg.halt_on_breach:
+        payload["halt_on_breach"] = True
+    if scenario_cfg.auto_slew:
+        payload["auto_slew"] = True
+        payload["auto_slew_duration_min"] = round(scenario_cfg.auto_slew_duration_sec / 60.0, 3)
     if scenario_cfg.default_component_modes:
         payload["default_component_modes"] = dict(scenario_cfg.default_component_modes)
     serialized_events: list[dict[str, Any]] = []

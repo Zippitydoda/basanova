@@ -1,10 +1,10 @@
 name: On the Edge (Maximum Sustainable Ops)
 description: >
-  Five-orbit maximum sustainable duty cycle at 500 km: three daytime imaging
-  collections (including a noon pass with steep cosine loss), onboard processing,
-  one daytime downlink, and one extended eclipse downlink per orbit. Skims just
-  above the 30% survival threshold (~31.5% min SoC) while staying barely power
-  positive (~+1.5 Wh/orbit net margin).
+  Five-orbit maximum sustainable duty cycle at 500 km starting at 31.5% SoC to
+  probe the 30% survival boundary: three daytime imaging collections (including a
+  noon pass with steep cosine loss), onboard processing, one daytime downlink, and
+  two realistic (~9 min) eclipse ground-station passes per orbit. Skims just above
+  the 30% limit (~31.5% min SoC) while staying barely power positive (~+1 to +3 Wh/orbit).
 
 orbit:
   altitude_km: 500.0
@@ -76,28 +76,48 @@ events:
     label: Day downlink
   - orbit: all
     start_min: 48.5
-    duration_min: 4.5
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to target 3
+  - orbit: all
+    start_min: 49.5
+    duration_min: 4.0
     activity: imaging
     label: Imaging 3
   - orbit: all
-    start_min: 53.0
-    duration_min: 5.5
+    start_min: 53.5
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to sun
+  - orbit: all
+    start_min: 54.5
+    duration_min: 5.0
     activity: processing
     label: Processing 3
 
-  # Extended Eclipse Ground Station Downlink #2
+  # Two realistic ~9.5-min LEO Eclipse Ground Station Downlinks
   - orbit: all
     start_min: 63.0
     duration_min: 1.0
     activity: slew_fast
-    label: Slew to night GS
+    label: Slew to night GS 1
   - orbit: all
     start_min: 64.0
-    duration_min: 19.0
+    duration_min: 9.5
     activity: downlinking
-    label: Eclipse downlink
+    label: Eclipse downlink 1
   - orbit: all
-    start_min: 83.0
+    start_min: 73.5
+    duration_min: 1.0
+    activity: slew_fast
+    label: Slew to night GS 2
+  - orbit: all
+    start_min: 74.5
+    duration_min: 9.0
+    activity: downlinking
+    label: Eclipse downlink 2
+  - orbit: all
+    start_min: 83.5
     duration_min: 1.0
     activity: slew_fast
     label: Slew to dawn sun

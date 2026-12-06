@@ -39,8 +39,8 @@ Inside the browser app (`http://localhost:8501`) you get:
   - Interactive solar-illuminated 3D Earth globe (`+X` sunlit dayside, `-X` nightside), translucent 3D Earth umbra shadow cylinder, incoming sunbeams, activity-colored orbital trajectory, ground-target & ground-station surface pins, live **Solar Array Normal** vector, and **Camera / Downlink Line-of-Sight** beam.
   - Drag the **Mission Time Scrubber** or press **▶ Play Orbit** inside the 3D scene, view the companion 2D Ecliptic & Ground-Track map, and switch **Orbit Plane Presets** (`Equatorial 0°`, `ISS 51.6°`, `Polar 90°`, or `Sun-Sync Dawn-Dusk 97.4°` which clears Earth's shadow completely!).
   - One-click **Standalone 3D HTML** download and native **Basilisk Vizard (`.bin`)** export.
-- **📈 Telemetry, 🛠️ Live Schedule/Component Editor & ⚖️ Multi-Run Comparison (Stage 2)**:
-  - Adjust altitude, orbits, solar array wattage, battery capacity, initial SoC, survival limit, and off-sun solar array model (`cosine_3d`, `fixed_fraction`, `zero_off_sun`), edit mission events/component wattages, export custom `.yaml` scenarios, and overlay pinned runs side-by-side.
+- **📈 Telemetry, 🛠️ Live Schedule/Component Editor, 📊 Pass Capacity Sweep & ⚖️ Multi-Run Comparison (Stage 2)**:
+  - Adjust altitude, orbits, solar array wattage, battery capacity, initial SoC, survival limit, `halt_on_breach` shutdown, `auto_slew` transition insertion, and off-sun solar array model (`cosine_3d`, `fixed_fraction`, `zero_off_sun`), sweep `0..N` imaging+processing+downlink cycles/orbit to find max sustainable capacity, edit mission events/component wattages, export custom `.yaml` scenarios, and overlay pinned runs side-by-side.
 
 ### 3. Verify Against Closed-Form Hand Calculations (CLI)
 
@@ -48,7 +48,7 @@ Inside the browser app (`http://localhost:8501`) you get:
 .venv\Scripts\python run_power_sim.py --verify
 ```
 
-### 3. Run Any Scenario from the Command Line
+### 4. Run Scenarios or Capacity Sweeps from the Command Line
 
 ```powershell
 # Single scenario (writes 4-panel telemetry plot to outputs/easy.png)
@@ -61,16 +61,21 @@ Inside the browser app (`http://localhost:8501`) you get:
   configs/scenarios/on_the_edge.yaml `
   configs/scenarios/too_much.yaml
 
-# Override altitude, solar power model, initial SoC, or export CSV telemetry
+# Sweep 0..5 imaging+processing+downlink cycles/orbit to find max sustainable capacity
+.venv\Scripts\python run_power_sim.py --spacecraft configs/spacecraft.yaml --capacity-sweep --max-passes 5
+
+# Override altitude, solar power model, auto-slews, dead shutdown, or export CSV telemetry
 .venv\Scripts\python run_power_sim.py `
   --spacecraft configs/spacecraft.yaml `
   --scenario configs/scenarios/on_the_edge.yaml `
   --altitude-km 800 `
   --solar-mode zero_off_sun `
+  --auto-slew `
+  --halt-on-breach `
   --csv outputs/on_the_edge_800km.csv
 ```
 
-### 4. Run Automated Tests
+### 5. Run Automated Tests
 
 ```powershell
 .venv\Scripts\pytest -v
@@ -89,5 +94,15 @@ Inside the browser app (`http://localhost:8501`) you get:
 | :--- | :--- | :--- |
 | **Basic** | `configs/scenarios/basic.yaml` | 1 orbit, constant 50 W load, sun-pointing from 60% SoC. Matches closed-form hand calculation (`83.47%` final SoC) within `< 0.02%`. |
 | **Easy** | `configs/scenarios/easy.yaml` | 5 orbits from 80% SoC: 1 imaging pass + processing + 1 downlink per orbit. Reaches 100% SoC every orbit and stays >= 80%. |
-| **On the Edge** | `configs/scenarios/on_the_edge.yaml` | 5 orbits from 31.5% SoC: 3 daytime imaging/processing passes + 1 daytime downlink + 1 eclipse downlink per orbit. Skims 31.5% min SoC with ~`+1.5 Wh/orbit` net margin. |
-| **Too Much** | `configs/scenarios/too_much.yaml` | 6 orbits from 80% SoC: prolonged off-sun swaths + heavy day/night downlinks starve recovery and breach the 30% death threshold (`14.5%` final SoC). |
+| **On the Edge** | `configs/scenarios/on_the_edge.yaml` | 5 orbits from 31.5% SoC: 3 daytime imaging/processing passes + 1 daytime downlink + 2 realistic ~9-min eclipse downlinks per orbit. Skims ~31.5% min SoC with ~`+1–3 Wh/orbit` net margin. |
+| **Too Much** | `configs/scenarios/too_much.yaml` | 6 orbits from 80% SoC: prolonged off-sun swaths + heavy day/night downlinks starve recovery and breach the 30% death threshold. |
+
+---
+
+## Physics, Equations & Modeling Assumptions
+
+- **Circular Two-Body Orbit:** Orbital radius $r = R_E + h$ and period $T = 2\pi\sqrt{r^3 / \mu_E}$, integrated by Basilisk `Spacecraft` + Earth point-mass gravity.
+- **Sun & Eclipse Geometry:** Fixed Sun at 1 AU along $+X$. Basilisk `Eclipse` computes a 3D conical umbra/penumbra `shadowFactor` $\in [0, 1]$, compared against the idealized cylindrical shadow fraction $f_{\text{ecl}} = \frac{1}{\pi}\arcsin(R_E / r)$ in `--verify`.
+- **3D Attitude & Solar Cosine Loss:** Off-sun activities orient the camera/antenna boresight to the nadir or ground target via TRIAD and interpolate slews via rest-to-rest S-curve quaternion SLERP. `SimpleSolarPanel` computes $P_{\text{solar}} = \text{shadowFactor} \cdot P_{\max} \cdot \max(0, \hat{n}_N \cdot \hat{s}_N)$ in `cosine_3d` mode.
+- **Battery Energy Integration:** `SimpleBattery` integrates net bus power $P_{\text{net}} = P_{\text{solar}} - \sum_i P_i$ over each timestep, clamped to $[0, E_{\text{cap}}]$.
+- **Key Simplifications:** 100% battery charge/discharge efficiency (no Coulombic or DC-DC converter loss), no solar cell thermal/degradation derating, circular orbit without $J_2$ or atmospheric drag, and kinematic attitude slews (reaction wheel power is modeled in the power budget without torque-saturation dynamics).

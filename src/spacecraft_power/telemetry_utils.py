@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 ACTIVITY_COLORS: dict[str, str] = {
     "charging": "#22c55e",
     "eclipse standby": "#94a3b8",
+    "dead (low battery)": "#991b1b",
     "warmup": "#86efac",
     "slew_slow": "#fdba74",
     "slew_fast": "#fb923c",
@@ -82,18 +83,28 @@ def iter_activity_segments(activity_series: Sequence[str]) -> list[tuple[int, in
     return segments
 
 
-def display_activity_label(activity: str, in_eclipse: bool) -> str:
-    """Return user-facing activity label, replacing 'charging' with 'eclipse standby' in shadow."""
+def dead_mask_for_result(res: SimulationResult) -> np.ndarray:
+    """Return boolean mask marking timesteps at or after the first battery survival breach."""
+    if res.summary.first_breach_time_min is None:
+        return np.zeros(len(res.time_min), dtype=bool)
+    return res.time_min >= (res.summary.first_breach_time_min - 1e-9)
+
+
+def display_activity_label(activity: str, in_eclipse: bool, is_dead: bool = False) -> str:
+    """Return user-facing activity label accounting for breach state and eclipse standby."""
+    if is_dead or activity == "dead (low battery)":
+        return "dead (low battery)"
     if in_eclipse and activity == "charging":
         return "eclipse standby"
     return activity
 
 
 def display_activity_series(res: SimulationResult) -> list[str]:
-    """Return per-timestep user-facing activity labels accounting for eclipse state."""
+    """Return per-timestep user-facing activity labels accounting for eclipse and breach state."""
+    dead_mask = dead_mask_for_result(res)
     return [
-        display_activity_label(act, bool(ecl))
-        for act, ecl in zip(res.activity_series, res.in_eclipse)
+        display_activity_label(act, bool(ecl), bool(dead))
+        for act, ecl, dead in zip(res.activity_series, res.in_eclipse, dead_mask)
     ]
 
 
