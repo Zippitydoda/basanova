@@ -1,14 +1,7 @@
 #!/usr/bin/env python3
-"""Streamlit entry point for Stage 2 interactive dashboard (`streamlit run app.py`)."""
+"""Streamlit entry point for the interactive dashboard (`streamlit run app.py`)."""
 
 from __future__ import annotations
-
-import sys
-from pathlib import Path
-
-_SRC_DIR = str(Path(__file__).resolve().parent / "src")
-if _SRC_DIR not in sys.path:
-    sys.path.insert(0, _SRC_DIR)
 
 from spacecraft_power.dashboard import run_dashboard
 
