@@ -7,9 +7,14 @@ from pathlib import Path
 from streamlit.testing.v1 import AppTest
 
 
+def _dashboard_sources(project_root: Path) -> str:
+    dash_dir = project_root / "src" / "spacecraft_power" / "dashboard"
+    return "\n".join(p.read_text(encoding="utf-8") for p in sorted(dash_dir.glob("*.py")))
+
+
 def test_no_unsafe_html_and_vizard_invalidated_on_param_change(project_root: Path) -> None:
     """Ensure changing sidebar sliders invalidates cached Vizard binary downloads."""
-    dashboard_src = (project_root / "src" / "spacecraft_power" / "dashboard.py").read_text(encoding="utf-8")
+    dashboard_src = _dashboard_sources(project_root)
     assert "unsafe_allow_html" not in dashboard_src
 
     at = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
@@ -63,7 +68,7 @@ def test_streamlit_stage3_visualizer_and_vizard_button(project_root: Path) -> No
 
 def test_streamlit_prepare_standalone_html_and_architecture_guards(project_root: Path) -> None:
     """Verify dashboard uses isolated components.html (no @st.fragment or unsafe_allow_html) and prepares HTML."""
-    dashboard_src = (project_root / "src" / "spacecraft_power" / "dashboard.py").read_text(encoding="utf-8")
+    dashboard_src = _dashboard_sources(project_root)
     assert "components.html" in dashboard_src
     assert "@st.fragment" not in dashboard_src
     assert "unsafe_allow_html" not in dashboard_src

@@ -25,7 +25,11 @@ Each simulation builds and executes a multi-model Basilisk task (`epsSimTask`):
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\pip install -e ".[dev]"
+# Full interactive dashboard, 3D visualizer, plots, and test suite
+.venv\Scripts\pip install -e ".[ui,dev]"
+
+# Or core headless physics library / --no-plot CLI only (without Streamlit, Plotly, or Matplotlib)
+.venv\Scripts\pip install -e .
 ```
 
 This editable install also registers the `spacecraft-power` CLI command.
@@ -127,15 +131,21 @@ Both YAML and JSON configuration files are supported:
 - `app.py` / `run_power_sim.py` — Root entry points for the Streamlit studio and CLI runner.
 - `configs/` — Baseline `spacecraft.yaml` and starter mission `scenarios/*.yaml`.
 - `src/spacecraft_power/`:
+  - `__init__.py` — Headless public library API (`load_spacecraft`, `load_scenario`, `run_simulation`, `verify_constant_load_single_orbit`, `run_pass_capacity_sweep`).
+  - `constants.py` — Shared physical Earth/solar constants, circular orbital parameters, and orbit interval expansion.
+  - `paths.py` — Wheel-safe resolution for `configs/` (`SPACECRAFT_POWER_CONFIG_DIR` env override, CWD, or repo root).
   - `models.py` — Dataclasses, validation, and YAML/JSON loaders.
   - `kinematics.py` — TRIAD pointing, off-Sun tilt DCMs, and cubic smoothstep quaternion SLERP.
-  - `simulation.py` — Basilisk simulation assembly (`MissionActivityController`, orbit, eclipse, solar array, sinks, battery).
+  - `schedule.py` — Pure-Python timeline expansion, auto-slew insertion, and missing-slew checks.
+  - `controller.py` — `MissionActivityController` Basilisk `SysModel` driving pointing MRPs and component sinks.
+  - `simulation.py` — Basilisk orbital, eclipse, solar array, and battery simulation assembly.
   - `verification.py` — Closed-form cylindrical-shadow analytical benchmark vs. Basilisk.
   - `capacity.py` — Per-orbit pass-capacity sweep runner and report formatter.
-  - `cli.py` — Argument parser and CLI workflow.
-  - `dashboard.py` & `dashboard_helpers.py` — Streamlit UI and pure-Python schedule/component table helpers.
+  - `cli.py` — Argument parser and CLI workflow (with lazy `[ui]` imports for plotting/HTML exports).
+  - `dashboard/` — Modular Streamlit UI package (`__init__.py`, `state.py`, `sidebar.py`, `tabs_visuals.py`, `tabs_mission.py`, `tabs_analysis.py`) and `dashboard_helpers.py` for pure-Python table/YAML transforms.
   - `plotly_charts.py`, `plotting.py`, `telemetry_utils.py` — Interactive Plotly telemetry/comparison charts, Matplotlib exports, CSV/segment helpers.
-  - `visualizer.py` & `_visualizer_template.py` — 3D/2D Plotly orbit & attitude visualizer and self-contained HTML animation player.
+  - `visualizer.py`, `_viz_3d.py`, `_viz_2d.py`, `_viz_player.py`, `_visualizer_template.py` — 3D/2D Plotly orbit & attitude visualizer and self-contained HTML animation player.
+- `.github/workflows/ci.yml` — Automated GitHub Actions CI running Pylint and `pytest`.
 - `tests/` — `conftest.py` plus `unit/`, `physics/`, and `integration/` pytest suites.
 
 ---

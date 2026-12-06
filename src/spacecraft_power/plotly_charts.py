@@ -1,4 +1,4 @@
-"""Interactive Plotly telemetry and multi-run comparison figures for Stage 2."""
+"""Interactive Plotly telemetry, multi-run comparison, and capacity-sweep figures."""
 
 from __future__ import annotations
 
@@ -22,41 +22,14 @@ if TYPE_CHECKING:
     from .capacity import CapacitySweepResult
 
 
-def build_telemetry_figure(
+def _add_soc_and_power_traces(
+    fig: go.Figure,
     result: SimulationResult,
-    x_mode: str = "minutes",
-) -> go.Figure:
-    """Create a 4-panel interactive Plotly figure with synced x-axes and unified hover."""
-    x = result.orbit_number if x_mode == "orbits" else result.time_min
-    x_label = "Orbit Number" if x_mode == "orbits" else "Mission Elapsed Time (minutes)"
-    x_unit = "orbits" if x_mode == "orbits" else "min"
+    x: np.ndarray,
+    x_mode: str,
+    x_unit: str,
+) -> None:
     s = result.summary
-
-    fig = make_subplots(
-        rows=4,
-        cols=1,
-        shared_xaxes=True,
-        vertical_spacing=0.055,
-        row_heights=[0.32, 0.26, 0.24, 0.18],
-        subplot_titles=(
-            "Battery State of Charge (%)",
-            "Solar Generation, Total Bus Load & Net Power (W)",
-            "Component Power Draw Breakdown (W)",
-            "Solar Array Sun-Tilt Angle (°) & Activity Ribbon",
-        ),
-    )
-
-    # Shaded eclipse intervals across all 4 subplots
-    for x0, x1 in find_true_spans(x, result.in_eclipse):
-        fig.add_vrect(
-            x0=x0,
-            x1=x1,
-            fillcolor="rgba(148, 163, 184, 0.22)",
-            line_width=0,
-            layer="below",
-        )
-
-    # Danger zone below minimum SoC threshold on row 1
     limit_pct = s.min_soc_limit_pct
     fig.add_hrect(
         y0=0.0,
@@ -80,8 +53,6 @@ def build_telemetry_figure(
     )
 
     display_acts = display_activity_series(result)
-
-    # Row 1: Battery SoC + stored Wh customdata
     fig.add_trace(
         go.Scatter(
             x=x,
@@ -90,7 +61,10 @@ def build_telemetry_figure(
             mode="lines",
             name="Battery SoC (%)",
             line={"color": "#0f172a", "width": 2.6},
-            hovertemplate="<b>SoC</b>: %{y:.2f}% (%{customdata[0]:.1f} Wh)<br>Activity: %{customdata[1]}<extra></extra>",
+            hovertemplate=(
+                "<b>SoC</b>: %{y:.2f}% (%{customdata[0]:.1f} Wh)<br>"
+                "Activity: %{customdata[1]}<extra></extra>"
+            ),
         ),
         row=1,
         col=1,
@@ -103,33 +77,16 @@ def build_telemetry_figure(
             y=[s.min_soc_pct],
             mode="markers",
             name=f"Lowest SoC ({s.min_soc_pct:.1f}%)",
-            marker={
-                "size": 10,
-                "color": "#dc2626" if s.limit_broken else "#2563eb",
-                "symbol": "diamond",
-            },
+            marker={"size": 10, "color": "#dc2626" if s.limit_broken else "#2563eb", "symbol": "diamond"},
             hovertemplate=f"<b>Lowest SoC</b>: {s.min_soc_pct:.2f}% @ %{{x:.2f}} {x_unit}<extra></extra>",
         ),
         row=1,
         col=1,
     )
-
     if s.first_breach_time_min is not None:
-        breach_x = (
-            s.first_breach_time_min / s.orbital_period_min
-            if x_mode == "orbits"
-            else s.first_breach_time_min
-        )
-        fig.add_vline(
-            x=breach_x,
-            line_dash="dashdot",
-            line_color="#dc2626",
-            line_width=1.8,
-            row=1,
-            col=1,
-        )
+        breach_x = s.first_breach_time_min / s.orbital_period_min if x_mode == "orbits" else s.first_breach_time_min
+        fig.add_vline(x=breach_x, line_dash="dashdot", line_color="#dc2626", line_width=1.8, row=1, col=1)
 
-    # Row 2: Solar Power, Total Load, Net Power
     fig.add_trace(
         go.Scatter(
             x=x,
@@ -169,7 +126,8 @@ def build_telemetry_figure(
         col=1,
     )
 
-    # Row 3: Stacked Component Loads
+
+def _add_component_and_activity_traces(fig: go.Figure, result: SimulationResult, x: np.ndarray) -> None:
     for idx, (comp_name, watts) in enumerate(result.component_power_w.items()):
         color = COMPONENT_PALETTE[idx % len(COMPONENT_PALETTE)]
         pretty = comp_name.replace("_", " ").title()
@@ -187,7 +145,6 @@ def build_telemetry_figure(
             col=1,
         )
 
-    # Row 4: Solar Array Tilt Angle + Activity Ribbon
     fig.add_trace(
         go.Scatter(
             x=x,
@@ -203,10 +160,9 @@ def build_telemetry_figure(
 
     seen_acts: set[str] = set()
     if len(x) > 1:
-        for seg_start, seg_end, act in iter_activity_segments(display_acts):
+        for seg_start, seg_end, act in iter_activity_segments(display_activity_series(result)):
             x0 = float(x[seg_start])
             x1 = float(x[min(seg_end, len(x) - 1)])
-            col = ACTIVITY_COLORS.get(act, "#64748b")
             show_leg = act not in seen_acts
             seen_acts.add(act)
             fig.add_trace(
@@ -214,7 +170,7 @@ def build_telemetry_figure(
                     x=[x0, x1, x1, x0],
                     y=[100.0, 100.0, 118.0, 118.0],
                     fill="toself",
-                    fillcolor=col,
+                    fillcolor=ACTIVITY_COLORS.get(act, "#64748b"),
                     line={"width": 0},
                     mode="lines",
                     name=f"Act: {act}",
@@ -226,16 +182,40 @@ def build_telemetry_figure(
                 col=1,
             )
 
+
+def build_telemetry_figure(
+    result: SimulationResult,
+    x_mode: str = "minutes",
+) -> go.Figure:
+    """Create a 4-panel interactive Plotly figure with synced x-axes and unified hover."""
+    x = result.orbit_number if x_mode == "orbits" else result.time_min
+    x_label = "Orbit Number" if x_mode == "orbits" else "Mission Elapsed Time (minutes)"
+    x_unit = "orbits" if x_mode == "orbits" else "min"
+
+    fig = make_subplots(
+        rows=4,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.055,
+        row_heights=[0.32, 0.26, 0.24, 0.18],
+        subplot_titles=(
+            "Battery State of Charge (%)",
+            "Solar Generation, Total Bus Load & Net Power (W)",
+            "Component Power Draw Breakdown (W)",
+            "Solar Array Sun-Tilt Angle (°) & Activity Ribbon",
+        ),
+    )
+
+    for x0, x1 in find_true_spans(x, result.in_eclipse):
+        fig.add_vrect(x0=x0, x1=x1, fillcolor="rgba(148, 163, 184, 0.22)", line_width=0, layer="below")
+
+    _add_soc_and_power_traces(fig, result, x, x_mode, x_unit)
+    _add_component_and_activity_traces(fig, result, x)
+
     fig.update_yaxes(title_text="SoC (%)", range=[0, 105], row=1, col=1)
     fig.update_yaxes(title_text="Power (W)", row=2, col=1)
     fig.update_yaxes(title_text="Load (W)", row=3, col=1)
-    fig.update_yaxes(
-        title_text="Tilt (°)",
-        range=[-5, 122],
-        tickvals=[0, 30, 60, 90],
-        row=4,
-        col=1,
-    )
+    fig.update_yaxes(title_text="Tilt (°)", range=[-5, 122], tickvals=[0, 30, 60, 90], row=4, col=1)
     fig.update_xaxes(title_text=x_label, row=4, col=1)
 
     fig.update_layout(
@@ -353,13 +333,7 @@ def build_comparison_figure(
         height=760,
         margin={"l": 60, "r": 30, "t": 55, "b": 50},
         hovermode="x unified",
-        legend={
-            "orientation": "h",
-            "yanchor": "bottom",
-            "y": 1.04,
-            "xanchor": "left",
-            "x": 0.0,
-        },
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.04, "xanchor": "left", "x": 0.0},
         template="plotly_white",
     )
     return fig
@@ -434,12 +408,7 @@ def build_capacity_sweep_figure(
 
     fig.update_yaxes(title_text="Min SoC (%)", range=[0, 105], row=1, col=1)
     fig.update_yaxes(title_text="Margin (Wh/orb)", row=2, col=1)
-    fig.update_xaxes(
-        title_text="Imaging + Processing + Downlink Passes per Orbit",
-        dtick=1,
-        row=2,
-        col=1,
-    )
+    fig.update_xaxes(title_text="Imaging + Processing + Downlink Passes per Orbit", dtick=1, row=2, col=1)
     fig.update_layout(
         height=540,
         margin={"l": 60, "r": 30, "t": 50, "b": 50},

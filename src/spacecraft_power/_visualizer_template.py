@@ -1,4 +1,4 @@
-"""Self-contained HTML/CSS/JS template for the Stage 3 real-time 3D/2D orbit visualizer."""
+"""Self-contained HTML/CSS/JS template for the real-time 3D/2D orbit visualizer."""
 
 from __future__ import annotations
 

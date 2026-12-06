@@ -1,8 +1,9 @@
-"""Pure data transformation helpers for the Stage 2 interactive dashboard."""
+"""Pure data transformation helpers for the interactive mission dashboard."""
 
 from __future__ import annotations
 
 import dataclasses
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -106,6 +107,70 @@ def _parse_orbit_field(raw_val: Any) -> str | int | list[int]:
         return "all"
 
 
+def _find_matching_base(
+    row_pos: int,
+    orbit_val: str | int | list[int],
+    act_str: str,
+    label_str: str,
+    state: tuple[list[ScheduledEvent] | None, set[int]],
+) -> ScheduledEvent | None:
+    base_events, used_base = state
+    if not base_events:
+        return None
+    if row_pos < len(base_events) and row_pos not in used_base:
+        cand = base_events[row_pos]
+        if cand.activity == act_str:
+            used_base.add(row_pos)
+            return cand
+    for b_idx, cand in enumerate(base_events):
+        if b_idx in used_base:
+            continue
+        if cand.activity == act_str and (cand.label or cand.activity) == label_str and cand.orbit == orbit_val:
+            used_base.add(b_idx)
+            return cand
+    return None
+
+
+def _row_to_scheduled_event(
+    row_pos: int,
+    row: pd.Series,
+    state: tuple[list[ScheduledEvent] | None, set[int]],
+) -> ScheduledEvent | None:
+    act = row.get("activity")
+    if act is None or (isinstance(act, float) and np.isnan(act)) or not str(act).strip():
+        return None
+    start_min = row.get("start_min", 0.0)
+    dur_min = row.get("duration_min", 1.0)
+    if pd.isna(start_min) or pd.isna(dur_min):
+        return None
+    dur_sec = float(dur_min) * 60.0
+    if dur_sec <= 0:
+        return None
+
+    act_str = str(act).strip()
+    label_raw = row.get("label")
+    label = (
+        str(label_raw).strip() if label_raw is not None and not pd.isna(label_raw) else act_str
+    ) or act_str
+    orbit_val = _parse_orbit_field(row.get("orbit", "all"))
+    matched = _find_matching_base(row_pos, orbit_val, act_str, label, state)
+
+    return ScheduledEvent(
+        activity=act_str,
+        start_sec=max(0.0, float(start_min) * 60.0),
+        duration_sec=dur_sec,
+        orbit=orbit_val,
+        pointing=matched.pointing if matched else None,
+        boresight=matched.boresight if matched else None,
+        off_sun_deg=matched.off_sun_deg if matched else None,
+        solar_fraction=matched.solar_fraction if matched else None,
+        target_lon_deg=matched.target_lon_deg if matched else None,
+        target_lat_deg=matched.target_lat_deg if matched else 0.0,
+        component_modes=dict(matched.component_modes) if matched else {},
+        label=label,
+    )
+
+
 def dataframe_to_events(
     df: pd.DataFrame,
     base_events: list[ScheduledEvent] | None = None,
@@ -116,77 +181,15 @@ def dataframe_to_events(
     boresight, off_sun_deg, solar_fraction, target_lon_deg, target_lat_deg,
     component_modes) are preserved across edits and exports.
     """
-    events: list[ScheduledEvent] = []
     if df is None or df.empty:
-        return events
+        return []
 
-    used_base: set[int] = set()
-
-    def _find_matching_base(
-        row_pos: int,
-        orbit_val: str | int | list[int],
-        act_str: str,
-        label_str: str,
-    ) -> ScheduledEvent | None:
-        if not base_events:
-            return None
-        # 1. Exact positional match with matching activity
-        if row_pos < len(base_events) and row_pos not in used_base:
-            cand = base_events[row_pos]
-            if cand.activity == act_str:
-                used_base.add(row_pos)
-                return cand
-        # 2. Match by (orbit, activity, label) in case rows were inserted/deleted
-        for b_idx, cand in enumerate(base_events):
-            if b_idx in used_base:
-                continue
-            if (
-                cand.activity == act_str
-                and (cand.label or cand.activity) == label_str
-                and cand.orbit == orbit_val
-            ):
-                used_base.add(b_idx)
-                return cand
-        return None
-
+    events: list[ScheduledEvent] = []
+    state = (base_events, set[int]())
     for row_pos, (_, row) in enumerate(df.iterrows()):
-        act = row.get("activity")
-        if act is None or (isinstance(act, float) and np.isnan(act)) or not str(act).strip():
-            continue
-        start_min = row.get("start_min", 0.0)
-        dur_min = row.get("duration_min", 1.0)
-        if pd.isna(start_min) or pd.isna(dur_min):
-            continue
-        dur_sec = float(dur_min) * 60.0
-        if dur_sec <= 0:
-            continue
-        start_sec = max(0.0, float(start_min) * 60.0)
-        act_str = str(act).strip()
-        label_raw = row.get("label")
-        label = (
-            str(label_raw).strip()
-            if label_raw is not None and not pd.isna(label_raw)
-            else act_str
-        ) or act_str
-        orbit_val = _parse_orbit_field(row.get("orbit", "all"))
-        matched = _find_matching_base(row_pos, orbit_val, act_str, label)
-
-        events.append(
-            ScheduledEvent(
-                activity=act_str,
-                start_sec=start_sec,
-                duration_sec=dur_sec,
-                orbit=orbit_val,
-                pointing=matched.pointing if matched else None,
-                boresight=matched.boresight if matched else None,
-                off_sun_deg=matched.off_sun_deg if matched else None,
-                solar_fraction=matched.solar_fraction if matched else None,
-                target_lon_deg=matched.target_lon_deg if matched else None,
-                target_lat_deg=matched.target_lat_deg if matched else 0.0,
-                component_modes=dict(matched.component_modes) if matched else {},
-                label=label,
-            )
-        )
+        ev_item = _row_to_scheduled_event(row_pos, row, state)
+        if ev_item is not None:
+            events.append(ev_item)
     return events
 
 
@@ -208,6 +211,7 @@ def components_to_dataframe(spacecraft_cfg: SpacecraftConfig) -> pd.DataFrame:
 
 
 def dataframe_to_component_overrides(df: pd.DataFrame) -> dict[tuple[str, str], float]:
+    """Extract edited component wattage overrides mapping ``(component, mode)`` to Watts."""
     overrides: dict[tuple[str, str], float] = {}
     if df is None or df.empty:
         return overrides
@@ -219,50 +223,49 @@ def dataframe_to_component_overrides(df: pd.DataFrame) -> dict[tuple[str, str], 
     return overrides
 
 
+@dataclass(frozen=True)
+class ScenarioUpdate:  # pylint: disable=too-many-instance-attributes
+    """Bundled orbit, simulation mode, and schedule edits applied to a ScenarioConfig."""
+
+    orbit: OrbitSpec
+    initial_soc_pct: float
+    solar_mode: str
+    auto_eclipse_heaters: bool
+    events: list[ScheduledEvent]
+    halt_on_breach: bool | None = None
+    auto_slew: bool | None = None
+    auto_slew_duration_sec: float | None = None
+    name: str | None = None
+
+
 def build_updated_scenario(
     base_scenario: ScenarioConfig,
-    *,
-    altitude_km: float,
-    num_orbits: float,
-    start_at: str,
-    time_step_sec: float,
-    initial_soc_pct: float,
-    solar_mode: str,
-    auto_eclipse_heaters: bool,
-    events: list[ScheduledEvent],
-    inclination_deg: float | None = None,
-    raan_deg: float | None = None,
-    halt_on_breach: bool | None = None,
-    auto_slew: bool | None = None,
-    auto_slew_duration_sec: float | None = None,
-    name: str | None = None,
+    update: ScenarioUpdate,
 ) -> ScenarioConfig:
-    new_orbit = OrbitSpec(
-        altitude_km=float(altitude_km),
-        inclination_deg=float(inclination_deg)
-        if inclination_deg is not None
-        else base_scenario.orbit.inclination_deg,
-        raan_deg=float(raan_deg) if raan_deg is not None else base_scenario.orbit.raan_deg,
-        num_orbits=float(num_orbits),
-        start_at=str(start_at),
-        initial_true_anomaly_deg=base_scenario.orbit.initial_true_anomaly_deg,
-        time_step_sec=float(time_step_sec),
-    )
+    """Return a copy of ``base_scenario`` updated with the interactive fields in ``update``."""
     return dataclasses.replace(
         base_scenario,
-        name=name if name is not None else base_scenario.name,
-        orbit=new_orbit,
-        initial_soc_pct=float(initial_soc_pct),
-        solar_mode=str(solar_mode),
-        auto_eclipse_heaters=bool(auto_eclipse_heaters),
-        halt_on_breach=bool(halt_on_breach)
-        if halt_on_breach is not None
-        else base_scenario.halt_on_breach,
-        auto_slew=bool(auto_slew) if auto_slew is not None else base_scenario.auto_slew,
-        auto_slew_duration_sec=float(auto_slew_duration_sec)
-        if auto_slew_duration_sec is not None
-        else base_scenario.auto_slew_duration_sec,
-        events=events,
+        name=update.name if update.name is not None else base_scenario.name,
+        orbit=update.orbit,
+        initial_soc_pct=float(update.initial_soc_pct),
+        solar_mode=str(update.solar_mode),
+        auto_eclipse_heaters=bool(update.auto_eclipse_heaters),
+        halt_on_breach=(
+            bool(update.halt_on_breach)
+            if update.halt_on_breach is not None
+            else base_scenario.halt_on_breach
+        ),
+        auto_slew=(
+            bool(update.auto_slew)
+            if update.auto_slew is not None
+            else base_scenario.auto_slew
+        ),
+        auto_slew_duration_sec=(
+            float(update.auto_slew_duration_sec)
+            if update.auto_slew_duration_sec is not None
+            else base_scenario.auto_slew_duration_sec
+        ),
+        events=update.events,
     )
 
 

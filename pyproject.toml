@@ -10,16 +10,23 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "bsk>=2.10",
-    "matplotlib>=3.8",
     "numpy>=1.24",
-    "plotly>=5.20",
+    "pandas>=2.0",
     "pyyaml>=6.0",
-    "streamlit>=1.35",
 ]
 
 [project.optional-dependencies]
+ui = [
+    "matplotlib>=3.8",
+    "plotly>=5.20",
+    "streamlit>=1.35",
+]
 dev = [
     "pytest>=8.0",
+    "pylint>=3.0",
+]
+all = [
+    "spacecraft-power[ui,dev]",
 ]
 
 [project.scripts]
@@ -41,4 +48,4 @@ markers = [
 max-line-length = 120
 
 [tool.pylint.basic]
-good-names-rgxs = ["^[a-z][a-z0-9_]*_(B|N|BN|NB|BN_N|CN_N)$"]
+good-names-rgxs = ["^_?[a-z][a-z0-9_]*_(B|N|BN|NB|BN_N|CN_N)(_m|_log)?$"]

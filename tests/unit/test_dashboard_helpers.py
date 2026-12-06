@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from spacecraft_power.dashboard_helpers import (
+    ScenarioUpdate,
     apply_bus_overrides,
     build_updated_scenario,
     components_to_dataframe,
@@ -57,14 +58,13 @@ def test_dashboard_helpers_roundtrip_and_overrides(
     # Export updated scenario to YAML and confirm values reload intact
     updated_scen = build_updated_scenario(
         scen,
-        altitude_km=750.0,
-        num_orbits=2.0,
-        start_at="dawn",
-        time_step_sec=10.0,
-        initial_soc_pct=75.0,
-        solar_mode="fixed_fraction",
-        auto_eclipse_heaters=True,
-        events=rebuilt_events,
+        ScenarioUpdate(
+            orbit=OrbitSpec(altitude_km=750.0, num_orbits=2.0, start_at="dawn", time_step_sec=10.0),
+            initial_soc_pct=75.0,
+            solar_mode="fixed_fraction",
+            auto_eclipse_heaters=True,
+            events=rebuilt_events,
+        ),
     )
     yaml_out = tmp_path / "exported.yaml"
     yaml_out.write_text(scenario_to_yaml_string(updated_scen), encoding="utf-8")

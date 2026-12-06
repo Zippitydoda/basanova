@@ -10,14 +10,14 @@ from typing import Any
 import numpy as np
 import yaml
 
+from .constants import MU_EARTH_M3_S2, REQ_EARTH_KM, iter_event_intervals
+
 VALID_POINTING_MODES = {"sun", "nadir", "ground_target", "off_sun", "slew"}
 VALID_BORESIGHTS = {"panel", "camera", "antenna"}
 VALID_SOLAR_MODES = {"cosine_3d", "fixed_fraction", "zero_off_sun"}
 VALID_START_AT = {"dawn", "noon", "angle"}
 MAX_CONFIG_BYTES = 5 * 1024 * 1024
 MAX_SIMULATION_STEPS = 200_000
-_REQ_EARTH_KM = 6378.1366
-_MU_EARTH_M3_S2 = 3.98600436e14
 
 
 def _unit_vector(vec: list[float] | tuple[float, ...], field_name: str) -> tuple[float, float, float]:
@@ -41,10 +41,7 @@ def _load_structured_file(path: str | Path) -> dict[str, Any]:
             f"Configuration file '{file_path}' exceeds maximum size of {MAX_CONFIG_BYTES} bytes ({file_size} bytes)"
         )
     text = file_path.read_text(encoding="utf-8")
-    if file_path.suffix.lower() == ".json":
-        data = json.loads(text)
-    else:
-        data = yaml.safe_load(text)
+    data = json.loads(text) if file_path.suffix.lower() == ".json" else yaml.safe_load(text)
     if not isinstance(data, dict):
         raise ValueError(f"Expected top-level mapping in {file_path}, got {type(data).__name__}")
     return data
@@ -52,6 +49,8 @@ def _load_structured_file(path: str | Path) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class SolarArraySpec:
+    """Solar array peak capacity, cell conversion efficiency, and body-frame normal."""
+
     max_power_w: float = 200.0
     efficiency: float = 0.25
     panel_normal_B: tuple[float, float, float] = (0.0, 0.0, 1.0)
@@ -59,23 +58,30 @@ class SolarArraySpec:
 
 @dataclass(frozen=True)
 class GeometrySpec:
+    """Body-frame boresight unit vectors for spacecraft payload instruments."""
+
     camera_boresight_B: tuple[float, float, float] = (1.0, 0.0, 0.0)
     antenna_boresight_B: tuple[float, float, float] = (0.0, 1.0, 0.0)
 
 
 @dataclass(frozen=True)
 class BatterySpec:
+    """Battery energy capacity, minimum survival SoC limit, and default initial SoC."""
+
     capacity_wh: float = 500.0
     min_soc_pct: float = 30.0
     default_initial_soc_pct: float = 80.0
 
     @property
     def capacity_j(self) -> float:
+        """Total battery storage capacity in Joules."""
         return self.capacity_wh * 3600.0
 
 
 @dataclass(frozen=True)
 class ComponentSpec:
+    """Hardware subsystem definition mapping discrete operating modes to power draw (W)."""
+
     name: str
     modes: dict[str, float]
     default_mode: str
@@ -83,6 +89,7 @@ class ComponentSpec:
     notes: str = ""
 
     def power_for_mode(self, mode: str) -> float:
+        """Return power draw in Watts for ``mode``, raising ValueError if undefined."""
         if mode not in self.modes:
             valid = ", ".join(sorted(self.modes.keys()))
             raise ValueError(
@@ -93,9 +100,11 @@ class ComponentSpec:
 
 @dataclass(frozen=True)
 class ActivityTemplate:
+    """Reusable attitude and component-mode profile referenced by scheduled events."""
+
     name: str
     pointing: str = "sun"
-    boresight: str = "panel"  # 'panel' | 'camera' | 'antenna'
+    boresight: str = "panel"
     component_modes: dict[str, str] = field(default_factory=dict)
     solar_fraction: float = 1.0
     off_sun_deg: float = 0.0
@@ -103,7 +112,9 @@ class ActivityTemplate:
 
 
 @dataclass(frozen=True)
-class SpacecraftConfig:
+class SpacecraftConfig:  # pylint: disable=too-many-instance-attributes
+    """Complete spacecraft bus geometry, power hardware, and reusable activity definitions."""
+
     name: str
     mass_kg: float
     solar_array: SolarArraySpec
@@ -114,38 +125,43 @@ class SpacecraftConfig:
     description: str = ""
 
     def validate(self) -> None:
+        """Validate physical bounds and cross-references across components and activities."""
         if self.mass_kg <= 0:
             raise ValueError(f"mass_kg must be positive, got {self.mass_kg}")
         if self.solar_array.max_power_w < 0:
             raise ValueError("solar_array.max_power_w must be >= 0")
-        if not (0.0 < self.solar_array.efficiency <= 1.0):
+        if not 0.0 < self.solar_array.efficiency <= 1.0:
             raise ValueError("solar_array.efficiency must be in (0, 1]")
         if self.battery.capacity_wh <= 0:
             raise ValueError("battery.capacity_wh must be > 0")
-        if not (0.0 <= self.battery.min_soc_pct <= 100.0):
+        if not 0.0 <= self.battery.min_soc_pct <= 100.0:
             raise ValueError("battery.min_soc_pct must be in [0, 100]")
-        if not (0.0 <= self.battery.default_initial_soc_pct <= 100.0):
+        if not 0.0 <= self.battery.default_initial_soc_pct <= 100.0:
             raise ValueError("battery.default_initial_soc_pct must be in [0, 100]")
 
         for comp in self.components.values():
-            if comp.default_mode not in comp.modes:
-                raise ValueError(
-                    f"Component '{comp.name}' default_mode '{comp.default_mode}' not in {list(comp.modes)}"
-                )
-            if comp.eclipse_mode is not None and comp.eclipse_mode not in comp.modes:
-                raise ValueError(
-                    f"Component '{comp.name}' eclipse_mode '{comp.eclipse_mode}' not in {list(comp.modes)}"
-                )
-            for mode_name, watts in comp.modes.items():
-                if watts < 0:
-                    raise ValueError(
-                        f"Component '{comp.name}' mode '{mode_name}' has negative power draw {watts} W"
-                    )
-
+            self._validate_component(comp)
         for act in self.activities.values():
-            self._validate_activity(act)
+            self.validate_activity(act)
 
-    def _validate_activity(self, act: ActivityTemplate) -> None:
+    @staticmethod
+    def _validate_component(comp: ComponentSpec) -> None:
+        if comp.default_mode not in comp.modes:
+            raise ValueError(
+                f"Component '{comp.name}' default_mode '{comp.default_mode}' not in {list(comp.modes)}"
+            )
+        if comp.eclipse_mode is not None and comp.eclipse_mode not in comp.modes:
+            raise ValueError(
+                f"Component '{comp.name}' eclipse_mode '{comp.eclipse_mode}' not in {list(comp.modes)}"
+            )
+        for mode_name, watts in comp.modes.items():
+            if watts < 0:
+                raise ValueError(
+                    f"Component '{comp.name}' mode '{mode_name}' has negative power draw {watts} W"
+                )
+
+    def validate_activity(self, act: ActivityTemplate) -> None:
+        """Validate pointing, boresight, solar_fraction, and component modes of one activity."""
         if act.pointing not in VALID_POINTING_MODES:
             raise ValueError(
                 f"Activity '{act.name}' pointing '{act.pointing}' must be one of {sorted(VALID_POINTING_MODES)}"
@@ -154,7 +170,7 @@ class SpacecraftConfig:
             raise ValueError(
                 f"Activity '{act.name}' boresight '{act.boresight}' must be one of {sorted(VALID_BORESIGHTS)}"
             )
-        if not (0.0 <= act.solar_fraction <= 1.0):
+        if not 0.0 <= act.solar_fraction <= 1.0:
             raise ValueError(
                 f"Activity '{act.name}' solar_fraction must be in [0, 1], got {act.solar_fraction}"
             )
@@ -168,6 +184,8 @@ class SpacecraftConfig:
 
 @dataclass(frozen=True)
 class OrbitSpec:
+    """Circular orbit geometry, simulation duration, starting phase, and timestep."""
+
     altitude_km: float = 500.0
     inclination_deg: float = 0.0
     raan_deg: float = 0.0
@@ -178,11 +196,13 @@ class OrbitSpec:
 
 
 @dataclass(frozen=True)
-class ScheduledEvent:
+class ScheduledEvent:  # pylint: disable=too-many-instance-attributes
+    """Timed mission activity block with optional pointing, target, and mode overrides."""
+
     activity: str
     start_sec: float
     duration_sec: float
-    orbit: str | int | list[int] = "all"  # 'all', 'absolute', int (1-based), or list[int]
+    orbit: str | int | list[int] = "all"
     pointing: str | None = None
     boresight: str | None = None
     off_sun_deg: float | None = None
@@ -194,11 +214,14 @@ class ScheduledEvent:
 
     @property
     def end_sec(self) -> float:
+        """End offset in seconds (``start_sec + duration_sec``)."""
         return self.start_sec + self.duration_sec
 
 
 @dataclass(frozen=True)
-class ScenarioConfig:
+class ScenarioConfig:  # pylint: disable=too-many-instance-attributes
+    """Complete mission scenario specification, simulation flags, and activity timeline."""
+
     name: str
     description: str
     orbit: OrbitSpec
@@ -214,12 +237,7 @@ class ScenarioConfig:
     activities: dict[str, ActivityTemplate] = field(default_factory=dict)
     events: list[ScheduledEvent] = field(default_factory=list)
 
-    def validate_against(
-        self,
-        spacecraft: SpacecraftConfig,
-        *,
-        max_steps: int = MAX_SIMULATION_STEPS,
-    ) -> None:
+    def _validate_scalar_fields(self, spacecraft: SpacecraftConfig, max_steps: int) -> tuple[float, float]:
         if self.orbit.altitude_km <= 80.0:
             raise ValueError(f"orbit.altitude_km must be > 80 km, got {self.orbit.altitude_km}")
         if self.orbit.num_orbits <= 0.0:
@@ -230,15 +248,15 @@ class ScenarioConfig:
             raise ValueError(f"orbit.start_at must be one of {sorted(VALID_START_AT)}")
         if self.solar_mode not in VALID_SOLAR_MODES:
             raise ValueError(f"solar_mode must be one of {sorted(VALID_SOLAR_MODES)}")
-        if self.initial_soc_pct is not None and not (0.0 <= self.initial_soc_pct <= 100.0):
+        if self.initial_soc_pct is not None and not 0.0 <= self.initial_soc_pct <= 100.0:
             raise ValueError(f"initial_soc_pct must be in [0, 100], got {self.initial_soc_pct}")
         if self.auto_slew_duration_sec <= 0.0:
             raise ValueError(
                 f"auto_slew_duration_sec must be > 0, got {self.auto_slew_duration_sec}"
             )
 
-        r_orb_m = (_REQ_EARTH_KM + self.orbit.altitude_km) * 1000.0
-        period_sec = float(2.0 * np.pi * np.sqrt((r_orb_m**3) / _MU_EARTH_M3_S2))
+        r_orb_m = (REQ_EARTH_KM + self.orbit.altitude_km) * 1000.0
+        period_sec = float(2.0 * np.pi * np.sqrt((r_orb_m**3) / MU_EARTH_M3_S2))
         total_duration_sec = self.orbit.num_orbits * period_sec
         est_steps = total_duration_sec / self.orbit.time_step_sec
         if est_steps > max_steps:
@@ -249,7 +267,7 @@ class ScenarioConfig:
 
         merged_activities = {**spacecraft.activities, **self.activities}
         for act in self.activities.values():
-            spacecraft._validate_activity(act)
+            spacecraft.validate_activity(act)
 
         if self.default_activity not in merged_activities:
             raise ValueError(
@@ -259,66 +277,69 @@ class ScenarioConfig:
             if comp_name not in spacecraft.components:
                 raise ValueError(f"Unknown component '{comp_name}' in default_component_modes")
             spacecraft.components[comp_name].power_for_mode(mode_name)
+        return period_sec, total_duration_sec
 
+    @staticmethod
+    def _validate_single_event(
+        idx: int,
+        ev: ScheduledEvent,
+        spacecraft: SpacecraftConfig,
+        merged_activities: dict[str, ActivityTemplate],
+    ) -> None:
+        if ev.activity not in merged_activities:
+            raise ValueError(
+                f"Event #{idx + 1} references unknown activity '{ev.activity}'. "
+                f"Available: {sorted(merged_activities.keys())}"
+            )
+        if ev.duration_sec <= 0:
+            raise ValueError(f"Event #{idx + 1} duration must be > 0")
+        if ev.start_sec < 0:
+            raise ValueError(f"Event #{idx + 1} start time must be >= 0")
+        if ev.pointing is not None and ev.pointing not in VALID_POINTING_MODES:
+            raise ValueError(f"Event #{idx + 1} invalid pointing '{ev.pointing}'")
+        if ev.boresight is not None and ev.boresight not in VALID_BORESIGHTS:
+            raise ValueError(
+                f"Event #{idx + 1} invalid boresight '{ev.boresight}'; must be one of {sorted(VALID_BORESIGHTS)}"
+            )
+        if ev.solar_fraction is not None and not 0.0 <= ev.solar_fraction <= 1.0:
+            raise ValueError(
+                f"Event #{idx + 1} solar_fraction must be in [0, 1], got {ev.solar_fraction}"
+            )
+        for comp_name, mode_name in ev.component_modes.items():
+            if comp_name not in spacecraft.components:
+                raise ValueError(f"Event #{idx + 1} unknown component '{comp_name}'")
+            spacecraft.components[comp_name].power_for_mode(mode_name)
+
+    def _collect_event_intervals(
+        self,
+        spacecraft: SpacecraftConfig,
+        period_sec: float,
+        total_duration_sec: float,
+    ) -> list[tuple[float, float, str]]:
+        merged_activities = {**spacecraft.activities, **self.activities}
         max_orbits = max(1, int(np.ceil(self.orbit.num_orbits - 1e-9)))
         intervals: list[tuple[float, float, str]] = []
-
         for idx, ev in enumerate(self.events):
-            if ev.activity not in merged_activities:
-                raise ValueError(
-                    f"Event #{idx + 1} references unknown activity '{ev.activity}'. "
-                    f"Available: {sorted(merged_activities.keys())}"
-                )
-            if ev.duration_sec <= 0:
-                raise ValueError(f"Event #{idx + 1} duration must be > 0")
-            if ev.start_sec < 0:
-                raise ValueError(f"Event #{idx + 1} start time must be >= 0")
-            if ev.pointing is not None and ev.pointing not in VALID_POINTING_MODES:
-                raise ValueError(f"Event #{idx + 1} invalid pointing '{ev.pointing}'")
-            if ev.boresight is not None and ev.boresight not in VALID_BORESIGHTS:
-                raise ValueError(
-                    f"Event #{idx + 1} invalid boresight '{ev.boresight}'; must be one of {sorted(VALID_BORESIGHTS)}"
-                )
-            if ev.solar_fraction is not None and not (0.0 <= ev.solar_fraction <= 1.0):
-                raise ValueError(
-                    f"Event #{idx + 1} solar_fraction must be in [0, 1], got {ev.solar_fraction}"
-                )
-            for comp_name, mode_name in ev.component_modes.items():
-                if comp_name not in spacecraft.components:
-                    raise ValueError(f"Event #{idx + 1} unknown component '{comp_name}'")
-                spacecraft.components[comp_name].power_for_mode(mode_name)
-
-            if ev.orbit == "absolute":
-                orbit_indices = [0]
-                use_offset = False
-            elif ev.orbit == "all":
-                orbit_indices = list(range(max_orbits))
-                use_offset = True
-            elif isinstance(ev.orbit, int):
-                orbit_indices = [ev.orbit - 1]
-                use_offset = True
-            elif isinstance(ev.orbit, list):
-                orbit_indices = [int(o_idx) - 1 for o_idx in ev.orbit]
-                use_offset = True
-            else:
-                raise ValueError(
-                    f"Event #{idx + 1} invalid orbit selector {ev.orbit!r}; expected 'all', 'absolute', int, or list[int]"
-                )
-
+            self._validate_single_event(idx, ev, spacecraft, merged_activities)
             ev_name = ev.label or ev.activity
-            for orb_idx in orbit_indices:
-                if orb_idx < 0:
-                    continue
-                offset = orb_idx * period_sec if use_offset else 0.0
-                t_start = offset + ev.start_sec
-                t_end = offset + ev.end_sec
-                if t_start >= total_duration_sec:
-                    continue
-                t_end = min(t_end, total_duration_sec)
-                if t_end > t_start:
-                    intervals.append((t_start, t_end, ev_name))
-
+            try:
+                ev_intervals = iter_event_intervals(ev, period_sec, total_duration_sec, max_orbits)
+            except ValueError as exc:
+                raise ValueError(f"Event #{idx + 1} {exc}") from exc
+            for t_start, t_end in ev_intervals:
+                intervals.append((t_start, t_end, ev_name))
         intervals.sort(key=lambda item: (item[0], item[1]))
+        return intervals
+
+    def validate_against(
+        self,
+        spacecraft: SpacecraftConfig,
+        *,
+        max_steps: int = MAX_SIMULATION_STEPS,
+    ) -> None:
+        """Validate scenario parameters, event definitions, and non-overlapping timelines."""
+        period_sec, total_duration_sec = self._validate_scalar_fields(spacecraft, max_steps)
+        intervals = self._collect_event_intervals(spacecraft, period_sec, total_duration_sec)
         for i in range(1, len(intervals)):
             prev_start, prev_end, prev_name = intervals[i - 1]
             curr_start, curr_end, curr_name = intervals[i]
@@ -351,7 +372,26 @@ def _parse_activity(name: str, raw: dict[str, Any]) -> ActivityTemplate:
     )
 
 
+def _parse_components(raw_components: dict[str, Any]) -> dict[str, ComponentSpec]:
+    components: dict[str, ComponentSpec] = {}
+    for comp_name, comp_raw in raw_components.items():
+        modes = {_mode_str(m): float(w) for m, w in comp_raw.get("modes", {}).items()}
+        if not modes:
+            raise ValueError(f"Component '{comp_name}' must define at least one mode")
+        default_mode = _mode_str(comp_raw.get("default_mode", next(iter(modes.keys()))))
+        eclipse_mode = comp_raw.get("eclipse_mode")
+        components[_mode_str(comp_name)] = ComponentSpec(
+            name=_mode_str(comp_name),
+            modes=modes,
+            default_mode=default_mode,
+            eclipse_mode=_mode_str(eclipse_mode) if eclipse_mode is not None else None,
+            notes=str(comp_raw.get("notes", "")),
+        )
+    return components
+
+
 def load_spacecraft(path: str | Path) -> SpacecraftConfig:
+    """Load, normalize, and validate a SpacecraftConfig from a YAML or JSON file."""
     raw = _load_structured_file(path)
     sa_raw = raw.get("solar_array", {})
     solar_array = SolarArraySpec(
@@ -382,25 +422,7 @@ def load_spacecraft(path: str | Path) -> SpacecraftConfig:
         default_initial_soc_pct=float(bat_raw.get("default_initial_soc_pct", 80.0)),
     )
 
-    components: dict[str, ComponentSpec] = {}
-    for comp_name, comp_raw in raw.get("components", {}).items():
-        modes = {_mode_str(m): float(w) for m, w in comp_raw.get("modes", {}).items()}
-        if not modes:
-            raise ValueError(f"Component '{comp_name}' must define at least one mode")
-        default_mode = _mode_str(comp_raw.get("default_mode", next(iter(modes.keys()))))
-        eclipse_mode = comp_raw.get("eclipse_mode")
-        components[_mode_str(comp_name)] = ComponentSpec(
-            name=_mode_str(comp_name),
-            modes=modes,
-            default_mode=default_mode,
-            eclipse_mode=_mode_str(eclipse_mode) if eclipse_mode is not None else None,
-            notes=str(comp_raw.get("notes", "")),
-        )
-
-    activities: dict[str, ActivityTemplate] = {}
-    for act_name, act_raw in raw.get("activities", {}).items():
-        activities[str(act_name)] = _parse_activity(str(act_name), act_raw)
-
+    activities = {str(name): _parse_activity(str(name), act_raw) for name, act_raw in raw.get("activities", {}).items()}
     if "charging" not in activities:
         activities["charging"] = ActivityTemplate(name="charging", pointing="sun", boresight="panel")
 
@@ -410,7 +432,7 @@ def load_spacecraft(path: str | Path) -> SpacecraftConfig:
         solar_array=solar_array,
         geometry=geometry,
         battery=battery,
-        components=components,
+        components=_parse_components(raw.get("components", {})),
         activities=activities,
         description=str(raw.get("description", "")),
     )
@@ -426,25 +448,9 @@ def _parse_time_seconds(raw: dict[str, Any], sec_key: str, min_key: str) -> floa
     return None
 
 
-def load_scenario(path: str | Path) -> ScenarioConfig:
-    raw = _load_structured_file(path)
-    orb_raw = raw.get("orbit", {})
-    orbit = OrbitSpec(
-        altitude_km=float(orb_raw.get("altitude_km", 500.0)),
-        inclination_deg=float(orb_raw.get("inclination_deg", 0.0)),
-        raan_deg=float(orb_raw.get("raan_deg", 0.0)),
-        num_orbits=float(orb_raw.get("num_orbits", 1.0)),
-        start_at=str(orb_raw.get("start_at", "dawn")),
-        initial_true_anomaly_deg=float(orb_raw.get("initial_true_anomaly_deg", 0.0)),
-        time_step_sec=float(orb_raw.get("time_step_sec", 5.0)),
-    )
-
-    activities: dict[str, ActivityTemplate] = {}
-    for act_name, act_raw in raw.get("activities", {}).items():
-        activities[str(act_name)] = _parse_activity(str(act_name), act_raw)
-
+def _parse_events(raw_events: list[dict[str, Any]]) -> list[ScheduledEvent]:
     events: list[ScheduledEvent] = []
-    for idx, ev_raw in enumerate(raw.get("events", [])):
+    for idx, ev_raw in enumerate(raw_events):
         start_sec = _parse_time_seconds(ev_raw, "start_sec", "start_min")
         if start_sec is None:
             raise ValueError(f"Event #{idx + 1} must specify 'start_min' or 'start_sec'")
@@ -457,13 +463,13 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
                 )
             dur_sec = end_sec - start_sec
 
-        orbit_sel: str | int | list[int] = ev_raw.get("orbit", "all")
-        if isinstance(orbit_sel, list):
-            orbit_sel = [int(x) for x in orbit_sel]
-        elif isinstance(orbit_sel, int):
-            orbit_sel = int(orbit_sel)
+        raw_orbit = ev_raw.get("orbit", "all")
+        if isinstance(raw_orbit, list):
+            orbit_sel: str | int | list[int] = [int(x) for x in raw_orbit]
+        elif isinstance(raw_orbit, int):
+            orbit_sel = int(raw_orbit)
         else:
-            orbit_sel = str(orbit_sel)
+            orbit_sel = str(raw_orbit)
 
         events.append(
             ScheduledEvent(
@@ -477,25 +483,36 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
                 solar_fraction=float(ev_raw["solar_fraction"]) if "solar_fraction" in ev_raw else None,
                 target_lon_deg=float(ev_raw["target_lon_deg"]) if "target_lon_deg" in ev_raw else None,
                 target_lat_deg=float(ev_raw.get("target_lat_deg", 0.0)),
-                component_modes={
-                    _mode_str(k): _mode_str(v) for k, v in ev_raw.get("component_modes", {}).items()
-                },
+                component_modes={_mode_str(k): _mode_str(v) for k, v in ev_raw.get("component_modes", {}).items()},
                 label=str(ev_raw.get("label", ev_raw["activity"])),
             )
         )
+    return events
 
-    init_soc = raw.get("initial_soc_pct")
-    auto_slew_dur_sec = _parse_time_seconds(
-        raw, "auto_slew_duration_sec", "auto_slew_duration_min"
+
+def load_scenario(path: str | Path) -> ScenarioConfig:
+    """Load and parse a ScenarioConfig from a YAML or JSON mission file."""
+    raw = _load_structured_file(path)
+    orb_raw = raw.get("orbit", {})
+    orbit = OrbitSpec(
+        altitude_km=float(orb_raw.get("altitude_km", 500.0)),
+        inclination_deg=float(orb_raw.get("inclination_deg", 0.0)),
+        raan_deg=float(orb_raw.get("raan_deg", 0.0)),
+        num_orbits=float(orb_raw.get("num_orbits", 1.0)),
+        start_at=str(orb_raw.get("start_at", "dawn")),
+        initial_true_anomaly_deg=float(orb_raw.get("initial_true_anomaly_deg", 0.0)),
+        time_step_sec=float(orb_raw.get("time_step_sec", 5.0)),
     )
+    activities = {str(name): _parse_activity(str(name), act_raw) for name, act_raw in raw.get("activities", {}).items()}
+    init_soc = raw.get("initial_soc_pct")
+    auto_slew_dur_sec = _parse_time_seconds(raw, "auto_slew_duration_sec", "auto_slew_duration_min")
+
     return ScenarioConfig(
         name=str(raw.get("name", Path(path).stem)),
         description=str(raw.get("description", "")),
         orbit=orbit,
         default_activity=str(raw.get("default_activity", "charging")),
-        default_component_modes={
-            _mode_str(k): _mode_str(v) for k, v in raw.get("default_component_modes", {}).items()
-        },
+        default_component_modes={_mode_str(k): _mode_str(v) for k, v in raw.get("default_component_modes", {}).items()},
         initial_soc_pct=float(init_soc) if init_soc is not None else None,
         solar_mode=str(raw.get("solar_mode", "cosine_3d")),
         normalize_solar_distance=bool(raw.get("normalize_solar_distance", True)),
@@ -504,5 +521,5 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
         auto_slew=bool(raw.get("auto_slew", False)),
         auto_slew_duration_sec=float(auto_slew_dur_sec) if auto_slew_dur_sec is not None else 60.0,
         activities=activities,
-        events=events,
+        events=_parse_events(raw.get("events", [])),
     )
