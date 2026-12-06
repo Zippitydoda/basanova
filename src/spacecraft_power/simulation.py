@@ -282,7 +282,7 @@ def _setup_spacecraft_and_bodies(
     earth.isCentralBody = True
     grav_factory.addBodiesTo(sc_obj)
 
-    oe = orbitalMotion.ClassicElements()
+    oe: Any = orbitalMotion.ClassicElements()
     oe.a = params.r_orb_m
     oe.e = 0.0
     oe.i = params.inc_rad
@@ -399,7 +399,8 @@ def _wire_vizard(
     viz_out.parent.mkdir(parents=True, exist_ok=True)
     earth.planetBodyInMsg.subscribeTo(earth_msg)
     viz = vizSupport.enableUnityVisualization(sc_sim, "epsSimTask", sc_obj, saveFile=str(viz_out))
-    viz.scData[0].scStateInMsg.subscribeTo(controller.viz_state_out_msg)
+    if viz is not None:
+        viz.scData[0].scStateInMsg.subscribeTo(controller.viz_state_out_msg)
     return viz
 
 
