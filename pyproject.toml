@@ -31,6 +31,14 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+markers = [
+    "unit: Fast pure-Python unit tests (no Basilisk sim or Streamlit UI)",
+    "physics: Basilisk orbital, eclipse, attitude, and power-balance verification tests",
+    "integration: End-to-end CLI, Plotly/3D visualizer, and Streamlit UI tests",
+]
 
 [tool.pylint.format]
 max-line-length = 120
+
+[tool.pylint.basic]
+good-names-rgxs = ["^[a-z][a-z0-9_]*_(B|N|BN|NB|BN_N|CN_N)$"]

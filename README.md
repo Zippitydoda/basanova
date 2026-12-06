@@ -78,7 +78,11 @@ Inside the browser app (`http://localhost:8501`) you get:
 ### 5. Run Automated Tests
 
 ```powershell
+# Full suite (unit + physics + CLI/visualizer/UI integration)
 .venv\Scripts\pytest -v
+
+# Fast unit & physics checks only (skips slow Streamlit UI / end-to-end integration)
+.venv\Scripts\pytest -m "not integration" -v
 ```
 
 ---
