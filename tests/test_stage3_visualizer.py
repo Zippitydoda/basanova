@@ -144,3 +144,20 @@ def test_eclipse_standby_label_in_visualizer_and_charts():
     fig_dl = build_3d_orbit_visualizer(res_edge, step_idx=dl_idx, animate=False)
     assert "DOWNLINKING" in fig_dl.data[-3].text[0]
     assert "ECLIPSE STANDBY" not in fig_dl.data[-3].text[0]
+
+
+def test_realtime_visualizer_performance_optimizations():
+    sc = load_spacecraft(SPACECRAFT_YAML)
+    easy = load_scenario(SCENARIOS_DIR / "easy.yaml")
+    res_5orb = run_simulation(sc, easy, num_orbits=5.0)
+
+    fig_2d = build_2d_ground_track_figure(res_5orb, step_idx=0)
+    assert len(fig_2d.data) == 5
+    # Static background orbit & ground-track traces are decimated instead of 5,600+ DOM markers
+    assert len(fig_2d.data[1].x) <= 600
+    assert len(fig_2d.data[3].x) <= 600
+
+    html_doc = build_realtime_visualizer_html(res_5orb, include_plotlyjs=False)
+    assert "META.dyn3d" in html_doc
+    assert "sampleFrameAtTime" in html_doc
+    assert "lastStyleKey" in html_doc

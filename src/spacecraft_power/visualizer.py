@@ -41,8 +41,8 @@ def _safe_json_for_script(obj: object) -> str:
 
 def _earth_sphere_traces(req_km: float) -> list[go.BaseTraceType]:
     """Create a day/night solar-illuminated 3D Earth sphere (+X sunlit, -X nightside) plus graticule."""
-    u = np.linspace(0.0, 2.0 * math.pi, 72)
-    v = np.linspace(-0.5 * math.pi, 0.5 * math.pi, 37)
+    u = np.linspace(0.0, 2.0 * math.pi, 44)
+    v = np.linspace(-0.5 * math.pi, 0.5 * math.pi, 23)
     uu, vv = np.meshgrid(u, v)
 
     x = req_km * np.cos(vv) * np.cos(uu)
@@ -85,14 +85,14 @@ def _earth_sphere_traces(req_km: float) -> list[go.BaseTraceType]:
     gy: list[float | None] = []
     gz: list[float | None] = []
     r_grid = req_km * 1.004
-    lon_ring = np.linspace(0.0, 2.0 * math.pi, 90)
+    lon_ring = np.linspace(0.0, 2.0 * math.pi, 60)
     for lat_deg in (-60, -30, 30, 60):
         lat_r = math.radians(lat_deg)
         gx.extend((r_grid * math.cos(lat_r) * np.cos(lon_ring)).tolist() + [None])
         gy.extend((r_grid * math.cos(lat_r) * np.sin(lon_ring)).tolist() + [None])
         gz.extend([r_grid * math.sin(lat_r)] * len(lon_ring) + [None])
 
-    lat_arc = np.linspace(-0.5 * math.pi, 0.5 * math.pi, 45)
+    lat_arc = np.linspace(-0.5 * math.pi, 0.5 * math.pi, 30)
     for lon_deg in range(0, 360, 45):
         lon_r = math.radians(lon_deg)
         gx.extend((r_grid * np.cos(lat_arc) * math.cos(lon_r)).tolist() + [None])
@@ -142,8 +142,8 @@ def _earth_sphere_traces(req_km: float) -> list[go.BaseTraceType]:
 
 def _shadow_cylinder_trace(req_km: float, shadow_len_km: float) -> go.Surface:
     """Translucent 3D Earth umbra cylinder extending along -X behind Earth."""
-    theta = np.linspace(0.0, 2.0 * math.pi, 50)
-    x_vals = np.linspace(0.0, -shadow_len_km, 10)
+    theta = np.linspace(0.0, 2.0 * math.pi, 32)
+    x_vals = np.array([0.0, -shadow_len_km], dtype=float)
     tt, xx = np.meshgrid(theta, x_vals)
     yy = req_km * np.cos(tt)
     zz = req_km * np.sin(tt)
@@ -203,6 +203,17 @@ def _sun_rays_traces(r_view_km: float, req_km: float) -> list[go.BaseTraceType]:
     return [rays, sun_label]
 
 
+def _decimate_segment_indices(seg_start: int, end_i: int, stride: int) -> np.ndarray:
+    """Return decimated indices in [seg_start, end_i) preserving both endpoints."""
+    if end_i <= seg_start:
+        return np.empty(0, dtype=int)
+    step = max(1, int(stride))
+    pts = np.arange(seg_start, end_i, step, dtype=int)
+    if pts[-1] != end_i - 1:
+        pts = np.append(pts, end_i - 1)
+    return pts
+
+
 def _orbit_activity_traces(result: SimulationResult) -> list[go.Scatter3d]:
     """Group orbital path segments by activity (1 trace per unique activity for fast redraws)."""
     r_km = result.r_BN_N_m / 1000.0
@@ -210,6 +221,7 @@ def _orbit_activity_traces(result: SimulationResult) -> list[go.Scatter3d]:
     if n < 2:
         return []
 
+    stride = max(1, n // 900)
     grouped: dict[str, dict[str, list]] = {}
     for seg_start, seg_end, act in iter_activity_segments(display_activity_series(result)):
         end_i = min(seg_end + 1, n)  # overlap 1 vertex so segments connect seamlessly
@@ -223,21 +235,21 @@ def _orbit_activity_traces(result: SimulationResult) -> list[go.Scatter3d]:
             bucket["z"].append(None)
             bucket["custom"].append([0.0, 0.0, "", 0.0, 0.0, 0.0])
 
-        sl = slice(seg_start, end_i)
-        illum_labels = np.where(result.in_eclipse[sl], "Eclipse (Shadow)", "Sunlight")
+        idx_arr = _decimate_segment_indices(seg_start, end_i, stride)
+        illum_labels = np.where(result.in_eclipse[idx_arr], "Eclipse (Shadow)", "Sunlight")
         custom = np.column_stack(
             (
-                result.time_min[sl],
-                result.orbit_number[sl],
+                result.time_min[idx_arr],
+                result.orbit_number[idx_arr],
                 illum_labels,
-                np.round(result.solar_power_w[sl], 1),
-                np.round(result.total_load_w[sl], 1),
-                np.round(result.battery_soc_pct[sl], 2),
+                np.round(result.solar_power_w[idx_arr], 1),
+                np.round(result.total_load_w[idx_arr], 1),
+                np.round(result.battery_soc_pct[idx_arr], 2),
             )
         )
-        bucket["x"].extend(r_km[sl, 0].tolist())
-        bucket["y"].extend(r_km[sl, 1].tolist())
-        bucket["z"].extend(r_km[sl, 2].tolist())
+        bucket["x"].extend(r_km[idx_arr, 0].tolist())
+        bucket["y"].extend(r_km[idx_arr, 1].tolist())
+        bucket["z"].extend(r_km[idx_arr, 2].tolist())
         bucket["custom"].extend(custom.tolist())
 
     traces: list[go.Scatter3d] = []
@@ -673,12 +685,14 @@ def build_2d_ground_track_figure(result: SimulationResult, step_idx: int = 0) ->
     )
 
     colors_pts = [VIZ_ACTIVITY_COLORS.get(a, "#64748b") for a in display_activity_series(result)]
+    bg_idx = _decimate_segment_indices(0, n_total, max(1, n_total // 450))
+    bg_colors = [colors_pts[int(i)] for i in bg_idx]
     fig.add_trace(
         go.Scatter(
-            x=r_km[:, 0],
-            y=r_km[:, 1],
+            x=r_km[bg_idx, 0],
+            y=r_km[bg_idx, 1],
             mode="markers",
-            marker={"size": 4.5, "color": colors_pts},
+            marker={"size": 4.5, "color": bg_colors},
             name="Orbit Path",
             showlegend=False,
             hoverinfo="skip",
@@ -728,10 +742,10 @@ def build_2d_ground_track_figure(result: SimulationResult, step_idx: int = 0) ->
 
     fig.add_trace(
         go.Scatter(
-            x=lon_deg,
-            y=lat_deg,
+            x=lon_deg[bg_idx],
+            y=lat_deg[bg_idx],
             mode="markers",
-            marker={"size": 5, "color": colors_pts},
+            marker={"size": 5, "color": bg_colors},
             name="Ground Track",
             showlegend=False,
             hovertemplate="Lon: %{x:.1f}° | Lat: %{y:.1f}°<extra></extra>",
@@ -784,6 +798,20 @@ def build_realtime_visualizer_html(
 
     fig_3d = build_3d_orbit_visualizer(result, step_idx=0, animate=False)
     fig_3d.update_layout(annotations=[], height=700, margin={"l": 0, "r": 0, "t": 16, "b": 10})
+    if len(fig_3d.data) >= 3:
+        init_ecl = bool(result.in_eclipse[0]) if len(result.in_eclipse) > 0 else False
+        init_dead = bool(
+            result.summary.first_breach_time_min is not None
+            and len(result.time_min) > 0
+            and float(result.time_min[0]) >= result.summary.first_breach_time_min - 1e-9
+        )
+        init_act = (
+            display_activity_label(str(result.activity_series[0]), init_ecl, is_dead=init_dead)
+            if len(result.activity_series) > 0
+            else "charging"
+        )
+        init_icon = "💀" if init_dead else "🛰️"
+        fig_3d.data[-3].text = [f"<b>  {init_icon} {init_act.upper()}</b>"]
 
     fig_2d = build_2d_ground_track_figure(result, step_idx=0)
     fig_2d.update_layout(height=360)
@@ -1077,6 +1105,8 @@ def build_realtime_visualizer_html(
   let simTimeMin = FRAMES.length > 0 ? FRAMES[0].t : 0.0;
   let playing = false;
   let lastTs = null;
+  let last2dTs = -1e9;
+  let lastStyleKey = "";
   let inFlight = false;
   let rafId = null;
 
@@ -1099,6 +1129,14 @@ def build_realtime_visualizer_html(
     hudWh.textContent = f.wh.toFixed(1) + " Wh";
   }}
 
+  function lerp(a, b, alpha) {{
+    return a + (b - a) * alpha;
+  }}
+
+  function lerpVec3(v0, v1, alpha) {{
+    return [lerp(v0[0], v1[0], alpha), lerp(v0[1], v1[1], alpha), lerp(v0[2], v1[2], alpha)];
+  }}
+
   function findIndexForTime(targetMin) {{
     let lo = 0;
     let hi = FRAMES.length - 1;
@@ -1110,50 +1148,99 @@ def build_realtime_visualizer_html(
     return lo;
   }}
 
-  function applyFrame(idx) {{
-    if (FRAMES.length === 0) return Promise.resolve();
-    const clamped = Math.max(0, Math.min(FRAMES.length - 1, idx));
-    currentIdx = clamped;
-    const f = FRAMES[clamped];
-    scrubber.value = String(clamped);
+  function sampleFrameAtTime(targetMin) {{
+    if (FRAMES.length === 0) return null;
+    const hiIdx = findIndexForTime(targetMin);
+    const loIdx = Math.max(0, hiIdx - 1);
+    const f0 = FRAMES[loIdx];
+    const f1 = FRAMES[hiIdx];
+    const span = f1.t - f0.t;
+    const alpha = span > 1e-6 ? Math.max(0.0, Math.min(1.0, (targetMin - f0.t) / span)) : 0.0;
+    const base = alpha >= 0.5 ? f1 : f0;
+    const sameBeam = f0.bt === f1.bt;
+    const wrapLon = Math.abs(f1.lon - f0.lon) >= 180.0;
+
+    return {{
+      idx: alpha >= 0.5 ? hiIdx : loIdx,
+      sample: {{
+        t: lerp(f0.t, f1.t, alpha),
+        orb: lerp(f0.orb, f1.orb, alpha),
+        ecl: base.ecl,
+        dead: base.dead,
+        act: base.act,
+        col: base.col,
+        rim: base.rim,
+        tilt: base.tilt,
+        cos: base.cos,
+        sol: base.sol,
+        load: base.load,
+        soc: lerp(f0.soc, f1.soc, alpha),
+        wh: lerp(f0.wh, f1.wh, alpha),
+        r: lerpVec3(f0.r, f1.r, alpha),
+        p: lerpVec3(f0.p, f1.p, alpha),
+        b: sameBeam ? lerpVec3(f0.b, f1.b, alpha) : base.b,
+        bt: base.bt,
+        bc: base.bc,
+        lon: wrapLon ? base.lon : lerp(f0.lon, f1.lon, alpha),
+        lat: lerp(f0.lat, f1.lat, alpha)
+      }}
+    }};
+  }}
+
+  function applySample(f, idx, force2d, nowTs) {{
+    if (!f) return Promise.resolve();
+    currentIdx = idx;
+    scrubber.value = String(idx);
     updateHud(f);
 
     const iMarker = META.dyn3d[0];
-    const iPanel = META.dyn3d[1];
     const iBeam = META.dyn3d[2];
+    const styleKey = f.act + "|" + f.dead + "|" + f.ecl + "|" + f.bt + "|" + f.bc;
 
-    const pMarker = Plotly.restyle("plot3d", {{
-      x: [[f.r[0]]],
-      y: [[f.r[1]]],
-      z: [[f.r[2]]],
-      text: [["<b>  " + (f.dead ? "💀 " : "🛰️ ") + f.act.toUpperCase() + "  " + f.soc.toFixed(1) + "%</b>"]],
-      "marker.color": [f.col],
-      "marker.line.color": [f.rim]
-    }}, [iMarker]);
+    const jobs = [
+      Plotly.restyle("plot3d", {{
+        x: [[f.r[0]], [f.r[0], f.p[0]], [f.r[0], f.b[0]]],
+        y: [[f.r[1]], [f.r[1], f.p[1]], [f.r[1], f.b[1]]],
+        z: [[f.r[2]], [f.r[2], f.p[2]], [f.r[2], f.b[2]]]
+      }}, META.dyn3d)
+    ];
 
-    const pPanel = Plotly.restyle("plot3d", {{
-      x: [[f.r[0], f.p[0]]],
-      y: [[f.r[1], f.p[1]]],
-      z: [[f.r[2], f.p[2]]]
-    }}, [iPanel]);
+    if (styleKey !== lastStyleKey) {{
+      lastStyleKey = styleKey;
+      jobs.push(
+        Plotly.restyle("plot3d", {{
+          text: [["<b>  " + (f.dead ? "💀 " : "🛰️ ") + f.act.toUpperCase() + "</b>"]],
+          "marker.color": [f.col],
+          "marker.line.color": [f.rim]
+        }}, [iMarker]),
+        Plotly.restyle("plot3d", {{
+          mode: [f.bt ? "lines+markers" : "lines"],
+          "line.color": [f.bc],
+          "line.width": [f.bt ? 6 : 3],
+          "line.dash": [f.bt ? "solid" : "dot"],
+          "marker.color": [f.bc]
+        }}, [iBeam])
+      );
+    }}
 
-    const pBeam = Plotly.restyle("plot3d", {{
-      x: [[f.r[0], f.b[0]]],
-      y: [[f.r[1], f.b[1]]],
-      z: [[f.r[2], f.b[2]]],
-      mode: [f.bt ? "lines+markers" : "lines"],
-      "line.color": [f.bc],
-      "line.width": [f.bt ? 6 : 3],
-      "line.dash": [f.bt ? "solid" : "dot"],
-      "marker.color": [f.bc]
-    }}, [iBeam]);
+    const tsNow = typeof nowTs === "number" ? nowTs : performance.now();
+    if (force2d || (tsNow - last2dTs >= 90.0)) {{
+      last2dTs = tsNow;
+      jobs.push(
+        Plotly.restyle("plot2d", {{
+          x: [[f.r[0]], [f.lon]],
+          y: [[f.r[1]], [f.lat]]
+        }}, META.dyn2d)
+      );
+    }}
 
-    const p2d = Plotly.restyle("plot2d", {{
-      x: [[f.r[0]], [f.lon]],
-      y: [[f.r[1]], [f.lat]]
-    }}, META.dyn2d);
+    return Promise.all(jobs);
+  }}
 
-    return Promise.all([pMarker, pPanel, pBeam, p2d]);
+  function applyFrame(idx, force2d) {{
+    if (FRAMES.length === 0) return Promise.resolve();
+    const clamped = Math.max(0, Math.min(FRAMES.length - 1, idx));
+    return applySample(FRAMES[clamped], clamped, force2d !== false, performance.now());
   }}
 
   function loop(ts) {{
@@ -1168,12 +1255,14 @@ def build_realtime_visualizer_html(
       simTimeMin = 0.0;
     }}
 
-    const nextIdx = findIndexForTime(simTimeMin);
-    if (!inFlight && nextIdx !== currentIdx) {{
-      inFlight = true;
-      applyFrame(nextIdx).finally(function() {{
-        inFlight = false;
-      }});
+    if (!inFlight) {{
+      const sampled = sampleFrameAtTime(simTimeMin);
+      if (sampled) {{
+        inFlight = true;
+        applySample(sampled.sample, sampled.idx, false, ts).finally(function() {{
+          inFlight = false;
+        }});
+      }}
     }}
     rafId = window.requestAnimationFrame(loop);
   }}
@@ -1188,6 +1277,7 @@ def build_realtime_visualizer_html(
     }} else if (rafId !== null) {{
       window.cancelAnimationFrame(rafId);
       rafId = null;
+      applySample((sampleFrameAtTime(simTimeMin) || {{ sample: FRAMES[currentIdx] }}).sample, currentIdx, true, performance.now());
     }}
   }}
 
@@ -1198,7 +1288,7 @@ def build_realtime_visualizer_html(
   btnReset.addEventListener("click", function() {{
     setPlaying(false);
     simTimeMin = 0.0;
-    applyFrame(0);
+    applyFrame(0, true);
   }});
 
   scrubber.addEventListener("input", function() {{
@@ -1207,7 +1297,7 @@ def build_realtime_visualizer_html(
     if (FRAMES[idx]) simTimeMin = FRAMES[idx].t;
     if (!inFlight) {{
       inFlight = true;
-      applyFrame(idx).finally(function() {{ inFlight = false; }});
+      applyFrame(idx, true).finally(function() {{ inFlight = false; }});
     }}
   }});
 
@@ -1216,7 +1306,7 @@ def build_realtime_visualizer_html(
     Plotly.newPlot("plot3d", FIG3D.data, FIG3D.layout, plotConfig),
     Plotly.newPlot("plot2d", FIG2D.data, FIG2D.layout, plotConfig)
   ]).then(function() {{
-    applyFrame(0);
+    applyFrame(0, true);
   }});
 }})();
 </script>
