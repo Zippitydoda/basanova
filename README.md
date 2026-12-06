@@ -1,6 +1,6 @@
 # Spacecraft Power Model (Basilisk / Python)
 
-A spacecraft electrical power system (EPS) modeling tool built with the **Basilisk (`bsk`)** astrodynamics framework in Python. Given a spacecraft bus configuration and a mission activity timeline, it simulates orbital motion, Earth eclipse (umbra/penumbra), 3D attitude pointing & slews, solar array cosine loss, per-component power draw, and battery state of charge (SoC) to answer:
+A spacecraft electrical power system (EPS) modeling tool built with the **Basilisk** (`bsk`) astrodynamics framework in Python (>= 3.10). Given a spacecraft bus configuration and a mission activity timeline, it simulates orbital motion, Earth eclipse (umbra/penumbra), 3D attitude pointing & slews, solar array cosine loss, per-component power draw, and battery state of charge (SoC) to answer:
 
 > **Given this spacecraft and this plan of activities, does the battery stay healthy (>= 30% SoC) the whole time?**
 
@@ -10,12 +10,12 @@ A spacecraft electrical power system (EPS) modeling tool built with the **Basili
 
 Each simulation builds and executes a multi-model Basilisk task (`epsSimTask`):
 
-1. **`spacecraft.Spacecraft` + `simIncludeGravBody`** — 3D two-body Earth orbital propagation (`r_BN_N`, `v_BN_N`) at any configurable altitude and inclination.
-2. **`eclipse.Eclipse`** — Conical Earth shadow calculation against a fixed Sun at 1 AU in the orbital plane (`shadowFactor` in `[0, 1]`).
-3. **`MissionActivityController` (`sysModel.SysModel`)** — Resolves scheduled mission activities, computes 3D kinematic pointing (`sigma_BN` MRPs) with rest-to-rest S-curve quaternion SLERP during slews, applies automatic eclipse heater logic, and commands each onboard component's power draw.
+1. **`spacecraft.Spacecraft` + `simIncludeGravBody`** — 3D two-body Earth orbital propagation (`r_BN_N`, `v_BN_N`) at any configurable altitude, inclination, RAAN, and starting orbital phase (`dawn`, `noon`, or custom true anomaly).
+2. **`eclipse.Eclipse`** — Conical Earth shadow calculation against a fixed Sun at 1 AU along +X (`shadowFactor` in [0, 1]).
+3. **`MissionActivityController` (`sysModel.SysModel`)** — Resolves scheduled mission activities, computes 3D kinematic pointing (`sigma_BN` MRPs) with rest-to-rest cubic smoothstep quaternion SLERP during slews, applies automatic eclipse heater logic, optionally latches bus shutdown on `halt_on_breach`, and commands each onboard component's power draw.
 4. **`simpleSolarPanel.SimpleSolarPanel`** — Computes solar power generation from `shadowFactor`, solar flux at 1 AU, and 3D attitude incidence cosine loss (`max(0, n_N · s_N)`). Also supports `fixed_fraction` and `zero_off_sun` modes.
-5. **`simplePowerSink.SimplePowerSink` (x8)** — One dedicated Basilisk power sink node per component (`flight_computer`, `reaction_wheels`, `star_tracker`, `gps_receiver`, `camera`, `data_processor`, `radio`, `heaters`).
-6. **`simpleBattery.SimpleBattery`** — Sums net bus power across the solar array and all 8 component sinks and integrates stored energy in Joules (`500 Wh = 1,800,000 J`).
+5. **`simplePowerSink.SimplePowerSink` (1 per component; 8 in default EarthScout-100)** — One dedicated Basilisk power sink node per configured component (`flight_computer`, `reaction_wheels`, `star_tracker`, `gps_receiver`, `camera`, `data_processor`, `radio`, `heaters`).
+6. **`simpleBattery.SimpleBattery`** — Sums net bus power across the solar array and all component sinks and integrates stored energy in Joules (default 500 Wh = 1,800,000 J, clamped to [0, E_cap]).
 
 ---
 
@@ -28,19 +28,30 @@ python -m venv .venv
 .venv\Scripts\pip install -e ".[dev]"
 ```
 
-### 2. Launch the Interactive Dashboard & 3D Orbit Visualizer (Stages 2 & 3)
+This editable install also registers the `spacecraft-power` CLI command.
+
+### 2. Launch the Interactive Dashboard & 3D Orbit Visualizer
 
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Inside the browser app (`http://localhost:8501`) you get:
-- **🌍 3D Orbit & Attitude Visualizer (Stage 3)**:
-  - Interactive solar-illuminated 3D Earth globe (`+X` sunlit dayside, `-X` nightside), translucent 3D Earth umbra shadow cylinder, incoming sunbeams, activity-colored orbital trajectory, ground-target & ground-station surface pins, live **Solar Array Normal** vector, and **Camera / Downlink Line-of-Sight** beam.
-  - Drag the **Mission Time Scrubber** or press **▶ Play Orbit** inside the 3D scene, view the companion 2D Ecliptic & Ground-Track map, and switch **Orbit Plane Presets** (`Equatorial 0°`, `ISS 51.6°`, `Polar 90°`, or `Sun-Sync Dawn-Dusk 97.4°` which clears Earth's shadow completely!).
-  - One-click **Standalone 3D HTML** download and native **Basilisk Vizard (`.bin`)** export.
-- **📈 Telemetry, 🛠️ Live Schedule/Component Editor, 📊 Pass Capacity Sweep & ⚖️ Multi-Run Comparison (Stage 2)**:
-  - Adjust altitude, orbits, solar array wattage, battery capacity, initial SoC, survival limit, `halt_on_breach` shutdown, `auto_slew` transition insertion, and off-sun solar array model (`cosine_3d`, `fixed_fraction`, `zero_off_sun`), sweep `0..N` imaging+processing+downlink cycles/orbit to find max sustainable capacity, edit mission events/component wattages, export custom `.yaml` scenarios, and overlay pinned runs side-by-side.
+Inside the browser app (http://localhost:8501) you get a persistent sidebar (scenario presets, Reset Preset / Quiet Orbit, orbit geometry, solar model, auto eclipse heaters, `halt_on_breach` shutdown, `auto_slew` insertion, and solar array / battery sizing) and 6 interactive tabs:
+
+1. **3D Orbit & Attitude Visualizer**:
+   - Solar-illuminated 3D Earth globe (+X sunlit dayside, -X nightside), translucent 3D Earth umbra shadow cylinder, incoming sunbeams, activity-colored orbital trajectory, ground-target & ground-station surface pins, live Solar Array Normal vector, and Target / Downlink Beam (or Nadir Sub-Sat Line).
+   - Real-time Play / Pause and Reset controls, playback speed selector (3, 6, 15, 30 min/s), timeline scrubber, 6-card live telemetry HUD, companion 2D Ecliptic & Ground-Track map, and Orbit Plane Presets (Equatorial i=0°, Mid-Inclination ISS i=51.6°, Polar Noon-Midnight i=90°, Omega=0°, Sun-Sync Dawn-Dusk i=97.4°, Omega=90° which clears Earth's shadow completely, and Custom Inclination / RAAN).
+   - One-click Prepare Standalone 3D Visualizer (.html) download and native Generate Basilisk Vizard Binary (.bin) export.
+2. **Telemetry & Power Plots**:
+   - Interactive 4-panel Plotly telemetry (Minutes or Orbit Number X-axis), Component Energy Consumption Breakdown table, and Download Telemetry CSV.
+3. **Edit Schedule & Components**:
+   - Live schedule and component-wattage data editors, missing-slew warning banner, and Export Modified Scenario as YAML.
+4. **Compare Runs**:
+   - Pin up to 12 simulation runs side-by-side, or use one-click Load All 4 Starter Scenarios and Compare All 3 Solar Models (Current Setup).
+5. **Capacity Sweep**:
+   - Sweep 0..N Imaging + Processing + Downlink cycles per orbit to answer whether a quiet orbit recovers, max sustainable passes/orbit, and the first fatal workload.
+6. **Hand-Calc Verification**:
+   - Interactive 1-orbit constant-load closed-form orbital mechanics benchmark with adjustable constant bus load and initial SoC.
 
 ### 3. Verify Against Closed-Form Hand Calculations (CLI)
 
@@ -64,18 +75,24 @@ Inside the browser app (`http://localhost:8501`) you get:
 # Sweep 0..5 imaging+processing+downlink cycles/orbit to find max sustainable capacity
 .venv\Scripts\python run_power_sim.py --spacecraft configs/spacecraft.yaml --capacity-sweep --max-passes 5
 
-# Override altitude, solar power model, auto-slews, dead shutdown, or export CSV telemetry
+# Override orbit geometry, solar model, auto-slews, dead shutdown, and export CSV / HTML / Vizard binary
 .venv\Scripts\python run_power_sim.py `
   --spacecraft configs/spacecraft.yaml `
   --scenario configs/scenarios/on_the_edge.yaml `
   --altitude-km 800 `
+  --inclination-deg 97.4 `
+  --raan-deg 90 `
   --solar-mode zero_off_sun `
   --auto-slew `
   --halt-on-breach `
-  --csv outputs/on_the_edge_800km.csv
+  --csv outputs/on_the_edge_800km.csv `
+  --viz-html outputs/orbit_3d.html `
+  --vizard-bin outputs/mission_vizard.bin
 ```
 
 ### 5. Run Automated Tests
+
+The test suite is organized into three tiers under `tests/`: `tests/unit/`, `tests/physics/`, and `tests/integration/`.
 
 ```powershell
 # Full suite (unit + physics + CLI/visualizer/UI integration)
@@ -89,24 +106,44 @@ Inside the browser app (`http://localhost:8501`) you get:
 
 ## Writing New Spacecraft & Scenarios (No Code Changes Needed)
 
-- **Spacecraft file** (`configs/spacecraft.yaml`): Defines mass, solar array power & body normal vector, camera/antenna boresight vectors, battery capacity & minimum survival SoC (`30%`), component power modes (watts), automatic eclipse heater mode, and reusable activity templates.
-- **Scenario files** (`configs/scenarios/*.yaml`): Define orbit altitude, number of orbits, initial SoC, solar modeling mode (`cosine_3d`, `fixed_fraction`, or `zero_off_sun`), and scheduled `events` (`orbit: all`, `orbit: 1`, `orbit: [1, 3]`, or `orbit: absolute` with `start_min` and `duration_min`).
+Both YAML and JSON configuration files are supported:
+
+- **Spacecraft file** (`configs/spacecraft.yaml`): Defines mass, solar array power & body normal vector, camera/antenna boresight vectors, battery capacity & minimum survival SoC (30%), component power modes (watts), automatic eclipse heater mode, and reusable activity templates.
+- **Scenario files** (`configs/scenarios/*.yaml`): Define orbit altitude/inclination/RAAN/start phase, number of orbits, initial SoC, solar modeling mode (`cosine_3d`, `fixed_fraction`, or `zero_off_sun`), scenario flags (`auto_eclipse_heaters`, `auto_slew`, `auto_slew_duration_sec`, `halt_on_breach`, `normalize_solar_distance`, `default_component_modes`), and scheduled `events` (`orbit: all`, `orbit: 1`, `orbit: [1, 3]`, or `orbit: absolute` with `start_min`/`start_sec` and `duration_min`/`duration_sec`/`end_min`/`end_sec`).
 
 ### Included Scenarios
 
 | Scenario | File | Summary |
 | :--- | :--- | :--- |
-| **Basic** | `configs/scenarios/basic.yaml` | 1 orbit, constant 50 W load, sun-pointing from 60% SoC. Matches closed-form hand calculation (`83.47%` final SoC) within `< 0.02%`. |
-| **Easy** | `configs/scenarios/easy.yaml` | 5 orbits from 80% SoC: 1 imaging pass + processing + 1 downlink per orbit. Reaches 100% SoC every orbit and stays >= 80%. |
-| **On the Edge** | `configs/scenarios/on_the_edge.yaml` | 5 orbits from 31.5% SoC: 3 daytime imaging/processing passes + 1 daytime downlink + 2 realistic ~9-min eclipse downlinks per orbit. Skims ~31.5% min SoC with ~`+1–3 Wh/orbit` net margin. |
-| **Too Much** | `configs/scenarios/too_much.yaml` | 6 orbits from 80% SoC: prolonged off-sun swaths + heavy day/night downlinks starve recovery and breach the 30% death threshold. |
+| **Basic** | `configs/scenarios/basic.yaml` | 1 orbit, constant 50 W load, sun-pointing from 60% SoC. Final SoC 83.47% (83.468% Basilisk vs. 83.472% hand formula, < 0.01% difference). |
+| **Easy** | `configs/scenarios/easy.yaml` | 5 orbits from 80% SoC: 1 warmup + imaging pass + processing + 1 downlink per orbit. Reaches 100.0% SoC every orbit and stays >= 80.0% (+99.4 Wh/orbit unclamped margin). |
+| **On the Edge** | `configs/scenarios/on_the_edge.yaml` | 5 orbits from 31.5% SoC: 3 daytime imaging/processing passes + 1 daytime downlink + 2 eclipse downlinks (9.5 min and 9.0 min) per orbit. Skims 31.50% min SoC and finishes at 32.46% with +0.96 Wh/orbit net margin. |
+| **Too Much** | `configs/scenarios/too_much.yaml` | 6 orbits from 80% SoC: prolonged off-sun swaths + heavy day/night downlinks and night processing starve recovery (-47.1 Wh/orbit), breaching the 30% survival limit at t = 552.4 min (23.47% min SoC). |
+
+---
+
+## Project Structure
+
+- `app.py` / `run_power_sim.py` — Root entry points for the Streamlit studio and CLI runner.
+- `configs/` — Baseline `spacecraft.yaml` and starter mission `scenarios/*.yaml`.
+- `src/spacecraft_power/`:
+  - `models.py` — Dataclasses, validation, and YAML/JSON loaders.
+  - `kinematics.py` — TRIAD pointing, off-Sun tilt DCMs, and cubic smoothstep quaternion SLERP.
+  - `simulation.py` — Basilisk simulation assembly (`MissionActivityController`, orbit, eclipse, solar array, sinks, battery).
+  - `verification.py` — Closed-form cylindrical-shadow analytical benchmark vs. Basilisk.
+  - `capacity.py` — Per-orbit pass-capacity sweep runner and report formatter.
+  - `cli.py` — Argument parser and CLI workflow.
+  - `dashboard.py` & `dashboard_helpers.py` — Streamlit UI and pure-Python schedule/component table helpers.
+  - `plotly_charts.py`, `plotting.py`, `telemetry_utils.py` — Interactive Plotly telemetry/comparison charts, Matplotlib exports, CSV/segment helpers.
+  - `visualizer.py` & `_visualizer_template.py` — 3D/2D Plotly orbit & attitude visualizer and self-contained HTML animation player.
+- `tests/` — `conftest.py` plus `unit/`, `physics/`, and `integration/` pytest suites.
 
 ---
 
 ## Physics, Equations & Modeling Assumptions
 
 - **Circular Two-Body Orbit:** Orbital radius $r = R_E + h$ and period $T = 2\pi\sqrt{r^3 / \mu_E}$, integrated by Basilisk `Spacecraft` + Earth point-mass gravity.
-- **Sun & Eclipse Geometry:** Fixed Sun at 1 AU along $+X$. Basilisk `Eclipse` computes a 3D conical umbra/penumbra `shadowFactor` $\in [0, 1]$, compared against the idealized cylindrical shadow fraction $f_{\text{ecl}} = \frac{1}{\pi}\arcsin(R_E / r)$ in `--verify`.
+- **Sun & Eclipse Geometry:** Fixed Sun at 1 AU along $+X$ (with `normalize_solar_distance: true` by default so LEO solar flux stays normalized to exact 1 AU). Basilisk `Eclipse` computes a 3D conical umbra/penumbra `shadowFactor` $\in [0, 1]$, compared against the idealized cylindrical shadow fraction $f_{\text{ecl}} = \frac{1}{\pi}\arcsin(R_E / r)$ in `--verify`.
 - **3D Attitude & Solar Cosine Loss:** Off-sun activities orient the camera/antenna boresight to the nadir or ground target via TRIAD and interpolate slews via rest-to-rest S-curve quaternion SLERP. `SimpleSolarPanel` computes $P_{\text{solar}} = \text{shadowFactor} \cdot P_{\max} \cdot \max(0, \hat{n}_N \cdot \hat{s}_N)$ in `cosine_3d` mode.
 - **Battery Energy Integration:** `SimpleBattery` integrates net bus power $P_{\text{net}} = P_{\text{solar}} - \sum_i P_i$ over each timestep, clamped to $[0, E_{\text{cap}}]$.
-- **Key Simplifications:** 100% battery charge/discharge efficiency (no Coulombic or DC-DC converter loss), no solar cell thermal/degradation derating, circular orbit without $J_2$ or atmospheric drag, and kinematic attitude slews (reaction wheel power is modeled in the power budget without torque-saturation dynamics).
+- **Key Simplifications:** 100% battery charge/discharge efficiency (no Coulombic or DC-DC converter loss), no solar cell thermal/degradation derating, circular orbit without $J_2$ or atmospheric drag, fixed inertial Sun direction and non-rotating inertial Earth surface ground-target pins, and kinematic attitude slews (reaction wheel power is modeled in the power budget without torque-saturation dynamics).
