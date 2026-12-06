@@ -311,7 +311,7 @@ def _render_bus_sidebar_controls() -> BusSizingSettings:
 
 def _render_sidebar(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> SidebarConfig:
     with st.sidebar:
-        st.title("🛰️ EPS Controls")
+        st.title("EPS Controls")
         st.caption("Basilisk Astrodynamics Power Simulator")
         selected_preset = _render_sidebar_preset_controls(base_sc, presets)
         st.divider()
@@ -405,7 +405,7 @@ def _render_pin_bar(result: SimulationResult, cfg: SidebarConfig) -> None:
         label_visibility="collapsed",
         placeholder="Name this run to compare...",
     )
-    if pin_cols[1].button("📌 Save Run to Comparison", width="stretch", type="primary"):
+    if pin_cols[1].button("Save Run to Comparison", width="stretch", type="primary"):
         if len(st.session_state.pinned_runs) >= MAX_PINNED_RUNS:
             st.warning(
                 f"Comparison list reached the {MAX_PINNED_RUNS}-run limit. "
@@ -440,7 +440,7 @@ def _render_viz_tab(
     components.html(viz_html, height=1260, scrolling=False)
 
     exp_cols = st.columns(2)
-    if exp_cols[0].button("🌐 Prepare Standalone 3D Visualizer (.html)", width="stretch"):
+    if exp_cols[0].button("Prepare Standalone 3D Visualizer (.html)", width="stretch"):
         st.session_state.viz_html_bytes = viz_html.encode("utf-8")
         st.session_state.viz_html_name = (
             f"{cfg.selected_preset}_{cfg.orbit.altitude_km:.0f}km_3d_orbit.html"
@@ -448,14 +448,14 @@ def _render_viz_tab(
         st.session_state.viz_html_key = sim_key
     if "viz_html_bytes" in st.session_state:
         exp_cols[0].download_button(
-            f"⬇️ Download {st.session_state.viz_html_name}",
+            f"Download {st.session_state.viz_html_name}",
             data=st.session_state.viz_html_bytes,
             file_name=st.session_state.viz_html_name,
             mime="text/html",
             width="stretch",
         )
 
-    if exp_cols[1].button("🎬 Generate Basilisk Vizard Binary (.bin)", width="stretch"):
+    if exp_cols[1].button("Generate Basilisk Vizard Binary (.bin)", width="stretch"):
         with tempfile.TemporaryDirectory() as tmpdir:
             bin_path = Path(tmpdir) / f"{cfg.selected_preset}_vizard.bin"
             run_simulation(active_sc, active_scen, vizard_save_path=bin_path)
@@ -466,7 +466,7 @@ def _render_viz_tab(
             st.session_state.vizard_bin_key = sim_key
     if "vizard_bin_bytes" in st.session_state:
         exp_cols[1].download_button(
-            f"⬇️ Download {st.session_state.vizard_bin_name}",
+            f"Download {st.session_state.vizard_bin_name}",
             data=st.session_state.vizard_bin_bytes,
             file_name=st.session_state.vizard_bin_name,
             mime="application/octet-stream",
@@ -485,7 +485,7 @@ def _render_telemetry_tab(result: SimulationResult, cfg: SidebarConfig) -> None:
         horizontal=True,
     )
     ctrl_cols[1].download_button(
-        "⬇️ Download Telemetry CSV",
+        "Download Telemetry CSV",
         data=result_to_csv_bytes(result),
         file_name=f"{cfg.selected_preset}_{cfg.orbit.altitude_km:.0f}km_telemetry.csv",
         mime="text/csv",
@@ -586,13 +586,13 @@ def _render_editor_tab(
             },
         )
 
-        if st.form_submit_button("🚀 Apply Schedule & Component Edits", type="primary"):
+        if st.form_submit_button("Apply Schedule & Component Edits", type="primary"):
             st.session_state.events_df = edited_events_df
             st.session_state.comp_df = edited_comp_df
             st.rerun()
 
     st.download_button(
-        "💾 Export Modified Scenario as YAML",
+        "Export Modified Scenario as YAML",
         data=scenario_to_yaml_string(active_scen).encode("utf-8"),
         file_name=f"{cfg.selected_preset}_custom.yaml",
         mime="text/yaml",
@@ -606,7 +606,7 @@ def _render_compare_action_buttons(
     presets: dict[str, Path],
 ) -> None:
     btn_cols = st.columns(3)
-    if btn_cols[0].button("📚 Load All 4 Starter Scenarios", width="stretch"):
+    if btn_cols[0].button("Load All 4 Starter Scenarios", width="stretch"):
         st.session_state.pinned_runs = []
         for p_path in presets.values():
             p_scen = _cached_load_scenario(str(p_path))
@@ -614,7 +614,7 @@ def _render_compare_action_buttons(
             st.session_state.pinned_runs.append((p_scen.name, p_res))
         st.rerun()
 
-    if btn_cols[1].button("☀️ Compare All 3 Solar Models (Current Setup)", width="stretch"):
+    if btn_cols[1].button("Compare All 3 Solar Models (Current Setup)", width="stretch"):
         for m_key, m_title in [
             ("cosine_3d", "3D Cosine Loss"),
             ("fixed_fraction", "Fixed Fraction"),
@@ -643,7 +643,7 @@ def _render_compare_action_buttons(
             st.session_state.pinned_runs.append((f"{active_scen.name} [{m_title}]", m_res))
         st.rerun()
 
-    if btn_cols[2].button("🗑️ Clear All Pinned Runs", width="stretch"):
+    if btn_cols[2].button("Clear All Pinned Runs", width="stretch"):
         st.session_state.pinned_runs = []
         st.rerun()
 
@@ -793,7 +793,7 @@ def _render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> Non
     if st.session_state.get("capacity_sweep_key") != cap_key:
         st.session_state.pop("capacity_sweep_result", None)
 
-    if st.button("🔍 Run Pass Capacity Sweep", type="primary"):
+    if st.button("Run Pass Capacity Sweep", type="primary"):
         st.session_state.capacity_sweep_result = run_pass_capacity_sweep(
             active_sc,
             altitude_km=cfg.orbit.altitude_km,
@@ -906,7 +906,6 @@ def run_dashboard() -> None:
     """Render the interactive Stage 2 & Stage 3 Streamlit mission studio."""
     st.set_page_config(
         page_title="Spacecraft Power Model (Basilisk)",
-        page_icon="🛰️",
         layout="wide",
     )
 
@@ -939,12 +938,12 @@ def run_dashboard() -> None:
 
     tabs = st.tabs(
         [
-            "🌍 3D Orbit & Attitude Visualizer",
-            "📈 Telemetry & Power Plots",
-            "🛠️ Edit Schedule & Components",
-            f"⚖️ Compare Runs ({len(st.session_state.pinned_runs)})",
-            "📊 Capacity Sweep",
-            "✅ Hand-Calc Verification",
+            "3D Orbit & Attitude Visualizer",
+            "Telemetry & Power Plots",
+            "Edit Schedule & Components",
+            f"Compare Runs ({len(st.session_state.pinned_runs)})",
+            "Capacity Sweep",
+            "Hand-Calc Verification",
         ]
     )
 
