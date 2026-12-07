@@ -67,9 +67,9 @@ def test_streamlit_stage3_visualizer_and_vizard_button(project_root: Path) -> No
 
 
 def test_streamlit_prepare_standalone_html_and_architecture_guards(project_root: Path) -> None:
-    """Verify dashboard uses isolated components.html (no @st.fragment or unsafe_allow_html) and prepares HTML."""
+    """Verify dashboard uses isolated st.iframe (no @st.fragment or unsafe_allow_html) and prepares HTML."""
     dashboard_src = _dashboard_sources(project_root)
-    assert "components.html" in dashboard_src
+    assert "st.iframe" in dashboard_src
     assert "@st.fragment" not in dashboard_src
     assert "unsafe_allow_html" not in dashboard_src
 

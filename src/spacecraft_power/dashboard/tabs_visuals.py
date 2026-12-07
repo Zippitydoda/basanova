@@ -6,7 +6,6 @@ import tempfile
 from pathlib import Path
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 from ..dashboard_helpers import component_energy_breakdown_df
 from ..models import ScenarioConfig, SpacecraftConfig
@@ -31,7 +30,7 @@ def render_viz_tab(
         st.session_state.pop("vizard_bin_bytes", None)
 
     viz_html = cached_realtime_viz_html(result, sim_key)
-    components.html(viz_html, height=1260, scrolling=False)
+    st.iframe(viz_html, height=1260)
 
     exp_cols = st.columns(2)
     if exp_cols[0].button("Prepare Standalone 3D Visualizer (.html)", width="stretch"):
