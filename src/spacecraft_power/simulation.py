@@ -126,38 +126,38 @@ def _apply_runtime_overrides(
     scenario_cfg: ScenarioConfig,
     overrides: SimulationOverrides,
 ) -> ScenarioConfig:
-    eff_scenario = scenario_cfg
-    orb_updates: dict[str, Any] = {}
+    effective_scenario = scenario_cfg
+    orbit_updates: dict[str, Any] = {}
     for field_name in ("altitude_km", "inclination_deg", "raan_deg", "num_orbits"):
-        val = getattr(overrides, field_name)
-        if val is not None:
-            orb_updates[field_name] = float(val)
-    if orb_updates:
-        eff_scenario = dataclasses.replace(
-            eff_scenario,
-            orbit=dataclasses.replace(eff_scenario.orbit, **orb_updates),
+        value = getattr(overrides, field_name)
+        if value is not None:
+            orbit_updates[field_name] = float(value)
+    if orbit_updates:
+        effective_scenario = dataclasses.replace(
+            effective_scenario,
+            orbit=dataclasses.replace(effective_scenario.orbit, **orbit_updates),
         )
 
-    scen_updates: dict[str, Any] = {}
+    scenario_updates: dict[str, Any] = {}
     if overrides.solar_mode is not None:
-        scen_updates["solar_mode"] = str(overrides.solar_mode)
+        scenario_updates["solar_mode"] = str(overrides.solar_mode)
     if overrides.initial_soc_pct is not None:
-        scen_updates["initial_soc_pct"] = float(overrides.initial_soc_pct)
+        scenario_updates["initial_soc_pct"] = float(overrides.initial_soc_pct)
     if overrides.halt_on_breach is not None:
-        scen_updates["halt_on_breach"] = bool(overrides.halt_on_breach)
+        scenario_updates["halt_on_breach"] = bool(overrides.halt_on_breach)
     if overrides.auto_slew is not None:
-        scen_updates["auto_slew"] = bool(overrides.auto_slew)
-    if scen_updates:
-        eff_scenario = dataclasses.replace(eff_scenario, **scen_updates)
-    return eff_scenario
+        scenario_updates["auto_slew"] = bool(overrides.auto_slew)
+    if scenario_updates:
+        effective_scenario = dataclasses.replace(effective_scenario, **scenario_updates)
+    return effective_scenario
 
 
 @dataclass(frozen=True)
 class _SummaryInputs:
     spacecraft_cfg: SpacecraftConfig
-    eff_scenario: ScenarioConfig
+    effective_scenario: ScenarioConfig
     period_sec: float
-    init_soc: float
+    initial_soc_pct: float
 
 
 def _integrate_energies(
@@ -196,11 +196,16 @@ def _is_power_positive(
 ) -> bool:
     saturated = max_soc_val >= 99.95
     final_soc = float(battery_soc_pct[-1])
-    if saturated and meta.eff_scenario.orbit.num_orbits >= 2.0 and len(time_sec) > 1 and time_sec[-1] > meta.period_sec:
-        prev_orb_soc = float(np.interp(float(time_sec[-1]) - meta.period_sec, time_sec, battery_soc_pct))
-        steady_state_ok = final_soc >= prev_orb_soc - 0.05
+    if (
+        saturated
+        and meta.effective_scenario.orbit.num_orbits >= 2.0
+        and len(time_sec) > 1
+        and time_sec[-1] > meta.period_sec
+    ):
+        prev_orbit_soc = float(np.interp(float(time_sec[-1]) - meta.period_sec, time_sec, battery_soc_pct))
+        steady_state_ok = final_soc >= prev_orbit_soc - 0.05
     else:
-        steady_state_ok = saturated or (final_soc >= meta.init_soc - 0.05)
+        steady_state_ok = saturated or (final_soc >= meta.initial_soc_pct - 0.05)
     return bool(net_gen_minus_load >= -0.05 and steady_state_ok)
 
 
@@ -221,24 +226,24 @@ def _summarize_simulation(
         time_sec, arrays.shadow_factor, arrays.solar_power_w, arrays.total_load_w
     )
     min_idx = int(np.argmin(arrays.battery_soc_pct))
-    max_soc_val = float(np.max(arrays.battery_soc_pct))
+    max_soc_pct = float(np.max(arrays.battery_soc_pct))
     breach_indices = np.where(arrays.battery_soc_pct < meta.spacecraft_cfg.battery.min_soc_pct - 1e-6)[0]
 
     return SimulationSummary(
         spacecraft_name=meta.spacecraft_cfg.name,
-        scenario_name=meta.eff_scenario.name,
-        altitude_km=meta.eff_scenario.orbit.altitude_km,
+        scenario_name=meta.effective_scenario.name,
+        altitude_km=meta.effective_scenario.orbit.altitude_km,
         orbital_period_min=meta.period_sec / 60.0,
-        num_orbits=meta.eff_scenario.orbit.num_orbits,
-        solar_mode=meta.eff_scenario.solar_mode,
+        num_orbits=meta.effective_scenario.orbit.num_orbits,
+        solar_mode=meta.effective_scenario.solar_mode,
         sunlight_fraction=sun_frac,
         eclipse_duration_min_per_orbit=(1.0 - sun_frac) * (meta.period_sec / 60.0),
-        initial_soc_pct=meta.init_soc,
+        initial_soc_pct=meta.initial_soc_pct,
         final_soc_pct=float(arrays.battery_soc_pct[-1]),
-        net_soc_change_pct=float(arrays.battery_soc_pct[-1]) - meta.init_soc,
+        net_soc_change_pct=float(arrays.battery_soc_pct[-1]) - meta.initial_soc_pct,
         min_soc_pct=float(arrays.battery_soc_pct[min_idx]),
         min_soc_time_min=float(time_sec[min_idx] / 60.0),
-        max_soc_pct=max_soc_val,
+        max_soc_pct=max_soc_pct,
         min_soc_limit_pct=meta.spacecraft_cfg.battery.min_soc_pct,
         limit_broken=bool(len(breach_indices) > 0),
         first_breach_time_min=float(time_sec[int(breach_indices[0])] / 60.0) if len(breach_indices) > 0 else None,
@@ -251,7 +256,7 @@ def _summarize_simulation(
         peak_load_power_w=float(np.max(arrays.total_load_w)),
         avg_load_power_w=avg_load_w,
         power_positive=_is_power_positive(
-            meta, time_sec, arrays.battery_soc_pct, energy_gen_wh - energy_load_wh, max_soc_val
+            meta, time_sec, arrays.battery_soc_pct, energy_gen_wh - energy_load_wh, max_soc_pct
         ),
         healthy=len(breach_indices) == 0,
     )
@@ -278,11 +283,11 @@ class _PowerSubsystem:
 @dataclass(frozen=True)
 class _SceneContext:
     spacecraft_cfg: SpacecraftConfig
-    eff_scenario: ScenarioConfig
+    effective_scenario: ScenarioConfig
     mu: float
     params: OrbitFrameParams
     resolved_events: list[ResolvedEvent]
-    init_soc: float
+    initial_soc_pct: float
 
 
 @dataclass(frozen=True)
@@ -358,12 +363,12 @@ def _build_power_subsystem(
     battery = simpleBattery.SimpleBattery()
     battery.ModelTag = "mainBattery"
     battery.storageCapacity = ctx.spacecraft_cfg.battery.capacity_j
-    battery.storedCharge_Init = ctx.spacecraft_cfg.battery.capacity_j * (ctx.init_soc / 100.0)
+    battery.storedCharge_Init = ctx.spacecraft_cfg.battery.capacity_j * (ctx.initial_soc_pct / 100.0)
 
     controller = MissionActivityController(
         ControllerConfig(
             spacecraft_cfg=ctx.spacecraft_cfg,
-            scenario_cfg=ctx.eff_scenario,
+            scenario_cfg=ctx.effective_scenario,
             solar_mode=ctx.params.solar_mode,
             resolved_events=ctx.resolved_events,
             sun_hat_N=ctx.params.sun_hat_N,
@@ -379,9 +384,13 @@ def _build_power_subsystem(
 
     solar_panel = simpleSolarPanel.SimpleSolarPanel()
     solar_panel.ModelTag = "solarArray"
-    eff = ctx.spacecraft_cfg.solar_array.efficiency
-    area = ctx.spacecraft_cfg.solar_array.max_power_w / (astroConstants.SOLAR_FLUX_EARTH * eff)
-    solar_panel.setPanelParameters(list(ctx.spacecraft_cfg.solar_array.panel_normal_B), area, eff)
+    panel_efficiency = ctx.spacecraft_cfg.solar_array.efficiency
+    panel_area_m2 = ctx.spacecraft_cfg.solar_array.max_power_w / (
+        astroConstants.SOLAR_FLUX_EARTH * panel_efficiency
+    )
+    solar_panel.setPanelParameters(
+        list(ctx.spacecraft_cfg.solar_array.panel_normal_B), panel_area_m2, panel_efficiency
+    )
     solar_panel.stateInMsg.subscribeTo(controller.att_state_out_msg)
     solar_panel.sunInMsg.subscribeTo(bodies.sun_msg)
     solar_panel.sunEclipseInMsg.subscribeTo(bodies.eclipse_obj.eclipseOutMsgs[0])
@@ -437,7 +446,7 @@ def _wire_vizard(
 def _build_basilisk_scene(ctx: _SceneContext, vizard_save_path: str | Path | None) -> _SceneHandles:
     sc_sim = SimulationBaseClass.SimBaseClass()
     dyn_process = sc_sim.CreateNewProcess("epsSimProcess")
-    dyn_task = sc_sim.CreateNewTask("epsSimTask", macros.sec2nano(ctx.eff_scenario.orbit.time_step_sec))
+    dyn_task = sc_sim.CreateNewTask("epsSimTask", macros.sec2nano(ctx.effective_scenario.orbit.time_step_sec))
     dyn_process.addTask(dyn_task)
 
     bodies = _setup_spacecraft_and_bodies(ctx.spacecraft_cfg, ctx.mu, ctx.params)
@@ -482,9 +491,9 @@ def _extract_telemetry(ctx: _SceneContext, scene: _SceneHandles) -> SimulationRe
 
     return SimulationResult(
         spacecraft=ctx.spacecraft_cfg,
-        scenario=ctx.eff_scenario,
+        scenario=ctx.effective_scenario,
         orbital_period_sec=ctx.params.period_sec,
-        altitude_km=ctx.eff_scenario.orbit.altitude_km,
+        altitude_km=ctx.effective_scenario.orbit.altitude_km,
         solar_mode=ctx.params.solar_mode,
         time_sec=time_sec,
         time_min=time_sec / 60.0,
@@ -508,7 +517,7 @@ def _extract_telemetry(ctx: _SceneContext, scene: _SceneHandles) -> SimulationRe
         activity_series=logs.activity_log[:n_steps],
         resolved_events=ctx.resolved_events,
         summary=_summarize_simulation(
-            _SummaryInputs(ctx.spacecraft_cfg, ctx.eff_scenario, ctx.params.period_sec, ctx.init_soc),
+            _SummaryInputs(ctx.spacecraft_cfg, ctx.effective_scenario, ctx.params.period_sec, ctx.initial_soc_pct),
             time_sec,
             _SummaryArrays(shadow_factor, solar_power_w, total_load_w, battery_soc_pct),
         ),
@@ -526,41 +535,41 @@ def _merge_overrides(
 
 def _prepare_scene_context(
     spacecraft_cfg: SpacecraftConfig,
-    eff_scenario: ScenarioConfig,
+    effective_scenario: ScenarioConfig,
 ) -> _SceneContext:
     spacecraft_cfg.validate()
-    eff_scenario.validate_against(spacecraft_cfg)
+    effective_scenario.validate_against(spacecraft_cfg)
 
-    init_soc = (
-        eff_scenario.initial_soc_pct
-        if eff_scenario.initial_soc_pct is not None
+    initial_soc_pct = (
+        effective_scenario.initial_soc_pct
+        if effective_scenario.initial_soc_pct is not None
         else spacecraft_cfg.battery.default_initial_soc_pct
     )
-    mu, req, r_orb, period_sec, f0_rad = compute_orbit_parameters(
-        altitude_km=eff_scenario.orbit.altitude_km,
-        start_at=eff_scenario.orbit.start_at,
-        initial_true_anomaly_deg=eff_scenario.orbit.initial_true_anomaly_deg,
-        inclination_deg=eff_scenario.orbit.inclination_deg,
-        raan_deg=eff_scenario.orbit.raan_deg,
+    mu, earth_radius_m, orbit_radius_m, period_sec, f0_rad = compute_orbit_parameters(
+        altitude_km=effective_scenario.orbit.altitude_km,
+        start_at=effective_scenario.orbit.start_at,
+        initial_true_anomaly_deg=effective_scenario.orbit.initial_true_anomaly_deg,
+        inclination_deg=effective_scenario.orbit.inclination_deg,
+        raan_deg=effective_scenario.orbit.raan_deg,
     )
     params = OrbitFrameParams(
         period_sec=period_sec,
-        total_duration_sec=eff_scenario.orbit.num_orbits * period_sec,
-        req_m=req,
-        r_orb_m=r_orb,
-        inc_rad=math.radians(eff_scenario.orbit.inclination_deg),
-        raan_rad=math.radians(eff_scenario.orbit.raan_deg),
+        total_duration_sec=effective_scenario.orbit.num_orbits * period_sec,
+        req_m=earth_radius_m,
+        r_orb_m=orbit_radius_m,
+        inc_rad=math.radians(effective_scenario.orbit.inclination_deg),
+        raan_rad=math.radians(effective_scenario.orbit.raan_deg),
         f0_rad=f0_rad,
         sun_hat_N=np.array([1.0, 0.0, 0.0], dtype=float),
-        solar_mode=eff_scenario.solar_mode,
+        solar_mode=effective_scenario.solar_mode,
     )
     return _SceneContext(
         spacecraft_cfg=spacecraft_cfg,
-        eff_scenario=eff_scenario,
+        effective_scenario=effective_scenario,
         mu=mu,
         params=params,
-        resolved_events=expand_events(spacecraft_cfg, eff_scenario, params),
-        init_soc=init_soc,
+        resolved_events=expand_events(spacecraft_cfg, effective_scenario, params),
+        initial_soc_pct=initial_soc_pct,
     )
 
 
@@ -583,7 +592,7 @@ def run_simulation(  # pylint: disable=too-many-arguments
     if vizard_save_path is not None and Path(vizard_save_path).suffix.lower() != ".bin":
         raise ValueError("vizard_save_path must end with '.bin'")
 
-    eff_overrides = _merge_overrides(
+    effective_overrides = _merge_overrides(
         overrides,
         {
             "altitude_km": altitude_km,
@@ -596,7 +605,7 @@ def run_simulation(  # pylint: disable=too-many-arguments
             "auto_slew": auto_slew,
         },
     )
-    ctx = _prepare_scene_context(spacecraft_cfg, _apply_runtime_overrides(scenario_cfg, eff_overrides))
+    ctx = _prepare_scene_context(spacecraft_cfg, _apply_runtime_overrides(scenario_cfg, effective_overrides))
     scene = _build_basilisk_scene(ctx, vizard_save_path)
     scene.sc_sim.InitializeSimulation()
     scene.sc_sim.ConfigureStopTime(macros.sec2nano(ctx.params.total_duration_sec))

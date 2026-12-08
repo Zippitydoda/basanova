@@ -192,7 +192,7 @@ class MissionActivityController(sysModel.SysModel):
 
     def _compute_slew_dcm(
         self,
-        ev_item: ResolvedEvent,
+        event: ResolvedEvent,
         t_sec: float,
         panel_B: np.ndarray,
     ) -> tuple[list[float], np.ndarray]:
@@ -200,13 +200,13 @@ class MissionActivityController(sysModel.SysModel):
             dcm_BN = off_sun_dcm_BN(panel_B, self._cfg.sun_hat_N, 0.5 * math.pi)
             return dcm_to_mrp(dcm_BN), dcm_BN
         if self._cfg.solar_mode == "fixed_fraction":
-            frac = max(0.0, min(1.0, ev_item.solar_fraction))
-            dcm_BN = off_sun_dcm_BN(panel_B, self._cfg.sun_hat_N, math.acos(frac))
+            fraction = max(0.0, min(1.0, event.solar_fraction))
+            dcm_BN = off_sun_dcm_BN(panel_B, self._cfg.sun_hat_N, math.acos(fraction))
             return dcm_to_mrp(dcm_BN), dcm_BN
-        u_frac = (t_sec - ev_item.start_sec) / max(1e-6, ev_item.end_sec - ev_item.start_sec)
-        if ev_item.slew_dcm_from is None or ev_item.slew_dcm_to is None:
-            raise RuntimeError(f"Slew event '{ev_item.label}' is missing resolved boundary DCMs.")
-        return slerp_dcm_to_mrp(ev_item.slew_dcm_from, ev_item.slew_dcm_to, u_frac)
+        u_frac = (t_sec - event.start_sec) / max(1e-6, event.end_sec - event.start_sec)
+        if event.slew_dcm_from is None or event.slew_dcm_to is None:
+            raise RuntimeError(f"Slew event '{event.label}' is missing resolved boundary DCMs.")
+        return slerp_dcm_to_mrp(event.slew_dcm_from, event.slew_dcm_to, u_frac)
 
     def _compute_attitude_and_modes(
         self,
@@ -217,14 +217,14 @@ class MissionActivityController(sysModel.SysModel):
         state = self._runtime.state
         defaults = self._runtime.defaults
         if state.dead:
-            bore_B = resolve_boresight_B(self._cfg.spacecraft_cfg, defaults.activity.boresight)
+            boresight_B = resolve_boresight_B(self._cfg.spacecraft_cfg, defaults.activity.boresight)
             dcm_BN = off_sun_dcm_BN(panel_B, self._cfg.sun_hat_N, 0.5 * math.pi)
-            return _StepCommand(None, "dead (low battery)", {}, set(), bore_B, dcm_BN, dcm_to_mrp(dcm_BN))
+            return _StepCommand(None, "dead (low battery)", {}, set(), boresight_B, dcm_BN, dcm_to_mrp(dcm_BN))
 
-        ev_item = self._find_active_event(t_sec)
-        if ev_item is None:
-            bore_B = resolve_boresight_B(self._cfg.spacecraft_cfg, defaults.activity.boresight)
-            req = PointingRequest(
+        active_event = self._find_active_event(t_sec)
+        if active_event is None:
+            boresight_B = resolve_boresight_B(self._cfg.spacecraft_cfg, defaults.activity.boresight)
+            pointing_request = PointingRequest(
                 pointing=defaults.activity.pointing,
                 boresight=defaults.activity.boresight,
                 solar_fraction=defaults.activity.solar_fraction,
@@ -232,34 +232,44 @@ class MissionActivityController(sysModel.SysModel):
                 r_BN_N=r_BN_N,
                 sun_hat_N=self._cfg.sun_hat_N,
             )
-            dcm_BN = compute_pointing_dcm(self._cfg.spacecraft_cfg, self._cfg.solar_mode, req)
+            dcm_BN = compute_pointing_dcm(self._cfg.spacecraft_cfg, self._cfg.solar_mode, pointing_request)
             return _StepCommand(
                 None,
                 defaults.activity.name,
                 dict(defaults.modes),
                 defaults.explicit,
-                bore_B,
+                boresight_B,
                 dcm_BN,
                 dcm_to_mrp(dcm_BN),
             )
 
-        bore_B = resolve_boresight_B(self._cfg.spacecraft_cfg, ev_item.boresight)
-        if ev_item.pointing == "slew" and ev_item.slew_dcm_from is not None and ev_item.slew_dcm_to is not None:
-            mrp, dcm_BN = self._compute_slew_dcm(ev_item, t_sec, panel_B)
+        boresight_B = resolve_boresight_B(self._cfg.spacecraft_cfg, active_event.boresight)
+        if (
+            active_event.pointing == "slew"
+            and active_event.slew_dcm_from is not None
+            and active_event.slew_dcm_to is not None
+        ):
+            mrp, dcm_BN = self._compute_slew_dcm(active_event, t_sec, panel_B)
         else:
-            req = PointingRequest(
-                pointing=ev_item.pointing,
-                boresight=ev_item.boresight,
-                solar_fraction=ev_item.solar_fraction,
-                off_sun_deg=ev_item.off_sun_deg,
+            pointing_request = PointingRequest(
+                pointing=active_event.pointing,
+                boresight=active_event.boresight,
+                solar_fraction=active_event.solar_fraction,
+                off_sun_deg=active_event.off_sun_deg,
                 r_BN_N=r_BN_N,
                 sun_hat_N=self._cfg.sun_hat_N,
-                target_pos_N=ev_item.target_pos_N,
+                target_pos_N=active_event.target_pos_N,
             )
-            dcm_BN = compute_pointing_dcm(self._cfg.spacecraft_cfg, self._cfg.solar_mode, req)
+            dcm_BN = compute_pointing_dcm(self._cfg.spacecraft_cfg, self._cfg.solar_mode, pointing_request)
             mrp = dcm_to_mrp(dcm_BN)
         return _StepCommand(
-            ev_item, ev_item.activity, dict(ev_item.component_modes), ev_item.explicit_components, bore_B, dcm_BN, mrp
+            active_event,
+            active_event.activity,
+            dict(active_event.component_modes),
+            active_event.explicit_components,
+            boresight_B,
+            dcm_BN,
+            mrp,
         )
 
     def _write_state_messages(self, sc_in: Any, mrp: list[float], sim_nanos: int) -> None:

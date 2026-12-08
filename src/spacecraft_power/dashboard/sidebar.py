@@ -24,28 +24,28 @@ OnChangeMode = Literal["rerun", "ignore"]
 def _on_orbit_type_change() -> None:
     choice = st.session_state.orbit_type
     if choice in ORBIT_TYPE_PRESETS:
-        inc, raan = ORBIT_TYPE_PRESETS[choice]
-        st.session_state.inclination_deg = inc
-        st.session_state.raan_deg = raan
+        inclination_deg, raan_deg = ORBIT_TYPE_PRESETS[choice]
+        st.session_state.inclination_deg = inclination_deg
+        st.session_state.raan_deg = raan_deg
 
 
-def _on_preset_change(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> None:
+def _on_preset_change(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
     chosen = str(st.session_state.preset_selector)
     if chosen in presets:
-        load_preset_into_state(chosen, presets[chosen], base_sc)
+        load_preset_into_state(chosen, presets[chosen], base_spacecraft)
 
 
-def _on_reset_preset(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> None:
+def _on_reset_preset(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
     current = str(st.session_state.active_preset)
     if current in presets:
-        load_preset_into_state(current, presets[current], base_sc)
+        load_preset_into_state(current, presets[current], base_spacecraft)
 
 
 def _on_quiet_orbit() -> None:
     st.session_state.events_df = events_to_dataframe([])
 
 
-def _render_preset_controls(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> str:
+def _render_preset_controls(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> str:
     preset_labels = {k: k.replace("_", " ").title() for k in presets}
     selected_preset = str(
         st.selectbox(
@@ -54,7 +54,7 @@ def _render_preset_controls(base_sc: SpacecraftConfig, presets: dict[str, Path])
             format_func=lambda k: preset_labels[k],
             key="preset_selector",
             on_change=_on_preset_change,
-            args=(base_sc, presets),
+            args=(base_spacecraft, presets),
         )
         or st.session_state.active_preset
     )
@@ -65,7 +65,7 @@ def _render_preset_controls(base_sc: SpacecraftConfig, presets: dict[str, Path])
             width="stretch",
             key="reset_preset_btn",
             on_click=_on_reset_preset,
-            args=(base_sc, presets),
+            args=(base_spacecraft, presets),
         )
         st.button(
             "Quiet orbit",
@@ -237,7 +237,7 @@ def _render_bus_controls(slider_mode: OnChangeMode) -> BusSizingSettings:
     )
 
 
-def render_sidebar(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> SidebarConfig:
+def render_sidebar(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> SidebarConfig:
     """Render the complete dashboard control sidebar and return grouped settings."""
     with st.sidebar:
         st.header("EPS controls", icon=":material/tune:", anchor=False)
@@ -256,7 +256,7 @@ def render_sidebar(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> Sideb
                 key="apply_sidebar_btn",
             )
         slider_mode: OnChangeMode = "rerun" if auto_update else "ignore"
-        selected_preset = _render_preset_controls(base_sc, presets)
+        selected_preset = _render_preset_controls(base_spacecraft, presets)
         orbit_cfg = _render_orbit_controls(slider_mode)
         mode_cfg = _render_mode_controls(slider_mode)
         bus_cfg = _render_bus_controls(slider_mode)

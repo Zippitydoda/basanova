@@ -79,6 +79,11 @@ def _build_realtime_frame_entry(
         beam_target = 0
         beam_color = "rgba(148, 163, 184, 0.55)"
 
+    # Compact JSON keys minimize 1,200-frame payload size for the browser player:
+    # t=time_min, orb=1-based orbit, ecl=eclipse flag, dead=breach flag, act=activity,
+    # col=fill color, rim=border color, tilt=sun tilt deg, cos=cosine factor,
+    # sol=solar W, load=bus load W, soc=SoC %, wh=energy Wh,
+    # r=position km, p=panel normal tip km, b=beam end km, bt=hits target flag, bc=beam color.
     return {
         "t": round(float(result.time_min[idx]), 2),
         "orb": round(float(result.orbit_number[idx]) + 1.0, 2),

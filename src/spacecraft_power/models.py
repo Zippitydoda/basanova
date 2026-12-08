@@ -394,18 +394,18 @@ def _parse_activity(name: str, raw: dict[str, Any]) -> ActivityTemplate:
 
 def _parse_components(raw_components: dict[str, Any]) -> dict[str, ComponentSpec]:
     components: dict[str, ComponentSpec] = {}
-    for comp_name, comp_raw in raw_components.items():
-        modes = {_mode_str(m): float(w) for m, w in comp_raw.get("modes", {}).items()}
+    for component_name, raw_component in raw_components.items():
+        modes = {_mode_str(mode_key): float(watts) for mode_key, watts in raw_component.get("modes", {}).items()}
         if not modes:
-            raise ValueError(f"Component '{comp_name}' must define at least one mode")
-        default_mode = _mode_str(comp_raw.get("default_mode", next(iter(modes.keys()))))
-        eclipse_mode = comp_raw.get("eclipse_mode")
-        components[_mode_str(comp_name)] = ComponentSpec(
-            name=_mode_str(comp_name),
+            raise ValueError(f"Component '{component_name}' must define at least one mode")
+        default_mode = _mode_str(raw_component.get("default_mode", next(iter(modes.keys()))))
+        eclipse_mode = raw_component.get("eclipse_mode")
+        components[_mode_str(component_name)] = ComponentSpec(
+            name=_mode_str(component_name),
             modes=modes,
             default_mode=default_mode,
             eclipse_mode=_mode_str(eclipse_mode) if eclipse_mode is not None else None,
-            notes=str(comp_raw.get("notes", "")),
+            notes=str(raw_component.get("notes", "")),
         )
     return components
 
@@ -413,40 +413,43 @@ def _parse_components(raw_components: dict[str, Any]) -> dict[str, ComponentSpec
 def load_spacecraft(path: str | Path) -> SpacecraftConfig:
     """Load, normalize, and validate a SpacecraftConfig from a YAML or JSON file."""
     raw = _load_structured_file(path)
-    sa_raw = raw.get("solar_array", {})
+    raw_solar_array = raw.get("solar_array", {})
     solar_array = SolarArraySpec(
-        max_power_w=float(sa_raw.get("max_power_w", 200.0)),
-        efficiency=float(sa_raw.get("efficiency", 0.25)),
+        max_power_w=float(raw_solar_array.get("max_power_w", 200.0)),
+        efficiency=float(raw_solar_array.get("efficiency", 0.25)),
         panel_normal_B=_unit_vector(
-            sa_raw.get("panel_normal_B", [0.0, 0.0, 1.0]), "solar_array.panel_normal_B"
+            raw_solar_array.get("panel_normal_B", [0.0, 0.0, 1.0]), "solar_array.panel_normal_B"
         ),
     )
 
-    geom_raw = raw.get("geometry", {})
-    default_geom = GeometrySpec()
+    raw_geometry = raw.get("geometry", {})
+    default_geometry = GeometrySpec()
     geometry = GeometrySpec(
         camera_boresight_B=_unit_vector(
-            geom_raw.get("camera_boresight_B", default_geom.camera_boresight_B),
+            raw_geometry.get("camera_boresight_B", default_geometry.camera_boresight_B),
             "geometry.camera_boresight_B",
         ),
         antenna_boresight_B=_unit_vector(
-            geom_raw.get("antenna_boresight_B", default_geom.antenna_boresight_B),
+            raw_geometry.get("antenna_boresight_B", default_geometry.antenna_boresight_B),
             "geometry.antenna_boresight_B",
         ),
     )
 
-    bat_raw = raw.get("battery", {})
+    raw_battery = raw.get("battery", {})
     battery = BatterySpec(
-        capacity_wh=float(bat_raw.get("capacity_wh", 500.0)),
-        min_soc_pct=float(bat_raw.get("min_soc_pct", 30.0)),
-        default_initial_soc_pct=float(bat_raw.get("default_initial_soc_pct", 80.0)),
+        capacity_wh=float(raw_battery.get("capacity_wh", 500.0)),
+        min_soc_pct=float(raw_battery.get("min_soc_pct", 30.0)),
+        default_initial_soc_pct=float(raw_battery.get("default_initial_soc_pct", 80.0)),
     )
 
-    activities = {str(name): _parse_activity(str(name), act_raw) for name, act_raw in raw.get("activities", {}).items()}
+    activities = {
+        str(name): _parse_activity(str(name), raw_activity)
+        for name, raw_activity in raw.get("activities", {}).items()
+    }
     if "charging" not in activities:
         activities["charging"] = ActivityTemplate(name="charging", pointing="sun", boresight="panel")
 
-    sc = SpacecraftConfig(
+    spacecraft = SpacecraftConfig(
         name=str(raw.get("name", "Spacecraft")),
         mass_kg=float(raw.get("mass_kg", 100.0)),
         solar_array=solar_array,
@@ -456,8 +459,8 @@ def load_spacecraft(path: str | Path) -> SpacecraftConfig:
         activities=activities,
         description=str(raw.get("description", "")),
     )
-    sc.validate()
-    return sc
+    spacecraft.validate()
+    return spacecraft
 
 
 def _parse_time_seconds(raw: dict[str, Any], sec_key: str, min_key: str) -> float | None:
@@ -470,41 +473,43 @@ def _parse_time_seconds(raw: dict[str, Any], sec_key: str, min_key: str) -> floa
 
 def _parse_events(raw_events: list[dict[str, Any]]) -> list[ScheduledEvent]:
     events: list[ScheduledEvent] = []
-    for idx, ev_raw in enumerate(raw_events):
-        start_sec = _parse_time_seconds(ev_raw, "start_sec", "start_min")
+    for idx, raw_event in enumerate(raw_events):
+        start_sec = _parse_time_seconds(raw_event, "start_sec", "start_min")
         if start_sec is None:
             raise ValueError(f"Event #{idx + 1} must specify 'start_min' or 'start_sec'")
-        dur_sec = _parse_time_seconds(ev_raw, "duration_sec", "duration_min")
-        if dur_sec is None:
-            end_sec = _parse_time_seconds(ev_raw, "end_sec", "end_min")
+        duration_sec = _parse_time_seconds(raw_event, "duration_sec", "duration_min")
+        if duration_sec is None:
+            end_sec = _parse_time_seconds(raw_event, "end_sec", "end_min")
             if end_sec is None:
                 raise ValueError(
                     f"Event #{idx + 1} must specify 'duration_min', 'duration_sec', 'end_min', or 'end_sec'"
                 )
-            dur_sec = end_sec - start_sec
+            duration_sec = end_sec - start_sec
 
-        raw_orbit = ev_raw.get("orbit", "all")
+        raw_orbit = raw_event.get("orbit", "all")
         if isinstance(raw_orbit, list):
-            orbit_sel: str | int | list[int] = [int(x) for x in raw_orbit]
+            orbit_selector: str | int | list[int] = [int(x) for x in raw_orbit]
         elif isinstance(raw_orbit, int):
-            orbit_sel = int(raw_orbit)
+            orbit_selector = int(raw_orbit)
         else:
-            orbit_sel = str(raw_orbit)
+            orbit_selector = str(raw_orbit)
 
         events.append(
             ScheduledEvent(
-                activity=str(ev_raw["activity"]),
+                activity=str(raw_event["activity"]),
                 start_sec=start_sec,
-                duration_sec=dur_sec,
-                orbit=orbit_sel,
-                pointing=str(ev_raw["pointing"]) if "pointing" in ev_raw else None,
-                boresight=str(ev_raw["boresight"]) if "boresight" in ev_raw else None,
-                off_sun_deg=float(ev_raw["off_sun_deg"]) if "off_sun_deg" in ev_raw else None,
-                solar_fraction=float(ev_raw["solar_fraction"]) if "solar_fraction" in ev_raw else None,
-                target_lon_deg=float(ev_raw["target_lon_deg"]) if "target_lon_deg" in ev_raw else None,
-                target_lat_deg=float(ev_raw.get("target_lat_deg", 0.0)),
-                component_modes={_mode_str(k): _mode_str(v) for k, v in ev_raw.get("component_modes", {}).items()},
-                label=str(ev_raw.get("label", ev_raw["activity"])),
+                duration_sec=duration_sec,
+                orbit=orbit_selector,
+                pointing=str(raw_event["pointing"]) if "pointing" in raw_event else None,
+                boresight=str(raw_event["boresight"]) if "boresight" in raw_event else None,
+                off_sun_deg=float(raw_event["off_sun_deg"]) if "off_sun_deg" in raw_event else None,
+                solar_fraction=float(raw_event["solar_fraction"]) if "solar_fraction" in raw_event else None,
+                target_lon_deg=float(raw_event["target_lon_deg"]) if "target_lon_deg" in raw_event else None,
+                target_lat_deg=float(raw_event.get("target_lat_deg", 0.0)),
+                component_modes={
+                    _mode_str(k): _mode_str(v) for k, v in raw_event.get("component_modes", {}).items()
+                },
+                label=str(raw_event.get("label", raw_event["activity"])),
             )
         )
     return events
@@ -513,33 +518,38 @@ def _parse_events(raw_events: list[dict[str, Any]]) -> list[ScheduledEvent]:
 def load_scenario(path: str | Path) -> ScenarioConfig:
     """Load and parse a ScenarioConfig from a YAML or JSON mission file."""
     raw = _load_structured_file(path)
-    orb_raw = raw.get("orbit", {})
+    raw_orbit = raw.get("orbit", {})
     orbit = OrbitSpec(
-        altitude_km=float(orb_raw.get("altitude_km", 500.0)),
-        inclination_deg=float(orb_raw.get("inclination_deg", 0.0)),
-        raan_deg=float(orb_raw.get("raan_deg", 0.0)),
-        num_orbits=float(orb_raw.get("num_orbits", 1.0)),
-        start_at=str(orb_raw.get("start_at", "dawn")),
-        initial_true_anomaly_deg=float(orb_raw.get("initial_true_anomaly_deg", 0.0)),
-        time_step_sec=float(orb_raw.get("time_step_sec", 5.0)),
+        altitude_km=float(raw_orbit.get("altitude_km", 500.0)),
+        inclination_deg=float(raw_orbit.get("inclination_deg", 0.0)),
+        raan_deg=float(raw_orbit.get("raan_deg", 0.0)),
+        num_orbits=float(raw_orbit.get("num_orbits", 1.0)),
+        start_at=str(raw_orbit.get("start_at", "dawn")),
+        initial_true_anomaly_deg=float(raw_orbit.get("initial_true_anomaly_deg", 0.0)),
+        time_step_sec=float(raw_orbit.get("time_step_sec", 5.0)),
     )
-    activities = {str(name): _parse_activity(str(name), act_raw) for name, act_raw in raw.get("activities", {}).items()}
-    init_soc = raw.get("initial_soc_pct")
-    auto_slew_dur_sec = _parse_time_seconds(raw, "auto_slew_duration_sec", "auto_slew_duration_min")
+    activities = {
+        str(name): _parse_activity(str(name), raw_activity)
+        for name, raw_activity in raw.get("activities", {}).items()
+    }
+    initial_soc = raw.get("initial_soc_pct")
+    auto_slew_duration_sec = _parse_time_seconds(raw, "auto_slew_duration_sec", "auto_slew_duration_min")
 
     return ScenarioConfig(
         name=str(raw.get("name", Path(path).stem)),
         description=str(raw.get("description", "")),
         orbit=orbit,
         default_activity=str(raw.get("default_activity", "charging")),
-        default_component_modes={_mode_str(k): _mode_str(v) for k, v in raw.get("default_component_modes", {}).items()},
-        initial_soc_pct=float(init_soc) if init_soc is not None else None,
+        default_component_modes={
+            _mode_str(k): _mode_str(v) for k, v in raw.get("default_component_modes", {}).items()
+        },
+        initial_soc_pct=float(initial_soc) if initial_soc is not None else None,
         solar_mode=str(raw.get("solar_mode", "cosine_3d")),
         normalize_solar_distance=bool(raw.get("normalize_solar_distance", True)),
         auto_eclipse_heaters=bool(raw.get("auto_eclipse_heaters", True)),
         halt_on_breach=bool(raw.get("halt_on_breach", False)),
         auto_slew=bool(raw.get("auto_slew", False)),
-        auto_slew_duration_sec=float(auto_slew_dur_sec) if auto_slew_dur_sec is not None else 60.0,
+        auto_slew_duration_sec=float(auto_slew_duration_sec) if auto_slew_duration_sec is not None else 60.0,
         activities=activities,
         events=_parse_events(raw.get("events", [])),
     )

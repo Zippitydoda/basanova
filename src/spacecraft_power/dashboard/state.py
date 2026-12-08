@@ -222,7 +222,7 @@ def cached_component_breakdown(
 @st.cache_data(show_spinner=False, max_entries=16)
 def cached_comparison_figure(
     _named_runs: list[tuple[str, SimulationResult]],
-    comp_key: str,  # pylint: disable=unused-argument
+    compare_key: str,  # pylint: disable=unused-argument
     x_mode: str,
 ) -> go.Figure:
     """Build and cache the multi-run comparison figure keyed by selected runs and X-axis mode."""
@@ -264,68 +264,68 @@ def discover_presets() -> dict[str, Path]:
 
 
 def _detect_orbit_type(inclination_deg: float, raan_deg: float) -> str:
-    for preset_key, (inc, raan) in ORBIT_TYPE_PRESETS.items():
-        if abs(inclination_deg - inc) < 1e-3 and abs(raan_deg - raan) < 1e-3:
+    for preset_key, (preset_inc, preset_raan) in ORBIT_TYPE_PRESETS.items():
+        if abs(inclination_deg - preset_inc) < 1e-3 and abs(raan_deg - preset_raan) < 1e-3:
             return preset_key
     return "custom"
 
 
-def load_preset_into_state(preset_key: str, path: Path, base_sc: SpacecraftConfig) -> None:
+def load_preset_into_state(preset_key: str, path: Path, base_spacecraft: SpacecraftConfig) -> None:
     """Populate Streamlit session_state from a selected scenario YAML file."""
-    scen = cached_load_scenario(str(path))
+    scenario = cached_load_scenario(str(path))
     st.session_state.active_preset = preset_key
     st.session_state.preset_selector = preset_key
-    st.session_state.base_scenario = scen
-    st.session_state.altitude_km = float(scen.orbit.altitude_km)
-    st.session_state.inclination_deg = float(scen.orbit.inclination_deg)
-    st.session_state.raan_deg = float(scen.orbit.raan_deg)
+    st.session_state.base_scenario = scenario
+    st.session_state.altitude_km = float(scenario.orbit.altitude_km)
+    st.session_state.inclination_deg = float(scenario.orbit.inclination_deg)
+    st.session_state.raan_deg = float(scenario.orbit.raan_deg)
     st.session_state.orbit_type = _detect_orbit_type(
-        float(scen.orbit.inclination_deg),
-        float(scen.orbit.raan_deg),
+        float(scenario.orbit.inclination_deg),
+        float(scenario.orbit.raan_deg),
     )
-    st.session_state.num_orbits = float(scen.orbit.num_orbits)
+    st.session_state.num_orbits = float(scenario.orbit.num_orbits)
     st.session_state.start_at = (
-        scen.orbit.start_at if scen.orbit.start_at in {"dawn", "noon"} else "dawn"
+        scenario.orbit.start_at if scenario.orbit.start_at in {"dawn", "noon"} else "dawn"
     )
-    st.session_state.time_step_sec = float(scen.orbit.time_step_sec)
-    st.session_state.solar_mode = scen.solar_mode
-    st.session_state.auto_heaters = bool(scen.auto_eclipse_heaters)
-    st.session_state.halt_on_breach = bool(scen.halt_on_breach)
-    st.session_state.auto_slew = bool(scen.auto_slew)
+    st.session_state.time_step_sec = float(scenario.orbit.time_step_sec)
+    st.session_state.solar_mode = scenario.solar_mode
+    st.session_state.auto_heaters = bool(scenario.auto_eclipse_heaters)
+    st.session_state.halt_on_breach = bool(scenario.halt_on_breach)
+    st.session_state.auto_slew = bool(scenario.auto_slew)
     st.session_state.initial_soc = (
-        float(scen.initial_soc_pct)
-        if scen.initial_soc_pct is not None
-        else float(base_sc.battery.default_initial_soc_pct)
+        float(scenario.initial_soc_pct)
+        if scenario.initial_soc_pct is not None
+        else float(base_spacecraft.battery.default_initial_soc_pct)
     )
-    st.session_state.max_solar_w = float(base_sc.solar_array.max_power_w)
-    st.session_state.battery_wh = float(base_sc.battery.capacity_wh)
-    st.session_state.min_soc_limit = float(base_sc.battery.min_soc_pct)
-    st.session_state.events_df = events_to_dataframe(scen.events)
-    st.session_state.comp_df = components_to_dataframe(base_sc)
+    st.session_state.max_solar_w = float(base_spacecraft.solar_array.max_power_w)
+    st.session_state.battery_wh = float(base_spacecraft.battery.capacity_wh)
+    st.session_state.min_soc_limit = float(base_spacecraft.battery.min_soc_pct)
+    st.session_state.events_df = events_to_dataframe(scenario.events)
+    st.session_state.comp_df = components_to_dataframe(base_spacecraft)
 
 
-def init_session_state(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> None:
+def init_session_state(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
     """Initialize required Streamlit session_state entries on first render."""
     st.session_state.setdefault("pinned_runs", [])  # list[tuple[str, SimulationResult]]
     st.session_state.setdefault("auto_update_sim", True)
     if "active_preset" not in st.session_state:
         first_key = next(iter(presets.keys()))
-        load_preset_into_state(first_key, presets[first_key], base_sc)
+        load_preset_into_state(first_key, presets[first_key], base_spacecraft)
 
 
-def _revert_schedule_to_preset(base_scen: ScenarioConfig) -> None:
-    st.session_state.events_df = events_to_dataframe(base_scen.events)
+def _revert_schedule_to_preset(base_scenario: ScenarioConfig) -> None:
+    st.session_state.events_df = events_to_dataframe(base_scenario.events)
 
 
 def build_active_simulation(
-    base_sc: SpacecraftConfig,
+    base_spacecraft: SpacecraftConfig,
     cfg: SidebarConfig,
 ) -> tuple[SpacecraftConfig, ScenarioConfig, SimulationResult]:
     """Assemble active configs from sidebar/editor state and execute the cached simulation."""
-    base_scen = st.session_state.base_scenario
+    base_scenario = st.session_state.base_scenario
     try:
-        active_sc = apply_bus_overrides(
-            base_sc,
+        active_spacecraft = apply_bus_overrides(
+            base_spacecraft,
             max_solar_power_w=cfg.bus.max_solar_w,
             battery_capacity_wh=cfg.bus.battery_wh,
             min_soc_pct=cfg.bus.min_soc_limit,
@@ -333,13 +333,13 @@ def build_active_simulation(
         )
         active_events = dataframe_to_events(
             st.session_state.events_df,
-            base_events=base_scen.events,
+            base_events=base_scenario.events,
         )
-        active_scen = build_updated_scenario(
-            base_scen,
+        active_scenario = build_updated_scenario(
+            base_scenario,
             ScenarioUpdate(
                 orbit=cfg.orbit.to_orbit_spec(
-                    initial_true_anomaly_deg=base_scen.orbit.initial_true_anomaly_deg,
+                    initial_true_anomaly_deg=base_scenario.orbit.initial_true_anomaly_deg,
                 ),
                 initial_soc_pct=cfg.bus.initial_soc,
                 solar_mode=cfg.modes.solar_mode,
@@ -349,7 +349,7 @@ def build_active_simulation(
                 events=active_events,
             ),
         )
-        result = cached_run_simulation(active_sc, active_scen)
+        result = cached_run_simulation(active_spacecraft, active_scenario)
     except ValueError as exc:
         st.error(str(exc), title="Configuration error", icon=":material/error:")
         st.button(
@@ -357,8 +357,8 @@ def build_active_simulation(
             icon=":material/undo:",
             key="revert_schedule_btn",
             on_click=_revert_schedule_to_preset,
-            args=(base_scen,),
+            args=(base_scenario,),
         )
         st.stop()
 
-    return active_sc, active_scen, result
+    return active_spacecraft, active_scenario, result

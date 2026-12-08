@@ -17,31 +17,31 @@ from .telemetry_utils import ACTIVITY_COLORS, display_activity_series
 def _add_ecliptic_plane_panel(
     fig: go.Figure,
     r_km: np.ndarray,
-    bg_idx: np.ndarray,
-    bg_colors: list[str],
+    background_idx: np.ndarray,
+    background_colors: list[str],
     clamped_idx: int,
 ) -> None:
-    req_km = REQ_EARTH_KM
-    r_orb_km = float(np.max(np.linalg.norm(r_km, axis=1))) if len(r_km) else req_km + 500.0
-    r_lim = max(9000.0, r_orb_km * 1.32)
+    earth_radius_km = REQ_EARTH_KM
+    orbit_radius_km = float(np.max(np.linalg.norm(r_km, axis=1))) if len(r_km) else earth_radius_km + 500.0
+    axis_limit_km = max(9000.0, orbit_radius_km * 1.32)
 
     fig.add_shape(
         type="rect",
-        x0=-r_lim,
+        x0=-axis_limit_km,
         x1=0.0,
-        y0=-req_km,
-        y1=req_km,
+        y0=-earth_radius_km,
+        y1=earth_radius_km,
         fillcolor="rgba(71, 85, 105, 0.25)",
         line={"width": 0},
         layer="below",
         row=1,
         col=1,
     )
-    ang = np.linspace(0.0, 2.0 * math.pi, 120)
+    angles_rad = np.linspace(0.0, 2.0 * math.pi, 120)
     fig.add_trace(
         go.Scatter(
-            x=req_km * np.cos(ang),
-            y=req_km * np.sin(ang),
+            x=earth_radius_km * np.cos(angles_rad),
+            y=earth_radius_km * np.sin(angles_rad),
             fill="toself",
             fillcolor="rgba(56, 189, 248, 0.28)",
             line={"color": "#0284c7", "width": 2},
@@ -54,10 +54,10 @@ def _add_ecliptic_plane_panel(
     )
     fig.add_trace(
         go.Scatter(
-            x=r_km[bg_idx, 0],
-            y=r_km[bg_idx, 1],
+            x=r_km[background_idx, 0],
+            y=r_km[background_idx, 1],
             mode="markers",
-            marker={"size": 4.5, "color": bg_colors},
+            marker={"size": 4.5, "color": background_colors},
             name="Orbit Path",
             showlegend=False,
             hoverinfo="skip",
@@ -79,31 +79,31 @@ def _add_ecliptic_plane_panel(
     )
     fig.update_xaxes(
         title_text="X — Toward Sun (km)",
-        range=[-r_lim, r_lim],
+        range=[-axis_limit_km, axis_limit_km],
         scaleanchor="y",
         scaleratio=1,
         row=1,
         col=1,
     )
-    fig.update_yaxes(title_text="Y (km)", range=[-r_lim, r_lim], row=1, col=1)
+    fig.update_yaxes(title_text="Y (km)", range=[-axis_limit_km, axis_limit_km], row=1, col=1)
 
 
 def _add_ground_track_panel(
     fig: go.Figure,
     r_km: np.ndarray,
-    bg_idx: np.ndarray,
-    bg_colors: list[str],
+    background_idx: np.ndarray,
+    background_colors: list[str],
     clamped_idx: int,
 ) -> None:
     r_norm = np.linalg.norm(r_km, axis=1)
     lat_deg = np.degrees(np.arcsin(np.clip(r_km[:, 2] / np.maximum(1e-6, r_norm), -1.0, 1.0)))
     lon_deg = np.degrees(np.arctan2(r_km[:, 1], r_km[:, 0]))
 
-    for x0_n, x1_n in [(-180.0, -90.0), (90.0, 180.0)]:
+    for night_start_lon, night_end_lon in [(-180.0, -90.0), (90.0, 180.0)]:
         fig.add_shape(
             type="rect",
-            x0=x0_n,
-            x1=x1_n,
+            x0=night_start_lon,
+            x1=night_end_lon,
             y0=-95.0,
             y1=95.0,
             fillcolor="rgba(100, 116, 139, 0.18)",
@@ -115,10 +115,10 @@ def _add_ground_track_panel(
 
     fig.add_trace(
         go.Scatter(
-            x=lon_deg[bg_idx],
-            y=lat_deg[bg_idx],
+            x=lon_deg[background_idx],
+            y=lat_deg[background_idx],
             mode="markers",
-            marker={"size": 5, "color": bg_colors},
+            marker={"size": 5, "color": background_colors},
             name="Ground Track",
             showlegend=False,
             hovertemplate="Lon: %{x:.1f}° | Lat: %{y:.1f}°<extra></extra>",
@@ -164,12 +164,12 @@ def build_2d_ground_track_figure(result: SimulationResult, step_idx: int = 0) ->
         ),
     )
 
-    colors_pts = [ACTIVITY_COLORS.get(a, "#64748b") for a in display_activity_series(result)]
-    bg_idx = decimate_segment_indices(0, n_total, max(1, n_total // 450))
-    bg_colors = [colors_pts[int(i)] for i in bg_idx]
+    point_colors = [ACTIVITY_COLORS.get(activity, "#64748b") for activity in display_activity_series(result)]
+    background_idx = decimate_segment_indices(0, n_total, max(1, n_total // 450))
+    background_colors = [point_colors[int(idx)] for idx in background_idx]
 
-    _add_ecliptic_plane_panel(fig, r_km, bg_idx, bg_colors, clamped_idx)
-    _add_ground_track_panel(fig, r_km, bg_idx, bg_colors, clamped_idx)
+    _add_ecliptic_plane_panel(fig, r_km, background_idx, background_colors, clamped_idx)
+    _add_ground_track_panel(fig, r_km, background_idx, background_colors, clamped_idx)
 
     fig.update_layout(
         height=400,

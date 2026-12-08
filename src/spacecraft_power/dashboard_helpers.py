@@ -39,39 +39,39 @@ def apply_bus_overrides(
     component_watt_overrides: dict[tuple[str, str], float] | None = None,
 ) -> SpacecraftConfig:
     """Return a validated copy of SpacecraftConfig with interactive UI overrides applied."""
-    sa = spacecraft_cfg.solar_array
+    solar_array = spacecraft_cfg.solar_array
     if max_solar_power_w is not None:
-        sa = dataclasses.replace(sa, max_power_w=float(max_solar_power_w))
+        solar_array = dataclasses.replace(solar_array, max_power_w=float(max_solar_power_w))
 
-    bat = spacecraft_cfg.battery
-    bat_updates: dict[str, Any] = {}
+    battery = spacecraft_cfg.battery
+    battery_updates: dict[str, Any] = {}
     if battery_capacity_wh is not None:
-        bat_updates["capacity_wh"] = float(battery_capacity_wh)
+        battery_updates["capacity_wh"] = float(battery_capacity_wh)
     if min_soc_pct is not None:
-        bat_updates["min_soc_pct"] = float(min_soc_pct)
-    if bat_updates:
-        bat = dataclasses.replace(bat, **bat_updates)
+        battery_updates["min_soc_pct"] = float(min_soc_pct)
+    if battery_updates:
+        battery = dataclasses.replace(battery, **battery_updates)
 
-    comps = dict(spacecraft_cfg.components)
+    components = dict(spacecraft_cfg.components)
     if component_watt_overrides:
-        for (comp_name, mode_name), watts in component_watt_overrides.items():
-            if comp_name in comps and mode_name in comps[comp_name].modes:
-                old_comp = comps[comp_name]
-                new_modes = dict(old_comp.modes)
-                new_modes[mode_name] = max(0.0, float(watts))
-                comps[comp_name] = ComponentSpec(
-                    name=old_comp.name,
-                    modes=new_modes,
-                    default_mode=old_comp.default_mode,
-                    eclipse_mode=old_comp.eclipse_mode,
-                    notes=old_comp.notes,
+        for (component_name, mode_name), watts in component_watt_overrides.items():
+            if component_name in components and mode_name in components[component_name].modes:
+                previous = components[component_name]
+                updated_modes = dict(previous.modes)
+                updated_modes[mode_name] = max(0.0, float(watts))
+                components[component_name] = ComponentSpec(
+                    name=previous.name,
+                    modes=updated_modes,
+                    default_mode=previous.default_mode,
+                    eclipse_mode=previous.eclipse_mode,
+                    notes=previous.notes,
                 )
 
     updated = dataclasses.replace(
         spacecraft_cfg,
-        solar_array=sa,
-        battery=bat,
-        components=comps,
+        solar_array=solar_array,
+        battery=battery,
+        components=components,
     )
     updated.validate()
     return updated
@@ -80,18 +80,18 @@ def apply_bus_overrides(
 def events_to_dataframe(events: list[ScheduledEvent]) -> pd.DataFrame:
     """Convert ScheduledEvent list into an editable DataFrame for st.data_editor."""
     rows = []
-    for idx, ev in enumerate(events):
-        if isinstance(ev.orbit, list):
-            orbit_str = ",".join(str(x) for x in ev.orbit)
+    for idx, event in enumerate(events):
+        if isinstance(event.orbit, list):
+            orbit_str = ",".join(str(x) for x in event.orbit)
         else:
-            orbit_str = str(ev.orbit)
+            orbit_str = str(event.orbit)
         rows.append(
             {
                 "orbit": orbit_str,
-                "start_min": round(ev.start_sec / 60.0, 2),
-                "duration_min": round(ev.duration_sec / 60.0, 2),
-                "activity": ev.activity,
-                "label": ev.label or ev.activity,
+                "start_min": round(event.start_sec / 60.0, 2),
+                "duration_min": round(event.duration_sec / 60.0, 2),
+                "activity": event.activity,
+                "label": event.label or event.activity,
                 "_base_idx": idx,
             }
         )
@@ -152,23 +152,27 @@ def _find_matching_base(
     base_events, used_base = state
     if not base_events:
         return None
-    orbit_val, act_str, label_str = match_key
+    orbit_val, activity_name, label_str = match_key
     if has_base_idx_col:
         if base_idx_raw is None or pd.isna(base_idx_raw):
             return None
-        b_idx = int(base_idx_raw)
-        if 0 <= b_idx < len(base_events) and b_idx not in used_base:
-            cand = base_events[b_idx]
-            if cand.activity == act_str:
-                used_base.add(b_idx)
-                return cand
+        base_idx = int(base_idx_raw)
+        if 0 <= base_idx < len(base_events) and base_idx not in used_base:
+            candidate = base_events[base_idx]
+            if candidate.activity == activity_name:
+                used_base.add(base_idx)
+                return candidate
         return None
-    for b_idx, cand in enumerate(base_events):
-        if b_idx in used_base:
+    for base_idx, candidate in enumerate(base_events):
+        if base_idx in used_base:
             continue
-        if cand.activity == act_str and (cand.label or cand.activity) == label_str and cand.orbit == orbit_val:
-            used_base.add(b_idx)
-            return cand
+        if (
+            candidate.activity == activity_name
+            and (candidate.label or candidate.activity) == label_str
+            and candidate.orbit == orbit_val
+        ):
+            used_base.add(base_idx)
+            return candidate
     return None
 
 
@@ -177,34 +181,38 @@ def _row_to_scheduled_event(
     has_base_idx_col: bool,
     state: tuple[list[ScheduledEvent] | None, set[int]],
 ) -> ScheduledEvent | None:
-    act = row.get("activity")
-    if act is None or (isinstance(act, float) and np.isnan(act)) or not str(act).strip():
+    raw_activity = row.get("activity")
+    if (
+        raw_activity is None
+        or (isinstance(raw_activity, float) and np.isnan(raw_activity))
+        or not str(raw_activity).strip()
+    ):
         return None
     start_min = row.get("start_min", 0.0)
-    dur_min = row.get("duration_min", 1.0)
-    if pd.isna(start_min) or pd.isna(dur_min):
+    duration_min = row.get("duration_min", 1.0)
+    if pd.isna(start_min) or pd.isna(duration_min):
         return None
-    dur_sec = float(dur_min) * 60.0
-    if dur_sec <= 0:
+    duration_sec = float(duration_min) * 60.0
+    if duration_sec <= 0:
         return None
 
-    act_str = str(act).strip()
-    label_raw = row.get("label")
+    activity_name = str(raw_activity).strip()
+    raw_label = row.get("label")
     label = (
-        str(label_raw).strip() if label_raw is not None and not pd.isna(label_raw) else act_str
-    ) or act_str
+        str(raw_label).strip() if raw_label is not None and not pd.isna(raw_label) else activity_name
+    ) or activity_name
     orbit_val = _parse_orbit_field(row.get("orbit", "all"))
     matched = _find_matching_base(
         row.get("_base_idx") if has_base_idx_col else None,
         has_base_idx_col,
-        (orbit_val, act_str, label),
+        (orbit_val, activity_name, label),
         state,
     )
 
     return ScheduledEvent(
-        activity=act_str,
+        activity=activity_name,
         start_sec=max(0.0, float(start_min) * 60.0),
-        duration_sec=dur_sec,
+        duration_sec=duration_sec,
         orbit=orbit_val,
         pointing=matched.pointing if matched else None,
         boresight=matched.boresight if matched else None,
@@ -234,24 +242,24 @@ def dataframe_to_events(
     has_base_idx_col = "_base_idx" in df.columns
     state = (base_events, set[int]())
     for _, row in df.iterrows():
-        ev_item = _row_to_scheduled_event(row, has_base_idx_col, state)
-        if ev_item is not None:
-            events.append(ev_item)
+        event = _row_to_scheduled_event(row, has_base_idx_col, state)
+        if event is not None:
+            events.append(event)
     return events
 
 
 def components_to_dataframe(spacecraft_cfg: SpacecraftConfig) -> pd.DataFrame:
     """Represent component power modes as a tidy editable table."""
     rows = []
-    for comp_name, comp in spacecraft_cfg.components.items():
-        for mode_name, watts in comp.modes.items():
+    for component_name, component in spacecraft_cfg.components.items():
+        for mode_name, watts in component.modes.items():
             rows.append(
                 {
-                    "component": comp_name,
+                    "component": component_name,
                     "mode": mode_name,
                     "watts": float(watts),
-                    "is_default": mode_name == comp.default_mode,
-                    "notes": comp.notes,
+                    "is_default": mode_name == component.default_mode,
+                    "notes": component.notes,
                 }
             )
     return pd.DataFrame(rows)
@@ -263,10 +271,10 @@ def dataframe_to_component_overrides(df: pd.DataFrame) -> dict[tuple[str, str], 
     if df is None or df.empty:
         return overrides
     for _, row in df.iterrows():
-        comp = str(row["component"])
-        mode = str(row["mode"])
+        component_name = str(row["component"])
+        mode_name = str(row["mode"])
         watts = float(row["watts"]) if not pd.isna(row["watts"]) else 0.0
-        overrides[(comp, mode)] = max(0.0, watts)
+        overrides[(component_name, mode_name)] = max(0.0, watts)
     return overrides
 
 
@@ -316,41 +324,41 @@ def build_updated_scenario(
     )
 
 
-def _serialize_activity_template(act_tmpl: Any) -> dict[str, Any]:
-    act_dict: dict[str, Any] = {
-        "pointing": act_tmpl.pointing,
-        "boresight": act_tmpl.boresight,
-        "solar_fraction": act_tmpl.solar_fraction,
+def _serialize_activity_template(template: Any) -> dict[str, Any]:
+    activity_dict: dict[str, Any] = {
+        "pointing": template.pointing,
+        "boresight": template.boresight,
+        "solar_fraction": template.solar_fraction,
     }
-    if abs(act_tmpl.off_sun_deg) > 1e-9:
-        act_dict["off_sun_deg"] = act_tmpl.off_sun_deg
-    if act_tmpl.description:
-        act_dict["description"] = act_tmpl.description
-    if act_tmpl.component_modes:
-        act_dict["component_modes"] = dict(act_tmpl.component_modes)
-    return act_dict
+    if abs(template.off_sun_deg) > 1e-9:
+        activity_dict["off_sun_deg"] = template.off_sun_deg
+    if template.description:
+        activity_dict["description"] = template.description
+    if template.component_modes:
+        activity_dict["component_modes"] = dict(template.component_modes)
+    return activity_dict
 
 
-def _serialize_scheduled_event(ev: ScheduledEvent) -> dict[str, Any]:
-    ev_dict: dict[str, Any] = {
-        "orbit": ev.orbit,
-        "start_min": round(ev.start_sec / 60.0, 3),
-        "duration_min": round(ev.duration_sec / 60.0, 3),
-        "activity": ev.activity,
-        "label": ev.label or ev.activity,
+def _serialize_scheduled_event(event: ScheduledEvent) -> dict[str, Any]:
+    event_dict: dict[str, Any] = {
+        "orbit": event.orbit,
+        "start_min": round(event.start_sec / 60.0, 3),
+        "duration_min": round(event.duration_sec / 60.0, 3),
+        "activity": event.activity,
+        "label": event.label or event.activity,
     }
     for attr in ("pointing", "boresight", "off_sun_deg", "solar_fraction"):
-        val = getattr(ev, attr)
-        if val is not None:
-            ev_dict[attr] = val
-    if ev.target_lon_deg is not None:
-        ev_dict["target_lon_deg"] = ev.target_lon_deg
-        ev_dict["target_lat_deg"] = ev.target_lat_deg
-    elif ev.target_lat_deg != 0.0:
-        ev_dict["target_lat_deg"] = ev.target_lat_deg
-    if ev.component_modes:
-        ev_dict["component_modes"] = dict(ev.component_modes)
-    return ev_dict
+        value = getattr(event, attr)
+        if value is not None:
+            event_dict[attr] = value
+    if event.target_lon_deg is not None:
+        event_dict["target_lon_deg"] = event.target_lon_deg
+        event_dict["target_lat_deg"] = event.target_lat_deg
+    elif event.target_lat_deg != 0.0:
+        event_dict["target_lat_deg"] = event.target_lat_deg
+    if event.component_modes:
+        event_dict["component_modes"] = dict(event.component_modes)
+    return event_dict
 
 
 def scenario_to_yaml_string(scenario_cfg: ScenarioConfig) -> str:
@@ -384,37 +392,37 @@ def scenario_to_yaml_string(scenario_cfg: ScenarioConfig) -> str:
         payload["default_component_modes"] = dict(scenario_cfg.default_component_modes)
     if scenario_cfg.activities:
         payload["activities"] = {
-            name: _serialize_activity_template(tmpl) for name, tmpl in scenario_cfg.activities.items()
+            name: _serialize_activity_template(template) for name, template in scenario_cfg.activities.items()
         }
-    payload["events"] = [_serialize_scheduled_event(ev) for ev in scenario_cfg.events]
+    payload["events"] = [_serialize_scheduled_event(event) for event in scenario_cfg.events]
     return yaml.safe_dump(payload, sort_keys=False)
 
 
-def component_energy_breakdown_df(res: SimulationResult) -> pd.DataFrame:
+def component_energy_breakdown_df(result: SimulationResult) -> pd.DataFrame:
     """Compute energy (Wh), time-weighted average draw (W), peak draw (W), and load share (%) per component."""
-    if len(res.time_sec) > 1:
-        dt = np.diff(res.time_sec)
-        total_sec = max(1e-9, float(res.time_sec[-1] - res.time_sec[0]))
+    if len(result.time_sec) > 1:
+        dt = np.diff(result.time_sec)
+        total_sec = max(1e-9, float(result.time_sec[-1] - result.time_sec[0]))
     else:
         dt = np.array([1.0])
         total_sec = 1.0
 
-    total_wh = max(1e-9, res.summary.total_energy_consumed_wh)
+    total_wh = max(1e-9, result.summary.total_energy_consumed_wh)
     rows = []
-    for comp_name, watts in res.component_power_w.items():
+    for component_name, watts in result.component_power_w.items():
         if len(watts) > 1:
-            wh = float(np.sum(watts[1:] * dt) / 3600.0)
-            avg_w = wh * 3600.0 / total_sec
+            energy_wh = float(np.sum(watts[1:] * dt) / 3600.0)
+            avg_power_w = energy_wh * 3600.0 / total_sec
         else:
-            wh = 0.0
-            avg_w = float(watts[0]) if len(watts) else 0.0
+            energy_wh = 0.0
+            avg_power_w = float(watts[0]) if len(watts) else 0.0
         rows.append(
             {
-                "Component": comp_name.replace("_", " ").title(),
-                "Energy Used (Wh)": round(wh, 2),
-                "Avg Power (W)": round(avg_w, 2),
+                "Component": component_name.replace("_", " ").title(),
+                "Energy Used (Wh)": round(energy_wh, 2),
+                "Avg Power (W)": round(avg_power_w, 2),
                 "Peak Power (W)": round(float(np.max(watts)), 1),
-                "Share of Total Load (%)": round(100.0 * wh / total_wh, 1),
+                "Share of Total Load (%)": round(100.0 * energy_wh / total_wh, 1),
             }
         )
     df = pd.DataFrame(rows)
@@ -424,27 +432,27 @@ def component_energy_breakdown_df(res: SimulationResult) -> pd.DataFrame:
 def comparison_summary_df(named_runs: list[tuple[str, SimulationResult]]) -> pd.DataFrame:
     """Build a structured side-by-side comparison DataFrame across pinned runs."""
     rows = []
-    for label, res in named_runs:
-        s = res.summary
+    for label, result in named_runs:
+        summary = result.summary
         rows.append(
             {
                 "Run": label,
-                "Status": "HEALTHY" if s.healthy else "DEAD (<Limit)",
-                "Power Positive": "Yes" if s.power_positive else "No",
-                "Alt (km)": round(s.altitude_km, 0),
-                "Incl (°)": round(res.scenario.orbit.inclination_deg, 1),
-                "Orbits": s.num_orbits,
-                "Solar Mode": s.solar_mode,
-                "Array (W)": round(res.spacecraft.solar_array.max_power_w, 0),
-                "Battery (Wh)": round(res.spacecraft.battery.capacity_wh, 0),
-                "Init SoC (%)": round(s.initial_soc_pct, 1),
-                "Min SoC (%)": round(s.min_soc_pct, 2),
-                "Final SoC (%)": round(s.final_soc_pct, 2),
-                "Solar Gen (Wh)": round(s.total_energy_generated_wh, 1),
-                "Load Used (Wh)": round(s.total_energy_consumed_wh, 1),
-                "Net Margin (Wh/orb)": round(s.net_energy_generated_minus_load_wh / s.num_orbits, 2),
-                "Breach Time (min)": round(s.first_breach_time_min, 1)
-                if s.first_breach_time_min is not None
+                "Status": "HEALTHY" if summary.healthy else "DEAD (<Limit)",
+                "Power Positive": "Yes" if summary.power_positive else "No",
+                "Alt (km)": round(summary.altitude_km, 0),
+                "Incl (°)": round(result.scenario.orbit.inclination_deg, 1),
+                "Orbits": summary.num_orbits,
+                "Solar Mode": summary.solar_mode,
+                "Array (W)": round(result.spacecraft.solar_array.max_power_w, 0),
+                "Battery (Wh)": round(result.spacecraft.battery.capacity_wh, 0),
+                "Init SoC (%)": round(summary.initial_soc_pct, 1),
+                "Min SoC (%)": round(summary.min_soc_pct, 2),
+                "Final SoC (%)": round(summary.final_soc_pct, 2),
+                "Solar Gen (Wh)": round(summary.total_energy_generated_wh, 1),
+                "Load Used (Wh)": round(summary.total_energy_consumed_wh, 1),
+                "Net Margin (Wh/orb)": round(summary.net_energy_generated_minus_load_wh / summary.num_orbits, 2),
+                "Breach Time (min)": round(summary.first_breach_time_min, 1)
+                if summary.first_breach_time_min is not None
                 else None,
             }
         )

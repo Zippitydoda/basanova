@@ -35,11 +35,11 @@ def _draw_orbit_dividers(ax: plt.Axes, max_time_min: float, period_min: float) -
 
 
 def _plot_soc_panel(ax_soc: plt.Axes, result: SimulationResult, t_min: np.ndarray, period_min: float) -> None:
-    s = result.summary
+    summary = result.summary
     _shade_eclipse_intervals(ax_soc, t_min, result.in_eclipse)
     _draw_orbit_dividers(ax_soc, float(t_min[-1]), period_min)
 
-    limit_pct = s.min_soc_limit_pct
+    limit_pct = summary.min_soc_limit_pct
     ax_soc.axhspan(0.0, limit_pct, color="#fecaca", alpha=0.32, zorder=1)
     ax_soc.axhline(
         limit_pct,
@@ -51,20 +51,20 @@ def _plot_soc_panel(ax_soc: plt.Axes, result: SimulationResult, t_min: np.ndarra
     )
     ax_soc.plot(t_min, result.battery_soc_pct, color="#0f172a", linewidth=2.2, label="Battery SoC (%)", zorder=4)
     ax_soc.scatter(
-        [s.min_soc_time_min],
-        [s.min_soc_pct],
-        color="#dc2626" if s.limit_broken else "#2563eb",
+        [summary.min_soc_time_min],
+        [summary.min_soc_pct],
+        color="#dc2626" if summary.limit_broken else "#2563eb",
         s=55,
         zorder=5,
-        label=f"Lowest SoC: {s.min_soc_pct:.1f}% @ {s.min_soc_time_min:.1f} min",
+        label=f"Lowest SoC: {summary.min_soc_pct:.1f}% @ {summary.min_soc_time_min:.1f} min",
     )
-    if s.first_breach_time_min is not None:
+    if summary.first_breach_time_min is not None:
         ax_soc.axvline(
-            s.first_breach_time_min,
+            summary.first_breach_time_min,
             color="#dc2626",
             linestyle="-.",
             linewidth=1.4,
-            label=f"Limit Breach @ {s.first_breach_time_min:.1f} min",
+            label=f"Limit Breach @ {summary.first_breach_time_min:.1f} min",
         )
 
     ax_soc.set_ylabel("Battery SoC (%)")
@@ -76,11 +76,11 @@ def _plot_soc_panel(ax_soc: plt.Axes, result: SimulationResult, t_min: np.ndarra
     ax_wh.set_ylabel("Stored Energy (Wh)", color="#475569")
     ax_wh.tick_params(axis="y", labelcolor="#475569")
 
-    ecl_patch = mpatches.Patch(color="#cbd5e1", alpha=0.6, label="Eclipse (Earth Shadow)")
+    eclipse_patch = mpatches.Patch(color="#cbd5e1", alpha=0.6, label="Eclipse (Earth Shadow)")
     handles, _ = ax_soc.get_legend_handles_labels()
-    ax_soc.legend(handles=[*handles, ecl_patch], loc="lower left", ncol=2, fontsize=8.5, framealpha=0.92)
-    status_tag = "HEALTHY (PASS)" if s.healthy else "BATTERY LIMIT BROKEN - SPACECRAFT DEAD (FAIL)"
-    status_color = "#15803d" if s.healthy else "#b91c1c"
+    ax_soc.legend(handles=[*handles, eclipse_patch], loc="lower left", ncol=2, fontsize=8.5, framealpha=0.92)
+    status_tag = "HEALTHY (PASS)" if summary.healthy else "BATTERY LIMIT BROKEN - SPACECRAFT DEAD (FAIL)"
+    status_color = "#15803d" if summary.healthy else "#b91c1c"
     ax_soc.text(
         0.99,
         0.91,
@@ -95,27 +95,27 @@ def _plot_soc_panel(ax_soc: plt.Axes, result: SimulationResult, t_min: np.ndarra
     )
 
 
-def _plot_power_panel(ax_pwr: plt.Axes, result: SimulationResult, t_min: np.ndarray, period_min: float) -> None:
-    s = result.summary
-    _shade_eclipse_intervals(ax_pwr, t_min, result.in_eclipse)
-    _draw_orbit_dividers(ax_pwr, float(t_min[-1]), period_min)
+def _plot_power_panel(ax_power: plt.Axes, result: SimulationResult, t_min: np.ndarray, period_min: float) -> None:
+    summary = result.summary
+    _shade_eclipse_intervals(ax_power, t_min, result.in_eclipse)
+    _draw_orbit_dividers(ax_power, float(t_min[-1]), period_min)
 
-    ax_pwr.fill_between(t_min, 0.0, result.solar_power_w, color="#f59e0b", alpha=0.28, step="post")
-    ax_pwr.plot(
+    ax_power.fill_between(t_min, 0.0, result.solar_power_w, color="#f59e0b", alpha=0.28, step="post")
+    ax_power.plot(
         t_min,
         result.solar_power_w,
         color="#d97706",
         linewidth=1.8,
-        label=f"Solar Array Power (avg {s.avg_solar_power_w:.1f} W)",
+        label=f"Solar Array Power (avg {summary.avg_solar_power_w:.1f} W)",
     )
-    ax_pwr.plot(
+    ax_power.plot(
         t_min,
         result.total_load_w,
         color="#1d4ed8",
         linewidth=1.8,
-        label=f"Total Bus Load (avg {s.avg_load_power_w:.1f} W)",
+        label=f"Total Bus Load (avg {summary.avg_load_power_w:.1f} W)",
     )
-    ax_pwr.plot(
+    ax_power.plot(
         t_min,
         result.net_power_w,
         color="#059669",
@@ -123,65 +123,75 @@ def _plot_power_panel(ax_pwr: plt.Axes, result: SimulationResult, t_min: np.ndar
         linewidth=1.3,
         label="Net Battery Power (Gen - Load)",
     )
-    ax_pwr.axhline(0.0, color="#64748b", linewidth=0.8)
-    ax_pwr.set_ylabel("Power (W)")
-    ax_pwr.grid(True, linestyle="--", alpha=0.35)
-    ax_pwr.legend(loc="upper right", ncol=3, fontsize=8.5, framealpha=0.92)
+    ax_power.axhline(0.0, color="#64748b", linewidth=0.8)
+    ax_power.set_ylabel("Power (W)")
+    ax_power.grid(True, linestyle="--", alpha=0.35)
+    ax_power.legend(loc="upper right", ncol=3, fontsize=8.5, framealpha=0.92)
 
 
-def _plot_components_panel(ax_comp: plt.Axes, result: SimulationResult, t_min: np.ndarray, period_min: float) -> None:
-    _shade_eclipse_intervals(ax_comp, t_min, result.in_eclipse)
-    _draw_orbit_dividers(ax_comp, float(t_min[-1]), period_min)
+def _plot_components_panel(
+    ax_components: plt.Axes,
+    result: SimulationResult,
+    t_min: np.ndarray,
+    period_min: float,
+) -> None:
+    _shade_eclipse_intervals(ax_components, t_min, result.in_eclipse)
+    _draw_orbit_dividers(ax_components, float(t_min[-1]), period_min)
 
-    comp_names = list(result.component_power_w.keys())
-    comp_arrays = [result.component_power_w[c] for c in comp_names]
-    colors = [COMPONENT_PALETTE[i % len(COMPONENT_PALETTE)] for i in range(len(comp_names))]
-    ax_comp.stackplot(
+    component_names = list(result.component_power_w.keys())
+    component_arrays = [result.component_power_w[name] for name in component_names]
+    colors = [COMPONENT_PALETTE[idx % len(COMPONENT_PALETTE)] for idx in range(len(component_names))]
+    ax_components.stackplot(
         t_min,
-        *comp_arrays,
-        labels=[c.replace("_", " ").title() for c in comp_names],
+        *component_arrays,
+        labels=[name.replace("_", " ").title() for name in component_names],
         colors=colors,
         alpha=0.85,
     )
-    ax_comp.set_ylabel("Component Load (W)")
-    ax_comp.grid(True, linestyle="--", alpha=0.35)
-    ax_comp.legend(loc="upper right", ncol=4, fontsize=8, framealpha=0.92)
+    ax_components.set_ylabel("Component Load (W)")
+    ax_components.grid(True, linestyle="--", alpha=0.35)
+    ax_components.legend(loc="upper right", ncol=4, fontsize=8, framealpha=0.92)
 
 
-def _plot_activity_panel(ax_act: plt.Axes, result: SimulationResult, t_min: np.ndarray, period_min: float) -> None:
-    _shade_eclipse_intervals(ax_act, t_min, result.in_eclipse)
-    _draw_orbit_dividers(ax_act, float(t_min[-1]), period_min)
+def _plot_activity_panel(
+    ax_activity: plt.Axes,
+    result: SimulationResult,
+    t_min: np.ndarray,
+    period_min: float,
+) -> None:
+    _shade_eclipse_intervals(ax_activity, t_min, result.in_eclipse)
+    _draw_orbit_dividers(ax_activity, float(t_min[-1]), period_min)
 
-    ax_act.plot(
+    ax_activity.plot(
         t_min,
         result.panel_sun_angle_deg,
         color="#334155",
         linewidth=1.5,
         label="Array Sun-Tilt Angle (deg)",
     )
-    ax_act.set_ylabel("Tilt Angle (°)")
-    ax_act.set_ylim(-5.0, 125.0)
-    ax_act.set_yticks([0, 30, 60, 90])
-    ax_act.grid(True, linestyle="--", alpha=0.35)
+    ax_activity.set_ylabel("Tilt Angle (°)")
+    ax_activity.set_ylim(-5.0, 125.0)
+    ax_activity.set_yticks([0, 30, 60, 90])
+    ax_activity.grid(True, linestyle="--", alpha=0.35)
 
-    seen_acts: set[str] = set()
+    seen_activities: set[str] = set()
     if len(t_min) > 1:
-        for seg_start, seg_end, act in iter_activity_segments(display_activity_series(result)):
+        for seg_start, seg_end, activity in iter_activity_segments(display_activity_series(result)):
             t0 = float(t_min[seg_start])
             t1 = float(t_min[min(seg_end, len(t_min) - 1)])
-            lbl = f"Act: {act}" if act not in seen_acts else None
-            seen_acts.add(act)
-            ax_act.fill_between(
+            legend_label = f"Act: {activity}" if activity not in seen_activities else None
+            seen_activities.add(activity)
+            ax_activity.fill_between(
                 [t0, t1],
                 100.0,
                 120.0,
-                color=ACTIVITY_COLORS.get(act, "#64748b"),
+                color=ACTIVITY_COLORS.get(activity, "#64748b"),
                 alpha=0.9,
-                label=lbl,
+                label=legend_label,
             )
 
-    ax_act.set_xlabel("Mission Elapsed Time (minutes)")
-    ax_act.legend(loc="lower right", ncol=min(6, len(seen_acts) + 1), fontsize=8, framealpha=0.92)
+    ax_activity.set_xlabel("Mission Elapsed Time (minutes)")
+    ax_activity.legend(loc="lower right", ncol=min(6, len(seen_activities) + 1), fontsize=8, framealpha=0.92)
 
 
 def plot_simulation_result(
@@ -202,13 +212,13 @@ def plot_simulation_result(
     )
     t_min = result.time_min
     period_min = result.orbital_period_sec / 60.0
-    s = result.summary
-    status_tag = "HEALTHY (PASS)" if s.healthy else "BATTERY LIMIT BROKEN - SPACECRAFT DEAD (FAIL)"
+    summary = result.summary
+    status_tag = "HEALTHY (PASS)" if summary.healthy else "BATTERY LIMIT BROKEN - SPACECRAFT DEAD (FAIL)"
 
     fig.suptitle(
-        f"{s.spacecraft_name} — {s.scenario_name}\n"
-        f"Alt: {s.altitude_km:.0f} km | Period: {s.orbital_period_min:.1f} min | "
-        f"Solar Mode: {s.solar_mode} | Status: {status_tag}",
+        f"{summary.spacecraft_name} — {summary.scenario_name}\n"
+        f"Alt: {summary.altitude_km:.0f} km | Period: {summary.orbital_period_min:.1f} min | "
+        f"Solar Mode: {summary.solar_mode} | Status: {status_tag}",
         fontsize=12.5,
         fontweight="bold",
         color="#0f172a",
@@ -255,15 +265,25 @@ def plot_scenario_comparison(
     )
     axes[0].axhspan(0.0, limit_pct, color="#fecaca", alpha=0.25)
 
-    for idx, res in enumerate(results):
-        col = COMPARISON_PALETTE[idx % len(COMPARISON_PALETTE)]
-        tag = f"{res.summary.scenario_name} (min {res.summary.min_soc_pct:.1f}%)"
-        axes[0].plot(res.orbit_number, res.battery_soc_pct, color=col, linewidth=2.0, label=tag)
+    for idx, result in enumerate(results):
+        color = COMPARISON_PALETTE[idx % len(COMPARISON_PALETTE)]
+        legend_label = f"{result.summary.scenario_name} (min {result.summary.min_soc_pct:.1f}%)"
+        axes[0].plot(result.orbit_number, result.battery_soc_pct, color=color, linewidth=2.0, label=legend_label)
         axes[1].plot(
-            res.orbit_number, res.solar_power_w, color=col, linewidth=1.4, alpha=0.85, label=res.summary.scenario_name
+            result.orbit_number,
+            result.solar_power_w,
+            color=color,
+            linewidth=1.4,
+            alpha=0.85,
+            label=result.summary.scenario_name,
         )
         axes[2].plot(
-            res.orbit_number, res.total_load_w, color=col, linewidth=1.4, alpha=0.85, label=res.summary.scenario_name
+            result.orbit_number,
+            result.total_load_w,
+            color=color,
+            linewidth=1.4,
+            alpha=0.85,
+            label=result.summary.scenario_name,
         )
 
     axes[0].set_title("Multi-Scenario Comparison (Normalized by Orbit Number)", fontsize=12.5, fontweight="bold")

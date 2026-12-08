@@ -36,19 +36,19 @@ def compute_orbit_parameters(
     raan_deg: float = 0.0,
 ) -> tuple[float, float, float, float, float]:
     """Return ``(mu_m3_s2, req_m, r_orbit_m, orbital_period_sec, f0_rad)`` for a circular orbit."""
-    r_orb = REQ_EARTH_M + altitude_km * 1e3
-    period = 2.0 * math.pi * math.sqrt((r_orb**3) / MU_EARTH_M3_S2)
+    orbit_radius_m = REQ_EARTH_M + altitude_km * 1e3
+    period_sec = 2.0 * math.pi * math.sqrt((orbit_radius_m**3) / MU_EARTH_M3_S2)
 
-    s_p = math.cos(math.radians(raan_deg))
-    s_q = -math.sin(math.radians(raan_deg)) * math.cos(math.radians(inclination_deg))
-    cos_beta = math.hypot(s_p, s_q)
-    f_noon = math.atan2(s_q, s_p) if cos_beta > 1e-12 else 0.0
-    cos_crit = math.sqrt(max(0.0, 1.0 - min(1.0, REQ_EARTH_M / r_orb) ** 2))
+    sun_perifocal_p = math.cos(math.radians(raan_deg))
+    sun_perifocal_q = -math.sin(math.radians(raan_deg)) * math.cos(math.radians(inclination_deg))
+    cos_beta = math.hypot(sun_perifocal_p, sun_perifocal_q)
+    f_noon = math.atan2(sun_perifocal_q, sun_perifocal_p) if cos_beta > 1e-12 else 0.0
+    cos_eclipse_limit = math.sqrt(max(0.0, 1.0 - min(1.0, REQ_EARTH_M / orbit_radius_m) ** 2))
 
     if start_at == "dawn":
-        if cos_beta > cos_crit + 1e-12:
-            psi_ecl = math.acos(min(1.0, cos_crit / cos_beta))
-            f0_rad = f_noon - (math.pi - psi_ecl)
+        if cos_beta > cos_eclipse_limit + 1e-12:
+            eclipse_half_angle_rad = math.acos(min(1.0, cos_eclipse_limit / cos_beta))
+            f0_rad = f_noon - (math.pi - eclipse_half_angle_rad)
         else:
             # Orbit clears Earth's shadow cylinder completely (e.g. dawn-dusk SSO)
             f0_rad = f_noon - 0.5 * math.pi
@@ -56,42 +56,42 @@ def compute_orbit_parameters(
         f0_rad = f_noon
     else:
         f0_rad = math.radians(initial_true_anomaly_deg)
-    return MU_EARTH_M3_S2, REQ_EARTH_M, r_orb, period, f0_rad
+    return MU_EARTH_M3_S2, REQ_EARTH_M, orbit_radius_m, period_sec, f0_rad
 
 
 def iter_event_intervals(
-    ev: EventIntervalSpec,
+    event: EventIntervalSpec,
     period_sec: float,
     total_duration_sec: float,
     max_orbits: int,
 ) -> list[tuple[float, float]]:
     """Expand a scheduled event's orbit selector into clamped ``(t_start, t_end)`` windows."""
-    if ev.orbit == "absolute":
+    if event.orbit == "absolute":
         orbit_indices = [0]
         use_offset = False
-    elif ev.orbit == "all":
+    elif event.orbit == "all":
         orbit_indices = list(range(max_orbits))
         use_offset = True
-    elif isinstance(ev.orbit, int):
-        orbit_indices = [ev.orbit - 1]
+    elif isinstance(event.orbit, int):
+        orbit_indices = [event.orbit - 1]
         use_offset = True
-    elif isinstance(ev.orbit, list):
-        orbit_indices = [int(o_idx) - 1 for o_idx in ev.orbit]
+    elif isinstance(event.orbit, list):
+        orbit_indices = [int(orbit_num) - 1 for orbit_num in event.orbit]
         use_offset = True
     else:
         raise ValueError(
-            f"Invalid orbit selector {ev.orbit!r}; expected 'all', 'absolute', int, or list[int]"
+            f"Invalid orbit selector {event.orbit!r}; expected 'all', 'absolute', int, or list[int]"
         )
 
     intervals: list[tuple[float, float]] = []
-    for orb_idx in orbit_indices:
-        if orb_idx < 0:
+    for orbit_idx in orbit_indices:
+        if orbit_idx < 0:
             continue
-        offset = orb_idx * period_sec if use_offset else 0.0
-        t_start = offset + ev.start_sec
+        offset_sec = orbit_idx * period_sec if use_offset else 0.0
+        t_start = offset_sec + event.start_sec
         if t_start >= total_duration_sec:
             continue
-        t_end = min(offset + ev.end_sec, total_duration_sec)
+        t_end = min(offset_sec + event.end_sec, total_duration_sec)
         if t_end > t_start:
             intervals.append((t_start, t_end))
     return intervals

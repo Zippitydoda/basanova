@@ -23,7 +23,7 @@ from .state import (
 
 
 @st.fragment
-def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None:
+def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig) -> None:
     """Render the interactive per-orbit pass-capacity sweep controls, table, and chart."""
     with st.container(border=True):
         st.subheader("Per-orbit pass capacity", icon=":material/speed:")
@@ -86,14 +86,14 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
                 icon=":material/play_arrow:",
             )
 
-    cap_key = config_cache_key(active_sc, cfg, timing, max_passes)
-    if st.session_state.get("capacity_sweep_key") != cap_key:
+    sweep_cache_key = config_cache_key(active_spacecraft, cfg, timing, max_passes)
+    if st.session_state.get("capacity_sweep_key") != sweep_cache_key:
         st.session_state.pop("capacity_sweep_result", None)
 
     if run_clicked:
         with st.skeleton(height=420):
             st.session_state.capacity_sweep_result = cached_pass_capacity_sweep(
-                active_sc,
+                active_spacecraft,
                 CapacitySweepConfig(
                     orbit=cfg.orbit.to_orbit_spec(start_at="dawn", time_step_sec=10.0),
                     solar_mode=cfg.modes.solar_mode,
@@ -103,7 +103,7 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
                     timing=timing,
                 ),
             )
-            st.session_state.capacity_sweep_key = cap_key
+            st.session_state.capacity_sweep_key = sweep_cache_key
 
     sweep: CapacitySweepResult | None = st.session_state.get("capacity_sweep_result")
     if sweep is None:
@@ -139,7 +139,7 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
         st.metric(
             "3. First fatal workload",
             f"{sweep.first_failing_passes} / orbit" if sweep.first_failing_passes is not None else "None",
-            delta=f"Limit < {active_sc.battery.min_soc_pct:.0f}% SoC",
+            delta=f"Limit < {active_spacecraft.battery.min_soc_pct:.0f}% SoC",
             delta_color="off",
             delta_arrow="off",
             icon=":material/warning:",
@@ -151,15 +151,15 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
     sweep_df = pd.DataFrame(
         [
             {
-                "passes": pt.passes_per_orbit,
-                "status": "HEALTHY" if pt.healthy else "DEAD",
-                "power_positive": "Yes" if pt.power_positive else "No",
-                "min_soc": pt.min_soc_pct,
-                "final_soc": pt.final_soc_pct,
-                "margin": pt.margin_wh_per_orbit,
-                "breach_min": pt.first_breach_time_min,
+                "passes": point.passes_per_orbit,
+                "status": "HEALTHY" if point.healthy else "DEAD",
+                "power_positive": "Yes" if point.power_positive else "No",
+                "min_soc": point.min_soc_pct,
+                "final_soc": point.final_soc_pct,
+                "margin": point.margin_wh_per_orbit,
+                "breach_min": point.first_breach_time_min,
             }
-            for pt in sweep.points
+            for point in sweep.points
         ]
     )
     with st.container(border=True):
@@ -189,7 +189,7 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
     with st.container(border=True):
         st.markdown("**SoC & margin vs. pass workload**")
         st.plotly_chart(
-            cached_capacity_sweep_figure(sweep, cap_key, active_sc.battery.min_soc_pct),
+            cached_capacity_sweep_figure(sweep, sweep_cache_key, active_spacecraft.battery.min_soc_pct),
             key="capacity_sweep_chart",
             alt=(
                 f"Minimum and final battery SoC versus passes per orbit; "
@@ -199,7 +199,7 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
 
 
 @st.fragment
-def render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
+def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -> None:
     """Render the closed-form hand-calculation benchmark comparison tab."""
     with st.container(border=True):
         st.subheader("Closed-form vs. Basilisk verification", icon=":material/verified:")
@@ -207,8 +207,8 @@ def render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
             "Runs a 1-orbit, constant-load, sun-pointing equatorial benchmark at your current "
             "altitude, solar wattage, and battery capacity against closed-form orbital equations."
         )
-        v_cols = st.columns(2)
-        test_load_w = v_cols[0].slider(
+        slider_cols = st.columns(2)
+        test_load_w = slider_cols[0].slider(
             "Constant verification bus load (W)",
             min_value=10.0,
             max_value=150.0,
@@ -217,7 +217,7 @@ def render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
             key="verify_load_w",
             persist_state="page",
         )
-        test_init_soc = v_cols[1].slider(
+        test_init_soc = slider_cols[1].slider(
             "Verification initial SoC (%)",
             min_value=20.0,
             max_value=80.0,
@@ -228,7 +228,7 @@ def render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
             persist_state="page",
         )
 
-    verify_scen = ScenarioConfig(
+    verify_scenario = ScenarioConfig(
         name="Interactive Hand-Calculation Benchmark",
         description="Single-orbit constant-load equatorial verification benchmark.",
         orbit=OrbitSpec(
@@ -241,8 +241,8 @@ def render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
         ),
         default_activity="charging",
         default_component_modes={
-            name: ("high" if name == "flight_computer" else next(iter(comp.modes.keys())))
-            for name, comp in active_sc.components.items()
+            name: ("high" if name == "flight_computer" else next(iter(component.modes.keys())))
+            for name, component in active_spacecraft.components.items()
         },
         initial_soc_pct=float(test_init_soc),
         solar_mode="cosine_3d",
@@ -251,30 +251,31 @@ def render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
         events=[],
     )
     watt_overrides = {
-        (name, "high" if name == "flight_computer" else next(iter(comp.modes.keys()))): (
+        (name, "high" if name == "flight_computer" else next(iter(component.modes.keys()))): (
             float(test_load_w) if name == "flight_computer" else 0.0
         )
-        for name, comp in active_sc.components.items()
+        for name, component in active_spacecraft.components.items()
     }
-    verify_sc = apply_bus_overrides(active_sc, component_watt_overrides=watt_overrides)
+    verify_spacecraft = apply_bus_overrides(active_spacecraft, component_watt_overrides=watt_overrides)
 
     with st.skeleton(height=460):
-        bench, bench_res = cached_verify(verify_sc, verify_scen)
-        if bench.passed:
+        benchmark, benchmark_result = cached_verify(verify_spacecraft, verify_scenario)
+        if benchmark.passed:
             st.success(
-                f"Final SoC agrees to **{bench.final_soc_diff_pct:.4f}%** "
-                f"(`{bench.hand_final_soc_pct:.3f}%` hand formula vs `{bench.bsk_final_soc_pct:.3f}%` Basilisk).",
+                f"Final SoC agrees to **{benchmark.final_soc_diff_pct:.4f}%** "
+                f"(`{benchmark.hand_final_soc_pct:.3f}%` hand formula vs "
+                f"`{benchmark.bsk_final_soc_pct:.3f}%` Basilisk).",
                 title="Verification passed",
                 icon=":material/verified:",
             )
         else:
             st.warning(
-                f"Final SoC difference: **{bench.final_soc_diff_pct:.4f}%**.",
+                f"Final SoC difference: **{benchmark.final_soc_diff_pct:.4f}%**.",
                 title="Verification tolerance exceeded",
                 icon=":material/warning:",
             )
 
-        ver_df = pd.DataFrame(
+        verification_df = pd.DataFrame(
             [
                 {
                     "metric": name,
@@ -282,13 +283,13 @@ def render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
                     "bsk": bsk_val,
                     "diff": diff_val,
                 }
-                for name, hand_val, bsk_val, diff_val in verification_summary_rows(bench)
+                for name, hand_val, bsk_val, diff_val in verification_summary_rows(benchmark)
             ]
         )
         with st.container(border=True):
             st.markdown("**Analytical vs. numerical comparison**")
             st.dataframe(
-                ver_df,
+                verification_df,
                 hide_index=True,
                 key="verify_df",
                 column_config={
@@ -299,16 +300,20 @@ def render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
                 },
                 alt=(
                     f"Closed-form hand calculation versus Basilisk benchmark metrics: "
-                    f"final SoC differs by {bench.final_soc_diff_pct:.4f}%"
+                    f"final SoC differs by {benchmark.final_soc_diff_pct:.4f}%"
                 ),
             )
         with st.container(border=True):
             st.markdown("**Benchmark single-orbit telemetry**")
             st.plotly_chart(
-                cached_telemetry_figure(bench_res, config_cache_key(verify_sc, verify_scen), "minutes"),
+                cached_telemetry_figure(
+                    benchmark_result,
+                    config_cache_key(verify_spacecraft, verify_scenario),
+                    "minutes",
+                ),
                 key="verify_chart",
                 alt=(
                     f"Single-orbit verification telemetry at {test_load_w:.0f} W constant load; "
-                    f"final SoC reaches {bench.bsk_final_soc_pct:.2f}%"
+                    f"final SoC reaches {benchmark.bsk_final_soc_pct:.2f}%"
                 ),
             )

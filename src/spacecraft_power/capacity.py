@@ -75,12 +75,12 @@ def build_pass_cycle_events(
     if num_passes <= 0:
         return []
 
-    eff_timing = timing or PassTimingSpec()
+    effective_timing = timing or PassTimingSpec()
     cycle_min = (
-        4.0 * eff_timing.slew_min
-        + eff_timing.imaging_min
-        + eff_timing.processing_min
-        + eff_timing.downlink_min
+        4.0 * effective_timing.slew_min
+        + effective_timing.imaging_min
+        + effective_timing.processing_min
+        + effective_timing.downlink_min
     )
     usable_min = period_min - 1.0
     if cycle_min <= 0.0 or num_passes * cycle_min > usable_min:
@@ -88,61 +88,61 @@ def build_pass_cycle_events(
 
     spacing_min = (usable_min - num_passes * cycle_min) / num_passes
     events: list[ScheduledEvent] = []
-    t_cur = 0.5
+    cursor_min = 0.5
 
     for idx in range(num_passes):
         pass_num = idx + 1
         sequence = [
-            ("slew_slow", eff_timing.slew_min, f"Slew to target {pass_num}"),
-            ("imaging", eff_timing.imaging_min, f"Imaging {pass_num}"),
-            ("slew_slow", eff_timing.slew_min, f"Slew to sun {pass_num}a"),
-            ("processing", eff_timing.processing_min, f"Processing {pass_num}"),
-            ("slew_slow", eff_timing.slew_min, f"Slew to GS {pass_num}"),
-            ("downlinking", eff_timing.downlink_min, f"Downlink {pass_num}"),
-            ("slew_slow", eff_timing.slew_min, f"Slew to sun {pass_num}b"),
+            ("slew_slow", effective_timing.slew_min, f"Slew to target {pass_num}"),
+            ("imaging", effective_timing.imaging_min, f"Imaging {pass_num}"),
+            ("slew_slow", effective_timing.slew_min, f"Slew to sun {pass_num}a"),
+            ("processing", effective_timing.processing_min, f"Processing {pass_num}"),
+            ("slew_slow", effective_timing.slew_min, f"Slew to GS {pass_num}"),
+            ("downlinking", effective_timing.downlink_min, f"Downlink {pass_num}"),
+            ("slew_slow", effective_timing.slew_min, f"Slew to sun {pass_num}b"),
         ]
-        for act, dur_min, label in sequence:
-            if dur_min <= 0.0:
+        for activity_name, duration_min, label in sequence:
+            if duration_min <= 0.0:
                 continue
             events.append(
                 ScheduledEvent(
-                    activity=act,
-                    start_sec=round(t_cur * 60.0, 3),
-                    duration_sec=round(dur_min * 60.0, 3),
+                    activity=activity_name,
+                    start_sec=round(cursor_min * 60.0, 3),
+                    duration_sec=round(duration_min * 60.0, 3),
                     orbit="all",
                     label=label,
                 )
             )
-            t_cur += dur_min
-        t_cur += spacing_min
+            cursor_min += duration_min
+        cursor_min += spacing_min
 
     return events
 
 
 def _evaluate_sweep_point(
     spacecraft_cfg: SpacecraftConfig,
-    cfg: CapacitySweepConfig,
-    n_passes: int,
+    sweep_cfg: CapacitySweepConfig,
+    num_passes: int,
     period_min: float,
-    eff_init_soc: float,
+    initial_soc_pct: float,
 ) -> tuple[PassSweepPoint, float, float] | None:
-    events = build_pass_cycle_events(n_passes, period_min, timing=cfg.timing)
+    events = build_pass_cycle_events(num_passes, period_min, timing=sweep_cfg.timing)
     if events is None:
         return None
 
-    scen = ScenarioConfig(
-        name=f"Capacity Sweep ({n_passes} passes/orbit)",
+    scenario = ScenarioConfig(
+        name=f"Capacity Sweep ({num_passes} passes/orbit)",
         description="Automated per-orbit pass capacity sweep.",
-        orbit=cfg.orbit,
+        orbit=sweep_cfg.orbit,
         default_activity="charging",
-        initial_soc_pct=eff_init_soc,
-        solar_mode=cfg.solar_mode,
-        auto_eclipse_heaters=cfg.auto_eclipse_heaters,
+        initial_soc_pct=initial_soc_pct,
+        solar_mode=sweep_cfg.solar_mode,
+        auto_eclipse_heaters=sweep_cfg.auto_eclipse_heaters,
         events=events,
     )
-    summary = run_simulation(spacecraft_cfg, scen).summary
+    summary = run_simulation(spacecraft_cfg, scenario).summary
     point = PassSweepPoint(
-        passes_per_orbit=n_passes,
+        passes_per_orbit=num_passes,
         healthy=summary.healthy,
         power_positive=summary.power_positive,
         min_soc_pct=summary.min_soc_pct,
@@ -154,25 +154,25 @@ def _evaluate_sweep_point(
 
 
 def _aggregate_sweep_results(
-    cfg: CapacitySweepConfig,
+    sweep_cfg: CapacitySweepConfig,
     points: list[PassSweepPoint],
     period_min: float,
-    sun_ecl_min: tuple[float, float],
+    orbit_lighting_min: tuple[float, float],
 ) -> CapacitySweepResult:
-    sunlight_min, eclipse_min = sun_ecl_min
-    healthy_counts = [pt.passes_per_orbit for pt in points if pt.healthy]
-    sustainable_counts = [pt.passes_per_orbit for pt in points if pt.healthy and pt.power_positive]
-    failing_counts = [pt.passes_per_orbit for pt in points if not pt.healthy]
+    sunlight_min, eclipse_min = orbit_lighting_min
+    healthy_counts = [point.passes_per_orbit for point in points if point.healthy]
+    sustainable_counts = [point.passes_per_orbit for point in points if point.healthy and point.power_positive]
+    failing_counts = [point.passes_per_orbit for point in points if not point.healthy]
 
     return CapacitySweepResult(
-        altitude_km=float(cfg.orbit.altitude_km),
-        inclination_deg=float(cfg.orbit.inclination_deg),
-        raan_deg=float(cfg.orbit.raan_deg),
-        solar_mode=cfg.solar_mode,
+        altitude_km=float(sweep_cfg.orbit.altitude_km),
+        inclination_deg=float(sweep_cfg.orbit.inclination_deg),
+        raan_deg=float(sweep_cfg.orbit.raan_deg),
+        solar_mode=sweep_cfg.solar_mode,
         orbital_period_min=period_min,
         sunlight_min_per_orbit=sunlight_min,
         eclipse_min_per_orbit=eclipse_min,
-        num_orbits=float(cfg.orbit.num_orbits),
+        num_orbits=float(sweep_cfg.orbit.num_orbits),
         points=points,
         quiet_orbit_recovers=bool(points and points[0].healthy and points[0].power_positive),
         max_healthy_passes=max(healthy_counts) if healthy_counts else 0,
@@ -186,31 +186,31 @@ def run_pass_capacity_sweep(
     config: CapacitySweepConfig | None = None,
 ) -> CapacitySweepResult:
     """Sweep 0..max_passes imaging+processing+downlink cycles per orbit and summarize feasibility."""
-    cfg = config or CapacitySweepConfig()
+    sweep_cfg = config or CapacitySweepConfig()
     _, _, _, period_sec, _ = compute_orbit_parameters(
-        altitude_km=cfg.orbit.altitude_km,
-        inclination_deg=cfg.orbit.inclination_deg,
-        raan_deg=cfg.orbit.raan_deg,
+        altitude_km=sweep_cfg.orbit.altitude_km,
+        inclination_deg=sweep_cfg.orbit.inclination_deg,
+        raan_deg=sweep_cfg.orbit.raan_deg,
     )
     period_min = period_sec / 60.0
-    eff_init_soc = (
-        float(cfg.initial_soc_pct)
-        if cfg.initial_soc_pct is not None
+    initial_soc_pct = (
+        float(sweep_cfg.initial_soc_pct)
+        if sweep_cfg.initial_soc_pct is not None
         else float(spacecraft_cfg.battery.default_initial_soc_pct)
     )
 
     points: list[PassSweepPoint] = []
-    sun_ecl_min = (period_min, 0.0)
-    for n_passes in range(0, max(0, int(cfg.max_passes)) + 1):
-        evaluated = _evaluate_sweep_point(spacecraft_cfg, cfg, n_passes, period_min, eff_init_soc)
+    orbit_lighting_min = (period_min, 0.0)
+    for num_passes in range(0, max(0, int(sweep_cfg.max_passes)) + 1):
+        evaluated = _evaluate_sweep_point(spacecraft_cfg, sweep_cfg, num_passes, period_min, initial_soc_pct)
         if evaluated is None:
             break
-        point, point_sun_min, point_ecl_min = evaluated
-        if n_passes == 0:
-            sun_ecl_min = (point_sun_min, point_ecl_min)
+        point, point_sun_min, point_eclipse_min = evaluated
+        if num_passes == 0:
+            orbit_lighting_min = (point_sun_min, point_eclipse_min)
         points.append(point)
 
-    return _aggregate_sweep_results(cfg, points, period_min, sun_ecl_min)
+    return _aggregate_sweep_results(sweep_cfg, points, period_min, orbit_lighting_min)
 
 
 def format_capacity_sweep_report(sweep: CapacitySweepResult) -> str:
@@ -233,14 +233,14 @@ def format_capacity_sweep_report(sweep: CapacitySweepResult) -> str:
         header,
         "-" * 78,
     ]
-    for pt in sweep.points:
-        verdict = "HEALTHY" if pt.healthy else "DEAD"
-        ppos = "YES" if pt.power_positive else "NO"
-        breach = f"{pt.first_breach_time_min:.1f} min" if pt.first_breach_time_min is not None else "-"
+    for point in sweep.points:
+        verdict = "HEALTHY" if point.healthy else "DEAD"
+        power_positive_label = "YES" if point.power_positive else "NO"
+        breach = f"{point.first_breach_time_min:.1f} min" if point.first_breach_time_min is not None else "-"
         lines.append(
-            f"{pt.passes_per_orbit:>10}  {verdict:<8}  {ppos:<8}  "
-            f"{pt.min_soc_pct:>8.2f}%  {pt.final_soc_pct:>9.2f}%  "
-            f"{pt.margin_wh_per_orbit:>+9.2f} Wh  {breach}"
+            f"{point.passes_per_orbit:>10}  {verdict:<8}  {power_positive_label:<8}  "
+            f"{point.min_soc_pct:>8.2f}%  {point.final_soc_pct:>9.2f}%  "
+            f"{point.margin_wh_per_orbit:>+9.2f} Wh  {breach}"
         )
     lines.append("-" * 78)
     lines.append(

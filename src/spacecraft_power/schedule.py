@@ -72,38 +72,38 @@ def resolve_boresight_B(spacecraft_cfg: SpacecraftConfig, boresight_name: str) -
 def compute_pointing_dcm(
     spacecraft_cfg: SpacecraftConfig,
     solar_mode: str,
-    req: PointingRequest,
+    pointing_request: PointingRequest,
 ) -> np.ndarray:
     """Compute desired inertial-to-body DCM [BN] for a pointing state and solar mode."""
     panel_B = np.asarray(spacecraft_cfg.solar_array.panel_normal_B, dtype=float)
 
     if solar_mode == "zero_off_sun":
-        tilt = 0.0 if req.pointing == "sun" else 0.5 * math.pi
-        return off_sun_dcm_BN(panel_B, req.sun_hat_N, tilt)
+        tilt = 0.0 if pointing_request.pointing == "sun" else 0.5 * math.pi
+        return off_sun_dcm_BN(panel_B, pointing_request.sun_hat_N, tilt)
 
     if solar_mode == "fixed_fraction":
-        frac = max(0.0, min(1.0, req.solar_fraction if req.pointing != "sun" else 1.0))
-        return off_sun_dcm_BN(panel_B, req.sun_hat_N, math.acos(frac))
+        fraction = max(0.0, min(1.0, pointing_request.solar_fraction if pointing_request.pointing != "sun" else 1.0))
+        return off_sun_dcm_BN(panel_B, pointing_request.sun_hat_N, math.acos(fraction))
 
-    if req.pointing == "sun":
-        return off_sun_dcm_BN(panel_B, req.sun_hat_N, 0.0)
+    if pointing_request.pointing == "sun":
+        return off_sun_dcm_BN(panel_B, pointing_request.sun_hat_N, 0.0)
 
-    if req.pointing == "off_sun":
-        return off_sun_dcm_BN(panel_B, req.sun_hat_N, math.radians(req.off_sun_deg))
+    if pointing_request.pointing == "off_sun":
+        return off_sun_dcm_BN(panel_B, pointing_request.sun_hat_N, math.radians(pointing_request.off_sun_deg))
 
-    bore_B = resolve_boresight_B(spacecraft_cfg, req.boresight)
-    if req.pointing == "ground_target" and req.target_pos_N is not None:
-        los = req.target_pos_N - req.r_BN_N
-        target_dir_N = -normalize(req.r_BN_N) if np.linalg.norm(los) < 1.0 else normalize(los)
+    boresight_B = resolve_boresight_B(spacecraft_cfg, pointing_request.boresight)
+    if pointing_request.pointing == "ground_target" and pointing_request.target_pos_N is not None:
+        los = pointing_request.target_pos_N - pointing_request.r_BN_N
+        target_dir_N = -normalize(pointing_request.r_BN_N) if np.linalg.norm(los) < 1.0 else normalize(los)
     else:
-        target_dir_N = -normalize(req.r_BN_N)
+        target_dir_N = -normalize(pointing_request.r_BN_N)
 
     # Align active boresight with target_dir_N, rolling optimally around boresight toward Sun
     return triad_dcm_BN(
-        primary_B=bore_B,
+        primary_B=boresight_B,
         primary_N=target_dir_N,
         secondary_B=panel_B,
-        secondary_N=req.sun_hat_N,
+        secondary_N=pointing_request.sun_hat_N,
     )
 
 
@@ -111,9 +111,9 @@ def _resolve_slew_template(activities: dict[str, ActivityTemplate]) -> ActivityT
     for preferred in ("slew_slow", "slew_fast"):
         if preferred in activities:
             return activities[preferred]
-    for tmpl in activities.values():
-        if tmpl.pointing == "slew":
-            return tmpl
+    for template in activities.values():
+        if template.pointing == "slew":
+            return template
     return ActivityTemplate(name="slew_slow", pointing="slew", boresight="panel", solar_fraction=0.65)
 
 
@@ -168,10 +168,10 @@ def _make_slew_event(
     )
 
 
-def _event_sig(ev_item: ResolvedEvent | None, default_sig: tuple[Any, ...]) -> tuple[Any, ...]:
-    if ev_item is None:
+def _event_pointing_sig(event: ResolvedEvent | None, default_sig: tuple[Any, ...]) -> tuple[Any, ...]:
+    if event is None:
         return default_sig
-    return _pointing_signature(ev_item.pointing, ev_item.boresight, ev_item.target_pos_N)
+    return _pointing_signature(event.pointing, event.boresight, event.target_pos_N)
 
 
 def _gap_slews(
@@ -181,40 +181,52 @@ def _gap_slews(
     slew_duration_sec: float,
 ) -> list[ResolvedEvent]:
     """Generate 0, 1, or 2 transition slew events inside the gap between adjacent events."""
-    prev_ev, next_ev = neighbors
-    gap_a, gap_b = bounds
-    if gap_b - gap_a <= 1e-6:
+    prev_event, next_event = neighbors
+    gap_start, gap_end = bounds
+    if gap_end - gap_start <= 1e-6:
         return []
 
-    prev_sig = _event_sig(prev_ev, ctx.default_sig)
-    next_sig = _event_sig(next_ev, ctx.default_sig)
-    prev_off = prev_ev is not None and prev_ev.pointing != "slew" and prev_sig != ctx.default_sig
-    next_off = next_ev is not None and next_ev.pointing != "slew" and next_sig != ctx.default_sig
+    prev_sig = _event_pointing_sig(prev_event, ctx.default_sig)
+    next_sig = _event_pointing_sig(next_event, ctx.default_sig)
+    prev_is_off_default = prev_event is not None and prev_event.pointing != "slew" and prev_sig != ctx.default_sig
+    next_is_off_default = next_event is not None and next_event.pointing != "slew" and next_sig != ctx.default_sig
 
     slews: list[ResolvedEvent] = []
-    if prev_off and next_off and next_ev is not None:
-        if (gap_b - gap_a) <= 2.0 * slew_duration_sec:
+    if prev_is_off_default and next_is_off_default and next_event is not None:
+        if (gap_end - gap_start) <= 2.0 * slew_duration_sec:
             if prev_sig != next_sig:
                 slews.append(
                     _make_slew_event(
-                        ctx, gap_a, min(gap_b, gap_a + slew_duration_sec), label=f"Auto slew to {next_ev.label}"
+                        ctx,
+                        gap_start,
+                        min(gap_end, gap_start + slew_duration_sec),
+                        label=f"Auto slew to {next_event.label}",
                     )
                 )
         else:
             slews.extend(
                 [
-                    _make_slew_event(ctx, gap_a, gap_a + slew_duration_sec, label="Auto slew to sun"),
-                    _make_slew_event(ctx, gap_b - slew_duration_sec, gap_b, label=f"Auto slew to {next_ev.label}"),
+                    _make_slew_event(ctx, gap_start, gap_start + slew_duration_sec, label="Auto slew to sun"),
+                    _make_slew_event(
+                        ctx, gap_end - slew_duration_sec, gap_end, label=f"Auto slew to {next_event.label}"
+                    ),
                 ]
             )
-    elif prev_off and not (next_ev is not None and next_ev.pointing == "slew"):
+    elif prev_is_off_default and not (next_event is not None and next_event.pointing == "slew"):
         slews.append(
-            _make_slew_event(ctx, gap_a, min(gap_b, gap_a + slew_duration_sec), label="Auto slew to sun")
+            _make_slew_event(ctx, gap_start, min(gap_end, gap_start + slew_duration_sec), label="Auto slew to sun")
         )
-    elif next_off and next_ev is not None and not (prev_ev is not None and prev_ev.pointing == "slew"):
+    elif (
+        next_is_off_default
+        and next_event is not None
+        and not (prev_event is not None and prev_event.pointing == "slew")
+    ):
         slews.append(
             _make_slew_event(
-                ctx, max(gap_a, gap_b - slew_duration_sec), gap_b, label=f"Auto slew to {next_ev.label}"
+                ctx,
+                max(gap_start, gap_end - slew_duration_sec),
+                gap_end,
+                label=f"Auto slew to {next_event.label}",
             )
         )
     return slews
@@ -238,13 +250,13 @@ def insert_auto_slews(
     )
     auto_slews: list[ResolvedEvent] = []
     for idx in range(len(resolved) + 1):
-        prev_ev = resolved[idx - 1] if idx > 0 else None
-        next_ev = resolved[idx] if idx < len(resolved) else None
+        prev_event = resolved[idx - 1] if idx > 0 else None
+        next_event = resolved[idx] if idx < len(resolved) else None
         bounds = (
-            prev_ev.end_sec if prev_ev is not None else 0.0,
-            next_ev.start_sec if next_ev is not None else total_duration_sec,
+            prev_event.end_sec if prev_event is not None else 0.0,
+            next_event.start_sec if next_event is not None else total_duration_sec,
         )
-        auto_slews.extend(_gap_slews(ctx, (prev_ev, next_ev), bounds, slew_duration_sec))
+        auto_slews.extend(_gap_slews(ctx, (prev_event, next_event), bounds, slew_duration_sec))
 
     if auto_slews:
         combined = list(resolved) + auto_slews
@@ -254,7 +266,7 @@ def insert_auto_slews(
 
 
 def _resolve_target_pos(
-    ev: ScheduledEvent,
+    event: ScheduledEvent,
     pointing: str,
     window: tuple[float, float],
     params: OrbitFrameParams,
@@ -262,94 +274,98 @@ def _resolve_target_pos(
 ) -> np.ndarray | None:
     if pointing != "ground_target":
         return None
-    if ev.target_lon_deg is not None:
+    if event.target_lon_deg is not None:
         return ground_point_N(
             params.req_m,
-            math.radians(ev.target_lon_deg),
-            math.radians(ev.target_lat_deg),
+            math.radians(event.target_lon_deg),
+            math.radians(event.target_lat_deg),
         )
     # Place ground target / ground station at sub-satellite point at pass midpoint
     t_mid = 0.5 * (window[0] + window[1])
-    r_mid = circular_position_N(
+    midpoint_pos_N = circular_position_N(
         params.r_orb_m, params.inc_rad, params.f0_rad + mean_motion * t_mid, raan_rad=params.raan_rad
     )
-    return params.req_m * normalize(r_mid)
+    return params.req_m * normalize(midpoint_pos_N)
 
 
 def _expand_single_event(
-    ev: ScheduledEvent,
+    event: ScheduledEvent,
     activities: dict[str, ActivityTemplate],
     defaults: tuple[dict[str, str], set[str]],
     params: OrbitFrameParams,
     max_orbits: int,
 ) -> list[ResolvedEvent]:
-    act = activities[ev.activity]
-    comp_modes = {**defaults[0], **act.component_modes, **ev.component_modes}
-    explicit_set = defaults[1] | set(act.component_modes) | set(ev.component_modes)
-    pointing = ev.pointing if ev.pointing is not None else act.pointing
+    template = activities[event.activity]
+    component_modes = {**defaults[0], **template.component_modes, **event.component_modes}
+    explicit_components = defaults[1] | set(template.component_modes) | set(event.component_modes)
+    pointing = event.pointing if event.pointing is not None else template.pointing
     mean_motion = 2.0 * math.pi / params.period_sec
 
-    out: list[ResolvedEvent] = []
-    for t_start, t_end in iter_event_intervals(ev, params.period_sec, params.total_duration_sec, max_orbits):
-        out.append(
+    expanded_events: list[ResolvedEvent] = []
+    for t_start, t_end in iter_event_intervals(event, params.period_sec, params.total_duration_sec, max_orbits):
+        expanded_events.append(
             ResolvedEvent(
-                activity=ev.activity,
-                label=ev.label or ev.activity,
+                activity=event.activity,
+                label=event.label or event.activity,
                 start_sec=t_start,
                 end_sec=t_end,
                 pointing=pointing,
-                boresight=ev.boresight if ev.boresight is not None else act.boresight,
-                solar_fraction=ev.solar_fraction if ev.solar_fraction is not None else act.solar_fraction,
-                off_sun_deg=ev.off_sun_deg if ev.off_sun_deg is not None else act.off_sun_deg,
-                component_modes=comp_modes,
-                explicit_components=explicit_set,
-                target_pos_N=_resolve_target_pos(ev, pointing, (t_start, t_end), params, mean_motion),
+                boresight=event.boresight if event.boresight is not None else template.boresight,
+                solar_fraction=event.solar_fraction if event.solar_fraction is not None else template.solar_fraction,
+                off_sun_deg=event.off_sun_deg if event.off_sun_deg is not None else template.off_sun_deg,
+                component_modes=component_modes,
+                explicit_components=explicit_components,
+                target_pos_N=_resolve_target_pos(event, pointing, (t_start, t_end), params, mean_motion),
             )
         )
-    return out
+    return expanded_events
 
 
 def _attach_slew_boundaries(
     resolved: list[ResolvedEvent],
     spacecraft_cfg: SpacecraftConfig,
-    default_act: ActivityTemplate,
+    default_activity: ActivityTemplate,
     params: OrbitFrameParams,
 ) -> None:
     mean_motion = 2.0 * math.pi / params.period_sec
 
-    def non_slew_dcm_at(t_query: float, prefer_before: bool) -> np.ndarray:
-        r_q = circular_position_N(
-            params.r_orb_m, params.inc_rad, params.f0_rad + mean_motion * t_query, raan_rad=params.raan_rad
+    def non_slew_dcm_at(query_time_sec: float, prefer_before: bool) -> np.ndarray:
+        query_pos_N = circular_position_N(
+            params.r_orb_m, params.inc_rad, params.f0_rad + mean_motion * query_time_sec, raan_rad=params.raan_rad
         )
-        chosen: ResolvedEvent | None = None
-        eps = 1e-3
-        t_probe = max(0.0, t_query - eps) if prefer_before else min(params.total_duration_sec, t_query + eps)
-        for cand in resolved:
-            if cand.pointing == "slew":
+        chosen_event: ResolvedEvent | None = None
+        probe_offset_sec = 1e-3
+        probe_time_sec = (
+            max(0.0, query_time_sec - probe_offset_sec)
+            if prefer_before
+            else min(params.total_duration_sec, query_time_sec + probe_offset_sec)
+        )
+        for candidate in resolved:
+            if candidate.pointing == "slew":
                 continue
-            if cand.start_sec - 1e-6 <= t_probe <= cand.end_sec + 1e-6:
-                chosen = cand
+            if candidate.start_sec - 1e-6 <= probe_time_sec <= candidate.end_sec + 1e-6:
+                chosen_event = candidate
                 if not prefer_before:
                     break
-        src = chosen if chosen is not None else default_act
+        attitude_source = chosen_event if chosen_event is not None else default_activity
         return compute_pointing_dcm(
             spacecraft_cfg,
             params.solar_mode,
             PointingRequest(
-                pointing=src.pointing,
-                boresight=src.boresight,
-                solar_fraction=src.solar_fraction,
-                off_sun_deg=src.off_sun_deg,
-                r_BN_N=r_q,
+                pointing=attitude_source.pointing,
+                boresight=attitude_source.boresight,
+                solar_fraction=attitude_source.solar_fraction,
+                off_sun_deg=attitude_source.off_sun_deg,
+                r_BN_N=query_pos_N,
                 sun_hat_N=params.sun_hat_N,
-                target_pos_N=chosen.target_pos_N if chosen is not None else None,
+                target_pos_N=chosen_event.target_pos_N if chosen_event is not None else None,
             ),
         )
 
-    for ev_item in resolved:
-        if ev_item.pointing == "slew":
-            ev_item.slew_dcm_from = non_slew_dcm_at(ev_item.start_sec, prefer_before=True)
-            ev_item.slew_dcm_to = non_slew_dcm_at(ev_item.end_sec, prefer_before=False)
+    for event in resolved:
+        if event.pointing == "slew":
+            event.slew_dcm_from = non_slew_dcm_at(event.start_sec, prefer_before=True)
+            event.slew_dcm_to = non_slew_dcm_at(event.end_sec, prefer_before=False)
 
 
 def expand_events(
@@ -361,25 +377,25 @@ def expand_events(
     activities = {**spacecraft_cfg.activities, **scenario_cfg.activities}
     max_orbits = max(1, math.ceil(scenario_cfg.orbit.num_orbits - 1e-9))
 
-    base_modes = {name: comp.default_mode for name, comp in spacecraft_cfg.components.items()}
+    base_modes = {name: component.default_mode for name, component in spacecraft_cfg.components.items()}
     base_modes.update(scenario_cfg.default_component_modes)
     base_explicit = set(scenario_cfg.default_component_modes.keys())
 
     resolved: list[ResolvedEvent] = []
-    for ev in scenario_cfg.events:
+    for event in scenario_cfg.events:
         resolved.extend(
-            _expand_single_event(ev, activities, (base_modes, base_explicit), params, max_orbits)
+            _expand_single_event(event, activities, (base_modes, base_explicit), params, max_orbits)
         )
 
     resolved.sort(key=lambda item: (item.start_sec, item.end_sec))
-    default_act = activities[scenario_cfg.default_activity]
+    default_activity = activities[scenario_cfg.default_activity]
 
     if scenario_cfg.auto_slew:
         resolved = insert_auto_slews(
             resolved,
             SlewContext(
                 activities=activities,
-                default_act=default_act,
+                default_act=default_activity,
                 base_modes=base_modes,
                 base_explicit=base_explicit,
             ),
@@ -387,7 +403,7 @@ def expand_events(
             scenario_cfg.auto_slew_duration_sec,
         )
 
-    _attach_slew_boundaries(resolved, spacecraft_cfg, default_act, params)
+    _attach_slew_boundaries(resolved, spacecraft_cfg, default_activity, params)
     return resolved
 
 
@@ -396,42 +412,42 @@ def _check_transition_warning(
     expanded: list[ResolvedEvent],
     default_sig: tuple[Any, ...],
     default_name: str,
-    add_warn: Any,
+    add_warning: Any,
 ) -> None:
-    ev_item = expanded[idx]
-    if ev_item.pointing == "slew":
+    event = expanded[idx]
+    if event.pointing == "slew":
         return
-    ev_sig = _pointing_signature(ev_item.pointing, ev_item.boresight, ev_item.target_pos_N)
-    if ev_sig == default_sig:
+    event_sig = _pointing_signature(event.pointing, event.boresight, event.target_pos_N)
+    if event_sig == default_sig:
         return
 
-    prev_ev = expanded[idx - 1] if idx > 0 else None
-    next_ev = expanded[idx + 1] if idx + 1 < len(expanded) else None
-    if prev_ev is None or (ev_item.start_sec - prev_ev.end_sec) > 1e-3:
-        if prev_ev is None or prev_ev.pointing != "slew":
-            add_warn(
-                ("enter", ev_item.label),
-                f"'{ev_item.label}' ({ev_item.start_sec / 60.0:.1f} min) "
-                f"enters '{ev_item.pointing}' without a preceding slew.",
+    prev_event = expanded[idx - 1] if idx > 0 else None
+    next_event = expanded[idx + 1] if idx + 1 < len(expanded) else None
+    if prev_event is None or (event.start_sec - prev_event.end_sec) > 1e-3:
+        if prev_event is None or prev_event.pointing != "slew":
+            add_warning(
+                ("enter", event.label),
+                f"'{event.label}' ({event.start_sec / 60.0:.1f} min) "
+                f"enters '{event.pointing}' without a preceding slew.",
             )
-    elif prev_ev.pointing != "slew" and _event_sig(prev_ev, default_sig) != ev_sig:
-        add_warn(
-            (prev_ev.label, ev_item.label),
-            f"'{prev_ev.label}' transitions directly to '{ev_item.label}' "
-            f"({ev_item.start_sec / 60.0:.1f} min) with no slew.",
+    elif prev_event.pointing != "slew" and _event_pointing_sig(prev_event, default_sig) != event_sig:
+        add_warning(
+            (prev_event.label, event.label),
+            f"'{prev_event.label}' transitions directly to '{event.label}' "
+            f"({event.start_sec / 60.0:.1f} min) with no slew.",
         )
 
-    if next_ev is None or (next_ev.start_sec - ev_item.end_sec) > 1e-3:
-        if next_ev is None or next_ev.pointing != "slew":
-            add_warn(
-                ("exit", ev_item.label),
-                f"'{ev_item.label}' ({ev_item.end_sec / 60.0:.1f} min) "
+    if next_event is None or (next_event.start_sec - event.end_sec) > 1e-3:
+        if next_event is None or next_event.pointing != "slew":
+            add_warning(
+                ("exit", event.label),
+                f"'{event.label}' ({event.end_sec / 60.0:.1f} min) "
                 f"returns to '{default_name}' without a following slew.",
             )
 
 
 def _orbit_params_for_scenario(scenario_cfg: ScenarioConfig) -> OrbitFrameParams:
-    _, req, r_orb, period_sec, f0_rad = compute_orbit_parameters(
+    _, earth_radius_m, orbit_radius_m, period_sec, f0_rad = compute_orbit_parameters(
         altitude_km=scenario_cfg.orbit.altitude_km,
         start_at=scenario_cfg.orbit.start_at,
         initial_true_anomaly_deg=scenario_cfg.orbit.initial_true_anomaly_deg,
@@ -441,8 +457,8 @@ def _orbit_params_for_scenario(scenario_cfg: ScenarioConfig) -> OrbitFrameParams
     return OrbitFrameParams(
         period_sec=period_sec,
         total_duration_sec=scenario_cfg.orbit.num_orbits * period_sec,
-        req_m=req,
-        r_orb_m=r_orb,
+        req_m=earth_radius_m,
+        r_orb_m=orbit_radius_m,
         inc_rad=math.radians(scenario_cfg.orbit.inclination_deg),
         raan_rad=math.radians(scenario_cfg.orbit.raan_deg),
         f0_rad=f0_rad,
@@ -465,17 +481,17 @@ def find_missing_slew_warnings(
     if not expanded:
         return []
 
-    default_act = {**spacecraft_cfg.activities, **scenario_cfg.activities}[scenario_cfg.default_activity]
-    default_sig = _pointing_signature(default_act.pointing, default_act.boresight, None)
+    default_activity = {**spacecraft_cfg.activities, **scenario_cfg.activities}[scenario_cfg.default_activity]
+    default_sig = _pointing_signature(default_activity.pointing, default_activity.boresight, None)
 
     warnings: list[str] = []
     seen_pairs: set[tuple[str, str]] = set()
 
-    def add_warn(key: tuple[str, str], msg: str) -> None:
+    def add_warning(key: tuple[str, str], message: str) -> None:
         if key not in seen_pairs and len(warnings) < max_warnings:
             seen_pairs.add(key)
-            warnings.append(msg)
+            warnings.append(message)
 
     for idx in range(len(expanded)):
-        _check_transition_warning(idx, expanded, default_sig, default_act.name, add_warn)
+        _check_transition_warning(idx, expanded, default_sig, default_activity.name, add_warning)
     return warnings

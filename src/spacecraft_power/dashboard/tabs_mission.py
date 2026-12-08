@@ -20,7 +20,7 @@ from .state import (
 )
 
 
-def _schedule_column_config(active_sc: SpacecraftConfig) -> dict[str, Any]:
+def _schedule_column_config(active_spacecraft: SpacecraftConfig) -> dict[str, Any]:
     return {
         "orbit": st.column_config.TextColumn(
             "Orbit ('all', '1', '1,2', 'absolute')",
@@ -45,7 +45,7 @@ def _schedule_column_config(active_sc: SpacecraftConfig) -> dict[str, Any]:
         ),
         "activity": st.column_config.SelectboxColumn(
             "Activity",
-            options=list(active_sc.activities.keys()),
+            options=list(active_spacecraft.activities.keys()),
             default="imaging",
             required=True,
         ),
@@ -64,8 +64,8 @@ def _component_column_config() -> dict[str, Any]:
 
 
 def render_editor_tab(
-    active_sc: SpacecraftConfig,
-    active_scen: ScenarioConfig,
+    active_spacecraft: SpacecraftConfig,
+    active_scenario: ScenarioConfig,
     cfg: SidebarConfig,
     orbit_info: OrbitSummaryInfo,
 ) -> None:
@@ -93,9 +93,9 @@ def render_editor_tab(
             height="stretch",
         )
 
-    slew_warnings = find_missing_slew_warnings(active_sc, active_scen)
+    slew_warnings = find_missing_slew_warnings(active_spacecraft, active_scenario)
     if slew_warnings:
-        warn_lines = "\n".join(f"- {w}" for w in slew_warnings)
+        warn_lines = "\n".join(f"- {warning}" for warning in slew_warnings)
         st.warning(
             "Enable *Auto-insert transition slews* in the sidebar or add explicit slews:\n" + warn_lines,
             title="Missing transition slews detected",
@@ -113,11 +113,11 @@ def render_editor_tab(
             hide_index=True,
             key="schedule_editor",
             column_order=("orbit", "start_min", "duration_min", "activity", "label"),
-            column_config=_schedule_column_config(active_sc),
+            column_config=_schedule_column_config(active_spacecraft),
             alt="Editable mission activity schedule by orbit, start time, duration, and activity",
         )
         st.subheader("2. Component power draw table (watts)", icon=":material/electrical_services:")
-        edited_comp_df = st.data_editor(
+        edited_components_df = st.data_editor(
             st.session_state.comp_df,
             num_rows="fixed",
             hide_index=True,
@@ -132,13 +132,13 @@ def render_editor_tab(
             icon=":material/check:",
         ):
             st.session_state.events_df = edited_events_df
-            st.session_state.comp_df = edited_comp_df
+            st.session_state.comp_df = edited_components_df
             st.rerun()
 
     with st.container(horizontal=True, horizontal_alignment="right"):
         st.download_button(
             "Export modified scenario as YAML",
-            data=lambda: scenario_to_yaml_string(active_scen).encode("utf-8"),
+            data=lambda: scenario_to_yaml_string(active_scenario).encode("utf-8"),
             file_name=f"{cfg.selected_preset}_custom.yaml",
             mime="text/yaml",
             on_click="ignore",
@@ -147,17 +147,20 @@ def render_editor_tab(
         )
 
 
-def _load_all_starter_scenarios(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> None:
+def _load_all_starter_scenarios(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
     st.session_state.pinned_runs = []
-    for p_path in presets.values():
-        p_scen = cached_load_scenario(str(p_path))
-        p_res = cached_run_simulation(base_sc, p_scen)
-        st.session_state.pinned_runs.append((p_scen.name, p_res))
+    for preset_path in presets.values():
+        preset_scenario = cached_load_scenario(str(preset_path))
+        preset_result = cached_run_simulation(base_spacecraft, preset_scenario)
+        st.session_state.pinned_runs.append((preset_scenario.name, preset_result))
     st.session_state.pop("compare_displayed_runs", None)
 
 
-def _compare_all_solar_models(active_sc: SpacecraftConfig, active_scen: ScenarioConfig) -> None:
-    for m_key, m_title in [
+def _compare_all_solar_models(
+    active_spacecraft: SpacecraftConfig,
+    active_scenario: ScenarioConfig,
+) -> None:
+    for model_key, model_label in [
         ("cosine_3d", "3D Cosine Loss"),
         ("fixed_fraction", "Fixed Fraction"),
         ("zero_off_sun", "Zero Off-Sun"),
@@ -165,24 +168,24 @@ def _compare_all_solar_models(active_sc: SpacecraftConfig, active_scen: Scenario
         if len(st.session_state.pinned_runs) >= MAX_PINNED_RUNS:
             st.session_state.compare_limit_warn = True
             break
-        m_scen = ScenarioConfig(
-            name=active_scen.name,
-            description=active_scen.description,
-            orbit=active_scen.orbit,
-            default_activity=active_scen.default_activity,
-            default_component_modes=active_scen.default_component_modes,
-            initial_soc_pct=active_scen.initial_soc_pct,
-            solar_mode=m_key,
-            normalize_solar_distance=active_scen.normalize_solar_distance,
-            auto_eclipse_heaters=active_scen.auto_eclipse_heaters,
-            halt_on_breach=active_scen.halt_on_breach,
-            auto_slew=active_scen.auto_slew,
-            auto_slew_duration_sec=active_scen.auto_slew_duration_sec,
-            activities=active_scen.activities,
-            events=active_scen.events,
+        model_scenario = ScenarioConfig(
+            name=active_scenario.name,
+            description=active_scenario.description,
+            orbit=active_scenario.orbit,
+            default_activity=active_scenario.default_activity,
+            default_component_modes=active_scenario.default_component_modes,
+            initial_soc_pct=active_scenario.initial_soc_pct,
+            solar_mode=model_key,
+            normalize_solar_distance=active_scenario.normalize_solar_distance,
+            auto_eclipse_heaters=active_scenario.auto_eclipse_heaters,
+            halt_on_breach=active_scenario.halt_on_breach,
+            auto_slew=active_scenario.auto_slew,
+            auto_slew_duration_sec=active_scenario.auto_slew_duration_sec,
+            activities=active_scenario.activities,
+            events=active_scenario.events,
         )
-        m_res = cached_run_simulation(active_sc, m_scen)
-        st.session_state.pinned_runs.append((f"{active_scen.name} [{m_title}]", m_res))
+        model_result = cached_run_simulation(active_spacecraft, model_scenario)
+        st.session_state.pinned_runs.append((f"{active_scenario.name} [{model_label}]", model_result))
     st.session_state.pop("compare_displayed_runs", None)
 
 
@@ -192,9 +195,9 @@ def _clear_pinned_runs() -> None:
 
 
 def _render_compare_action_buttons(
-    base_sc: SpacecraftConfig,
-    active_sc: SpacecraftConfig,
-    active_scen: ScenarioConfig,
+    base_spacecraft: SpacecraftConfig,
+    active_spacecraft: SpacecraftConfig,
+    active_scenario: ScenarioConfig,
     presets: dict[str, Path],
 ) -> None:
     with st.container(border=True):
@@ -207,7 +210,7 @@ def _render_compare_action_buttons(
                 width="stretch",
                 key="load_starter_scenarios_btn",
                 on_click=_load_all_starter_scenarios,
-                args=(base_sc, presets),
+                args=(base_spacecraft, presets),
             )
             st.button(
                 "Compare all 3 solar models (current setup)",
@@ -215,7 +218,7 @@ def _render_compare_action_buttons(
                 width="stretch",
                 key="compare_solar_models_btn",
                 on_click=_compare_all_solar_models,
-                args=(active_sc, active_scen),
+                args=(active_spacecraft, active_scenario),
             )
             st.button(
                 "Clear all pinned runs",
@@ -235,16 +238,16 @@ def _render_compare_action_buttons(
 
 @st.fragment
 def _render_compare_results() -> None:
-    all_labels = [lbl for lbl, _ in st.session_state.pinned_runs]
-    sel_cols = st.columns([3, 1], vertical_alignment="bottom")
-    chosen_labels = sel_cols[0].multiselect(
+    all_labels = [label for label, _ in st.session_state.pinned_runs]
+    filter_cols = st.columns([3, 1], vertical_alignment="bottom")
+    chosen_labels = filter_cols[0].multiselect(
         "Displayed runs",
         options=all_labels,
         default=all_labels,
         key="compare_displayed_runs",
     )
-    comp_x_mode = str(
-        sel_cols[1].segmented_control(
+    compare_x_mode = str(
+        filter_cols[1].segmented_control(
             "Compare X-axis",
             options=["orbits", "minutes"],
             default="orbits",
@@ -256,10 +259,10 @@ def _render_compare_results() -> None:
         or "orbits"
     )
 
-    filtered_runs = [(lbl, r) for lbl, r in st.session_state.pinned_runs if lbl in chosen_labels]
+    filtered_runs = [(label, result) for label, result in st.session_state.pinned_runs if label in chosen_labels]
     if filtered_runs:
-        comp_key = "|".join(
-            f"{lbl}:{config_cache_key(r.spacecraft, r.scenario)}" for lbl, r in filtered_runs
+        compare_key = "|".join(
+            f"{label}:{config_cache_key(result.spacecraft, result.scenario)}" for label, result in filtered_runs
         )
         with st.container(border=True):
             st.markdown("**Run summary table**")
@@ -280,20 +283,20 @@ def _render_compare_results() -> None:
         with st.container(border=True):
             st.markdown("**Overlaid battery & solar comparison**")
             st.plotly_chart(
-                cached_comparison_figure(filtered_runs, comp_key, comp_x_mode),
+                cached_comparison_figure(filtered_runs, compare_key, compare_x_mode),
                 key="compare_chart",
                 alt=f"Overlaid battery SoC and solar generation comparison across {len(filtered_runs)} pinned runs",
             )
 
 
 def render_compare_tab(
-    base_sc: SpacecraftConfig,
-    active_sc: SpacecraftConfig,
-    active_scen: ScenarioConfig,
+    base_spacecraft: SpacecraftConfig,
+    active_spacecraft: SpacecraftConfig,
+    active_scenario: ScenarioConfig,
     presets: dict[str, Path],
 ) -> None:
     """Render pinned-runs summary table and overlaid multi-run comparison plots."""
-    _render_compare_action_buttons(base_sc, active_sc, active_scen, presets)
+    _render_compare_action_buttons(base_spacecraft, active_spacecraft, active_scenario, presets)
 
     if not st.session_state.pinned_runs:
         st.info(

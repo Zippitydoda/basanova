@@ -83,11 +83,11 @@ def iter_activity_segments(activity_series: Sequence[str]) -> list[tuple[int, in
     return segments
 
 
-def dead_mask_for_result(res: SimulationResult) -> np.ndarray:
+def dead_mask_for_result(result: SimulationResult) -> np.ndarray:
     """Return boolean mask marking timesteps at or after the first battery survival breach."""
-    if res.summary.first_breach_time_min is None:
-        return np.zeros(len(res.time_min), dtype=bool)
-    return res.time_min >= (res.summary.first_breach_time_min - 1e-9)
+    if result.summary.first_breach_time_min is None:
+        return np.zeros(len(result.time_min), dtype=bool)
+    return result.time_min >= (result.summary.first_breach_time_min - 1e-9)
 
 
 def display_activity_label(activity: str, in_eclipse: bool, is_dead: bool = False) -> str:
@@ -99,12 +99,12 @@ def display_activity_label(activity: str, in_eclipse: bool, is_dead: bool = Fals
     return activity
 
 
-def display_activity_series(res: SimulationResult) -> list[str]:
+def display_activity_series(result: SimulationResult) -> list[str]:
     """Return per-timestep user-facing activity labels accounting for eclipse and breach state."""
-    dead_mask = dead_mask_for_result(res)
+    dead_mask = dead_mask_for_result(result)
     return [
-        display_activity_label(act, bool(ecl), bool(dead))
-        for act, ecl, dead in zip(res.activity_series, res.in_eclipse, dead_mask)
+        display_activity_label(activity, bool(in_eclipse), bool(is_dead))
+        for activity, in_eclipse, is_dead in zip(result.activity_series, result.in_eclipse, dead_mask)
     ]
 
 
@@ -116,46 +116,46 @@ def sanitize_csv_cell(value: object) -> object:
 
 
 def result_to_dataframe(
-    res: SimulationResult,
+    result: SimulationResult,
     *,
     sanitize_strings: bool = True,
 ) -> pd.DataFrame:
     """Build the canonical telemetry DataFrame from a SimulationResult."""
     activities = (
-        [sanitize_csv_cell(act) for act in res.activity_series]
+        [sanitize_csv_cell(activity) for activity in result.activity_series]
         if sanitize_strings
-        else list(res.activity_series)
+        else list(result.activity_series)
     )
-    cols: dict[str, object] = {
-        "time_sec": res.time_sec,
-        "time_min": res.time_min,
-        "orbit_number": res.orbit_number,
+    columns: dict[str, object] = {
+        "time_sec": result.time_sec,
+        "time_min": result.time_min,
+        "orbit_number": result.orbit_number,
         "activity": activities,
-        "in_eclipse": res.in_eclipse.astype(int),
-        "shadow_factor": res.shadow_factor,
-        "panel_sun_angle_deg": res.panel_sun_angle_deg,
-        "cosine_factor": res.cosine_factor,
-        "solar_power_w": res.solar_power_w,
-        "total_load_w": res.total_load_w,
-        "net_power_w": res.net_power_w,
-        "battery_energy_wh": res.battery_energy_wh,
-        "battery_soc_pct": res.battery_soc_pct,
+        "in_eclipse": result.in_eclipse.astype(int),
+        "shadow_factor": result.shadow_factor,
+        "panel_sun_angle_deg": result.panel_sun_angle_deg,
+        "cosine_factor": result.cosine_factor,
+        "solar_power_w": result.solar_power_w,
+        "total_load_w": result.total_load_w,
+        "net_power_w": result.net_power_w,
+        "battery_energy_wh": result.battery_energy_wh,
+        "battery_soc_pct": result.battery_soc_pct,
     }
-    for comp_name, watts in res.component_power_w.items():
-        cols[f"load_{comp_name}_w"] = watts
-    return pd.DataFrame(cols)
+    for component_name, watts in result.component_power_w.items():
+        columns[f"load_{component_name}_w"] = watts
+    return pd.DataFrame(columns)
 
 
-def result_to_csv_bytes(res: SimulationResult) -> bytes:
+def result_to_csv_bytes(result: SimulationResult) -> bytes:
     """Serialize simulation telemetry to UTF-8 CSV bytes with formula sanitization."""
-    df = result_to_dataframe(res, sanitize_strings=True)
+    df = result_to_dataframe(result, sanitize_strings=True)
     return df.to_csv(index=False).encode("utf-8")
 
 
-def export_timeseries_csv(res: SimulationResult, csv_path: str | Path) -> Path:
+def export_timeseries_csv(result: SimulationResult, csv_path: str | Path) -> Path:
     """Write simulation telemetry to a CSV file with formula sanitization."""
-    out = Path(csv_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    df = result_to_dataframe(res, sanitize_strings=True)
-    df.to_csv(out, index=False, encoding="utf-8")
-    return out
+    output_path = Path(csv_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    df = result_to_dataframe(result, sanitize_strings=True)
+    df.to_csv(output_path, index=False, encoding="utf-8")
+    return output_path

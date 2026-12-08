@@ -32,19 +32,19 @@ def _card_header(title: str, caption: str | None = None) -> Any:
 
 def render_viz_tab(
     result: SimulationResult,
-    active_sc: SpacecraftConfig,
-    active_scen: ScenarioConfig,
+    active_spacecraft: SpacecraftConfig,
+    active_scenario: ScenarioConfig,
     cfg: SidebarConfig,
 ) -> None:
     """Render the isolated HTML 3D/2D visualizer and deferred standalone HTML/Vizard exports."""
-    sim_key = config_cache_key(active_sc, active_scen)
+    sim_key = config_cache_key(active_spacecraft, active_scenario)
     plotly_src = ensure_static_plotlyjs()
 
     with st.container(border=True):
         controls = _card_header(
             "3D orbit & attitude playback",
             (
-                f"{active_scen.name} · {cfg.orbit.altitude_km:.0f} km · "
+                f"{active_scenario.name} · {cfg.orbit.altitude_km:.0f} km · "
                 f"i={cfg.orbit.inclination_deg:.1f}° · dt={cfg.orbit.time_step_sec:g} s"
             ),
         )
@@ -60,7 +60,7 @@ def render_viz_tab(
         )
         controls.download_button(
             "Vizard binary",
-            data=lambda: generate_vizard_binary_bytes(active_sc, active_scen, cfg.selected_preset),
+            data=lambda: generate_vizard_binary_bytes(active_spacecraft, active_scenario, cfg.selected_preset),
             file_name=f"{cfg.selected_preset}_{cfg.orbit.altitude_km:.0f}km_vizard.bin",
             mime="application/octet-stream",
             on_click="ignore",
@@ -76,7 +76,7 @@ def render_viz_tab(
                 height=1260,
                 alt=(
                     f"Interactive 3D spacecraft orbit and attitude visualization for "
-                    f"{active_scen.name} at {cfg.orbit.altitude_km:.0f} km altitude"
+                    f"{active_scenario.name} at {cfg.orbit.altitude_km:.0f} km altitude"
                 ),
             )
 
@@ -114,14 +114,14 @@ def render_telemetry_tab(result: SimulationResult, cfg: SidebarConfig) -> None:
             key="download_telemetry_csv",
         )
 
-        s = result.summary
+        summary = result.summary
         st.plotly_chart(
             cached_telemetry_figure(result, sim_key, x_mode),
             key="telemetry_chart",
             alt=(
-                f"Telemetry for {result.scenario.name}: lowest SoC {s.min_soc_pct:.1f}%, "
-                f"final SoC {s.final_soc_pct:.1f}%, average solar {s.avg_solar_power_w:.1f} W "
-                f"versus {s.avg_load_power_w:.1f} W bus load"
+                f"Telemetry for {result.scenario.name}: lowest SoC {summary.min_soc_pct:.1f}%, "
+                f"final SoC {summary.final_soc_pct:.1f}%, average solar {summary.avg_solar_power_w:.1f} W "
+                f"versus {summary.avg_load_power_w:.1f} W bus load"
             ),
         )
 

@@ -37,28 +37,28 @@ def is_dead_at(result: SimulationResult, idx: int) -> bool:
 
 
 def _earth_graticule_trace(r_grid: float) -> go.Scatter3d:
-    gx: list[float | None] = []
-    gy: list[float | None] = []
-    gz: list[float | None] = []
+    grid_x: list[float | None] = []
+    grid_y: list[float | None] = []
+    grid_z: list[float | None] = []
 
     lon_ring = np.linspace(0.0, 2.0 * math.pi, 60)
     for lat_deg in (-60, -30, 30, 60):
         lat_r = math.radians(lat_deg)
-        gx.extend((r_grid * math.cos(lat_r) * np.cos(lon_ring)).tolist() + [None])
-        gy.extend((r_grid * math.cos(lat_r) * np.sin(lon_ring)).tolist() + [None])
-        gz.extend([r_grid * math.sin(lat_r)] * len(lon_ring) + [None])
+        grid_x.extend((r_grid * math.cos(lat_r) * np.cos(lon_ring)).tolist() + [None])
+        grid_y.extend((r_grid * math.cos(lat_r) * np.sin(lon_ring)).tolist() + [None])
+        grid_z.extend([r_grid * math.sin(lat_r)] * len(lon_ring) + [None])
 
     lat_arc = np.linspace(-0.5 * math.pi, 0.5 * math.pi, 30)
     for lon_deg in range(0, 360, 45):
         lon_r = math.radians(lon_deg)
-        gx.extend((r_grid * np.cos(lat_arc) * np.cos(lon_r)).tolist() + [None])
-        gy.extend((r_grid * np.cos(lat_arc) * np.sin(lon_r)).tolist() + [None])
-        gz.extend((r_grid * np.sin(lat_arc)).tolist() + [None])
+        grid_x.extend((r_grid * np.cos(lat_arc) * np.cos(lon_r)).tolist() + [None])
+        grid_y.extend((r_grid * np.cos(lat_arc) * np.sin(lon_r)).tolist() + [None])
+        grid_z.extend((r_grid * np.sin(lat_arc)).tolist() + [None])
 
     return go.Scatter3d(
-        x=gx,
-        y=gy,
-        z=gz,
+        x=grid_x,
+        y=grid_y,
+        z=grid_z,
         mode="lines",
         line={"color": "rgba(226, 232, 240, 0.22)", "width": 1.5},
         hoverinfo="skip",
@@ -140,29 +140,29 @@ def _shadow_cylinder_trace(req_km: float, shadow_len_km: float) -> go.Surface:
     )
 
 
-def _sun_rays_traces(r_view_km: float, req_km: float) -> list[BaseTraceType]:
-    rx: list[float | None] = []
-    ry: list[float | None] = []
-    rz: list[float | None] = []
+def _sun_rays_traces(r_view_km: float, earth_radius_km: float) -> list[BaseTraceType]:
+    ray_x: list[float | None] = []
+    ray_y: list[float | None] = []
+    ray_z: list[float | None] = []
     x_outer = r_view_km * 0.96
-    x_inner = req_km * 1.32
+    x_inner = earth_radius_km * 1.32
 
     offsets = [
         (0.0, 0.0),
-        (0.42 * req_km, 0.0),
-        (-0.42 * req_km, 0.0),
-        (0.0, 0.42 * req_km),
-        (0.0, -0.42 * req_km),
+        (0.42 * earth_radius_km, 0.0),
+        (-0.42 * earth_radius_km, 0.0),
+        (0.0, 0.42 * earth_radius_km),
+        (0.0, -0.42 * earth_radius_km),
     ]
-    for oy, oz in offsets:
-        rx.extend([x_outer, x_inner, None])
-        ry.extend([oy, oy, None])
-        rz.extend([oz, oz, None])
+    for offset_y, offset_z in offsets:
+        ray_x.extend([x_outer, x_inner, None])
+        ray_y.extend([offset_y, offset_y, None])
+        ray_z.extend([offset_z, offset_z, None])
 
     rays = go.Scatter3d(
-        x=rx,
-        y=ry,
-        z=rz,
+        x=ray_x,
+        y=ray_y,
+        z=ray_z,
         mode="lines",
         line={"color": "#fbbf24", "width": 3.5, "dash": "dash"},
         name="Incoming Sunlight (+X)",
@@ -171,7 +171,7 @@ def _sun_rays_traces(r_view_km: float, req_km: float) -> list[BaseTraceType]:
     sun_label = go.Scatter3d(
         x=[x_outer],
         y=[0.0],
-        z=[0.58 * req_km],
+        z=[0.58 * earth_radius_km],
         mode="text",
         text=["<b>SUN (+X)</b>"],
         textfont={"color": "#fde047", "size": 18},
@@ -239,48 +239,48 @@ def _orbit_activity_traces(result: SimulationResult) -> list[go.Scatter3d]:
 
 
 def _ground_target_pins_trace(result: SimulationResult) -> list[go.Scatter3d]:
-    img_pts: list[np.ndarray] = []
-    gs_pts: list[np.ndarray] = []
+    imaging_target_pts: list[np.ndarray] = []
+    ground_station_pts: list[np.ndarray] = []
 
-    for ev in result.resolved_events:
-        if ev.target_pos_N is None:
+    for event in result.resolved_events:
+        if event.target_pos_N is None:
             continue
-        pt_km = ev.target_pos_N / 1000.0
-        if ev.activity == "downlinking":
-            if not any(np.linalg.norm(pt_km - p) < 25.0 for p in gs_pts):
-                gs_pts.append(pt_km)
-        elif ev.activity == "imaging":
-            if not any(np.linalg.norm(pt_km - p) < 25.0 for p in img_pts):
-                img_pts.append(pt_km)
+        point_km = event.target_pos_N / 1000.0
+        if event.activity == "downlinking":
+            if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in ground_station_pts):
+                ground_station_pts.append(point_km)
+        elif event.activity == "imaging":
+            if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in imaging_target_pts):
+                imaging_target_pts.append(point_km)
 
-    out: list[go.Scatter3d] = []
-    if img_pts:
-        arr = np.vstack(img_pts) * 1.008
-        out.append(
+    traces: list[go.Scatter3d] = []
+    if imaging_target_pts:
+        coords_km = np.vstack(imaging_target_pts) * 1.008
+        traces.append(
             go.Scatter3d(
-                x=arr[:, 0],
-                y=arr[:, 1],
-                z=arr[:, 2],
+                x=coords_km[:, 0],
+                y=coords_km[:, 1],
+                z=coords_km[:, 2],
                 mode="markers",
                 marker={"size": 5.5, "color": "#38bdf8", "symbol": "diamond"},
                 name="Imaging Ground Target",
                 hovertemplate="<b>Imaging Target</b><extra></extra>",
             )
         )
-    if gs_pts:
-        arr = np.vstack(gs_pts) * 1.008
-        out.append(
+    if ground_station_pts:
+        coords_km = np.vstack(ground_station_pts) * 1.008
+        traces.append(
             go.Scatter3d(
-                x=arr[:, 0],
-                y=arr[:, 1],
-                z=arr[:, 2],
+                x=coords_km[:, 0],
+                y=coords_km[:, 1],
+                z=coords_km[:, 2],
                 mode="markers",
                 marker={"size": 6.5, "color": "#f87171", "symbol": "square"},
                 name="Ground Station",
                 hovertemplate="<b>Ground Station</b><extra></extra>",
             )
         )
-    return out
+    return traces
 
 
 def _spacecraft_marker_trace(result: SimulationResult, idx: int, is_dead: bool) -> go.Scatter3d:
@@ -438,22 +438,22 @@ def _build_3d_animation_controls(
     frames: list[go.Frame] = []
     slider_steps: list[dict] = []
 
-    for f_idx in frame_indices:
+    for frame_idx in frame_indices:
         frames.append(
             go.Frame(
-                data=_dynamic_spacecraft_traces_at(result, f_idx, vec_len_km, REQ_EARTH_KM),
+                data=_dynamic_spacecraft_traces_at(result, frame_idx, vec_len_km, REQ_EARTH_KM),
                 traces=dyn_indices,
-                name=f"step_{f_idx}",
-                layout={"annotations": [_hud_annotation_at(result, f_idx)]},
+                name=f"step_{frame_idx}",
+                layout={"annotations": [_hud_annotation_at(result, frame_idx)]},
             )
         )
         slider_steps.append(
             {
                 "args": [
-                    [f"step_{f_idx}"],
+                    [f"step_{frame_idx}"],
                     {"frame": {"duration": 65, "redraw": True}, "mode": "immediate", "transition": {"duration": 0}},
                 ],
-                "label": f"{result.time_min[f_idx]:.1f}m",
+                "label": f"{result.time_min[frame_idx]:.1f}m",
                 "method": "animate",
             }
         )

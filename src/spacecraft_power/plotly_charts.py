@@ -29,8 +29,8 @@ def _add_soc_and_power_traces(
     x_mode: str,
     x_unit: str,
 ) -> None:
-    s = result.summary
-    limit_pct = s.min_soc_limit_pct
+    summary = result.summary
+    limit_pct = summary.min_soc_limit_pct
     fig.add_hrect(
         y0=0.0,
         y1=limit_pct,
@@ -52,12 +52,12 @@ def _add_soc_and_power_traces(
         col=1,
     )
 
-    display_acts = display_activity_series(result)
+    display_activities = display_activity_series(result)
     fig.add_trace(
         go.Scatter(
             x=x,
             y=result.battery_soc_pct,
-            customdata=np.column_stack((result.battery_energy_wh, display_acts)),
+            customdata=np.column_stack((result.battery_energy_wh, display_activities)),
             mode="lines",
             name="Battery SoC (%)",
             line={"color": "#0f172a", "width": 2.6},
@@ -74,17 +74,21 @@ def _add_soc_and_power_traces(
     fig.add_trace(
         go.Scatter(
             x=[float(x[min_idx])],
-            y=[s.min_soc_pct],
+            y=[summary.min_soc_pct],
             mode="markers",
-            name=f"Lowest SoC ({s.min_soc_pct:.1f}%)",
-            marker={"size": 10, "color": "#dc2626" if s.limit_broken else "#2563eb", "symbol": "diamond"},
-            hovertemplate=f"<b>Lowest SoC</b>: {s.min_soc_pct:.2f}% @ %{{x:.2f}} {x_unit}<extra></extra>",
+            name=f"Lowest SoC ({summary.min_soc_pct:.1f}%)",
+            marker={"size": 10, "color": "#dc2626" if summary.limit_broken else "#2563eb", "symbol": "diamond"},
+            hovertemplate=f"<b>Lowest SoC</b>: {summary.min_soc_pct:.2f}% @ %{{x:.2f}} {x_unit}<extra></extra>",
         ),
         row=1,
         col=1,
     )
-    if s.first_breach_time_min is not None:
-        breach_x = s.first_breach_time_min / s.orbital_period_min if x_mode == "orbits" else s.first_breach_time_min
+    if summary.first_breach_time_min is not None:
+        breach_x = (
+            summary.first_breach_time_min / summary.orbital_period_min
+            if x_mode == "orbits"
+            else summary.first_breach_time_min
+        )
         fig.add_vline(x=breach_x, line_dash="dashdot", line_color="#dc2626", line_width=1.8, row=1, col=1)
 
     fig.add_trace(
@@ -128,18 +132,18 @@ def _add_soc_and_power_traces(
 
 
 def _add_component_and_activity_traces(fig: go.Figure, result: SimulationResult, x: np.ndarray) -> None:
-    for idx, (comp_name, watts) in enumerate(result.component_power_w.items()):
+    for idx, (component_name, watts) in enumerate(result.component_power_w.items()):
         color = COMPONENT_PALETTE[idx % len(COMPONENT_PALETTE)]
-        pretty = comp_name.replace("_", " ").title()
+        display_name = component_name.replace("_", " ").title()
         fig.add_trace(
             go.Scatter(
                 x=x,
                 y=watts,
                 mode="lines",
-                name=pretty,
+                name=display_name,
                 stackgroup="components",
                 line={"width": 0.6, "color": color},
-                hovertemplate=f"<b>{pretty}</b>: %{{y:.1f}} W<extra></extra>",
+                hovertemplate=f"<b>{display_name}</b>: %{{y:.1f}} W<extra></extra>",
             ),
             row=3,
             col=1,
@@ -158,24 +162,24 @@ def _add_component_and_activity_traces(fig: go.Figure, result: SimulationResult,
         col=1,
     )
 
-    seen_acts: set[str] = set()
+    seen_activities: set[str] = set()
     if len(x) > 1:
-        for seg_start, seg_end, act in iter_activity_segments(display_activity_series(result)):
+        for seg_start, seg_end, activity in iter_activity_segments(display_activity_series(result)):
             x0 = float(x[seg_start])
             x1 = float(x[min(seg_end, len(x) - 1)])
-            show_leg = act not in seen_acts
-            seen_acts.add(act)
+            show_legend = activity not in seen_activities
+            seen_activities.add(activity)
             fig.add_trace(
                 go.Scatter(
                     x=[x0, x1, x1, x0],
                     y=[100.0, 100.0, 118.0, 118.0],
                     fill="toself",
-                    fillcolor=ACTIVITY_COLORS.get(act, "#64748b"),
+                    fillcolor=ACTIVITY_COLORS.get(activity, "#64748b"),
                     line={"width": 0},
                     mode="lines",
-                    name=f"Act: {act}",
-                    legendgroup=f"act_{act}",
-                    showlegend=show_leg,
+                    name=f"Act: {activity}",
+                    legendgroup=f"act_{activity}",
+                    showlegend=show_legend,
                     hoverinfo="skip",
                 ),
                 row=4,
@@ -278,16 +282,16 @@ def build_comparison_figure(
             col=1,
         )
 
-    for idx, (label, res) in enumerate(named_runs):
+    for idx, (label, result) in enumerate(named_runs):
         color = COMPARISON_PALETTE[idx % len(COMPARISON_PALETTE)]
-        x = res.orbit_number if x_mode == "orbits" else res.time_min
+        x = result.orbit_number if x_mode == "orbits" else result.time_min
 
         fig.add_trace(
             go.Scatter(
                 x=x,
-                y=res.battery_soc_pct,
+                y=result.battery_soc_pct,
                 mode="lines",
-                name=f"{label} (min {res.summary.min_soc_pct:.1f}%)",
+                name=f"{label} (min {result.summary.min_soc_pct:.1f}%)",
                 legendgroup=label,
                 line={"color": color, "width": 2.5},
                 hovertemplate=f"<b>{label}</b>: %{{y:.2f}}%<extra></extra>",
@@ -298,7 +302,7 @@ def build_comparison_figure(
         fig.add_trace(
             go.Scatter(
                 x=x,
-                y=res.solar_power_w,
+                y=result.solar_power_w,
                 mode="lines",
                 name=label,
                 legendgroup=label,
@@ -312,7 +316,7 @@ def build_comparison_figure(
         fig.add_trace(
             go.Scatter(
                 x=x,
-                y=res.total_load_w,
+                y=result.total_load_w,
                 mode="lines",
                 name=label,
                 legendgroup=label,
@@ -344,12 +348,12 @@ def build_capacity_sweep_figure(
     min_soc_limit_pct: float = 30.0,
 ) -> go.Figure:
     """Create a 2-panel chart showing Min SoC (%) and Net Margin (Wh/orbit) vs. passes/orbit."""
-    passes = [pt.passes_per_orbit for pt in sweep.points]
-    min_socs = [pt.min_soc_pct for pt in sweep.points]
-    margins = [pt.margin_wh_per_orbit for pt in sweep.points]
+    passes = [point.passes_per_orbit for point in sweep.points]
+    min_socs = [point.min_soc_pct for point in sweep.points]
+    margins = [point.margin_wh_per_orbit for point in sweep.points]
     bar_colors = [
-        "#16a34a" if (pt.healthy and pt.power_positive) else ("#f59e0b" if pt.healthy else "#dc2626")
-        for pt in sweep.points
+        "#16a34a" if (point.healthy and point.power_positive) else ("#f59e0b" if point.healthy else "#dc2626")
+        for point in sweep.points
     ]
 
     fig = make_subplots(

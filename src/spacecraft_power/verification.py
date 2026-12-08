@@ -70,72 +70,71 @@ def _validate_verification_scenario(scenario_cfg: ScenarioConfig) -> None:
 
 
 def _simulate_hand_socs(
-    powers: tuple[float, float],
-    cap_wh: float,
-    init_wh: float,
-    n_orbits: float,
-    t_sun_ecl_hr: tuple[float, float],
+    power_watts: tuple[float, float],
+    capacity_wh: float,
+    initial_energy_wh: float,
+    num_orbits: float,
+    sun_and_eclipse_hr: tuple[float, float],
 ) -> tuple[float, float]:
-    p_array, p_load = powers
-    t_sun_hr, t_ecl_hr = t_sun_ecl_hr
-    e_curr = init_wh
-    peak_wh = init_wh
-    for _ in range(max(1, int(round(n_orbits)))):
-        e_after_sun = min(cap_wh, max(0.0, e_curr + (p_array - p_load) * t_sun_hr))
-        peak_wh = max(peak_wh, e_after_sun)
-        e_curr = min(cap_wh, max(0.0, e_after_sun - p_load * t_ecl_hr))
-    return 100.0 * peak_wh / cap_wh, 100.0 * e_curr / cap_wh
+    array_power_w, load_power_w = power_watts
+    sunlight_hr, eclipse_hr = sun_and_eclipse_hr
+    energy_wh = initial_energy_wh
+    peak_wh = initial_energy_wh
+    for _ in range(max(1, int(round(num_orbits)))):
+        energy_after_sun_wh = min(capacity_wh, max(0.0, energy_wh + (array_power_w - load_power_w) * sunlight_hr))
+        peak_wh = max(peak_wh, energy_after_sun_wh)
+        energy_wh = min(capacity_wh, max(0.0, energy_after_sun_wh - load_power_w * eclipse_hr))
+    return 100.0 * peak_wh / capacity_wh, 100.0 * energy_wh / capacity_wh
 
 
 def _compute_hand_benchmark(
     spacecraft_cfg: SpacecraftConfig,
-    sim_res: SimulationResult,
-    p_load: float,
+    result: SimulationResult,
+    load_power_w: float,
     soc_tolerance_pct: float,
 ) -> HandCalcBenchmark:
-    r_orb = REQ_EARTH_M + sim_res.altitude_km * 1e3
-    period_sec = 2.0 * math.pi * math.sqrt((r_orb**3) / MU_EARTH_M3_S2)
-    ecl_frac = math.asin(REQ_EARTH_M / r_orb) / math.pi
-    sun_frac = 1.0 - ecl_frac
+    orbit_radius_m = REQ_EARTH_M + result.altitude_km * 1e3
+    period_sec = 2.0 * math.pi * math.sqrt((orbit_radius_m**3) / MU_EARTH_M3_S2)
+    eclipse_fraction = math.asin(REQ_EARTH_M / orbit_radius_m) / math.pi
+    sunlight_fraction = 1.0 - eclipse_fraction
 
-    bsk = sim_res.summary
-    init_wh = spacecraft_cfg.battery.capacity_wh * (bsk.initial_soc_pct / 100.0)
-    hand_gen_wh = spacecraft_cfg.solar_array.max_power_w * sun_frac * (
-        (sim_res.scenario.orbit.num_orbits * period_sec) / 3600.0
-    )
-    hand_load_wh = p_load * ((sim_res.scenario.orbit.num_orbits * period_sec) / 3600.0)
+    sim_summary = result.summary
+    initial_energy_wh = spacecraft_cfg.battery.capacity_wh * (sim_summary.initial_soc_pct / 100.0)
+    total_duration_hr = (result.scenario.orbit.num_orbits * period_sec) / 3600.0
+    hand_gen_wh = spacecraft_cfg.solar_array.max_power_w * sunlight_fraction * total_duration_hr
+    hand_load_wh = load_power_w * total_duration_hr
     hand_peak_soc, hand_final_soc = _simulate_hand_socs(
-        (spacecraft_cfg.solar_array.max_power_w, p_load),
+        (spacecraft_cfg.solar_array.max_power_w, load_power_w),
         spacecraft_cfg.battery.capacity_wh,
-        init_wh,
-        sim_res.scenario.orbit.num_orbits,
-        (sun_frac * period_sec / 3600.0, ecl_frac * period_sec / 3600.0),
+        initial_energy_wh,
+        result.scenario.orbit.num_orbits,
+        (sunlight_fraction * period_sec / 3600.0, eclipse_fraction * period_sec / 3600.0),
     )
 
     return HandCalcBenchmark(
-        altitude_km=sim_res.altitude_km,
+        altitude_km=result.altitude_km,
         orbital_period_sec=period_sec,
         orbital_period_min=period_sec / 60.0,
-        sunlight_fraction_cyl=sun_frac,
-        eclipse_fraction_cyl=ecl_frac,
-        sunlight_duration_min=sun_frac * period_sec / 60.0,
-        eclipse_duration_min=ecl_frac * period_sec / 60.0,
+        sunlight_fraction_cyl=sunlight_fraction,
+        eclipse_fraction_cyl=eclipse_fraction,
+        sunlight_duration_min=sunlight_fraction * period_sec / 60.0,
+        eclipse_duration_min=eclipse_fraction * period_sec / 60.0,
         array_power_w=spacecraft_cfg.solar_array.max_power_w,
-        constant_load_w=p_load,
-        initial_soc_pct=bsk.initial_soc_pct,
-        initial_energy_wh=init_wh,
+        constant_load_w=load_power_w,
+        initial_soc_pct=sim_summary.initial_soc_pct,
+        initial_energy_wh=initial_energy_wh,
         hand_energy_generated_wh=hand_gen_wh,
         hand_energy_consumed_wh=hand_load_wh,
         hand_peak_soc_pct=hand_peak_soc,
         hand_final_soc_pct=hand_final_soc,
-        bsk_energy_generated_wh=bsk.total_energy_generated_wh,
-        bsk_energy_consumed_wh=bsk.total_energy_consumed_wh,
-        bsk_peak_soc_pct=bsk.max_soc_pct,
-        bsk_final_soc_pct=bsk.final_soc_pct,
-        final_soc_diff_pct=abs(bsk.final_soc_pct - hand_final_soc),
-        energy_gen_diff_wh=abs(bsk.total_energy_generated_wh - hand_gen_wh),
-        energy_load_diff_wh=abs(bsk.total_energy_consumed_wh - hand_load_wh),
-        passed=abs(bsk.final_soc_pct - hand_final_soc) <= soc_tolerance_pct,
+        bsk_energy_generated_wh=sim_summary.total_energy_generated_wh,
+        bsk_energy_consumed_wh=sim_summary.total_energy_consumed_wh,
+        bsk_peak_soc_pct=sim_summary.max_soc_pct,
+        bsk_final_soc_pct=sim_summary.final_soc_pct,
+        final_soc_diff_pct=abs(sim_summary.final_soc_pct - hand_final_soc),
+        energy_gen_diff_wh=abs(sim_summary.total_energy_generated_wh - hand_gen_wh),
+        energy_load_diff_wh=abs(sim_summary.total_energy_consumed_wh - hand_load_wh),
+        passed=abs(sim_summary.final_soc_pct - hand_final_soc) <= soc_tolerance_pct,
     )
 
 

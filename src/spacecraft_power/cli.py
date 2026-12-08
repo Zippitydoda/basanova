@@ -36,56 +36,59 @@ def _load_visualizer():
     return visualizer
 
 
-def format_summary_report(res: SimulationResult) -> str:
+def format_summary_report(result: SimulationResult) -> str:
     """Format a multi-line CLI telemetry and health verdict report for one simulation run."""
-    s = res.summary
-    cap_wh = res.spacecraft.battery.capacity_wh
-    init_wh = cap_wh * s.initial_soc_pct / 100.0
-    final_wh = cap_wh * s.final_soc_pct / 100.0
-    margin_per_orb = s.net_energy_generated_minus_load_wh / s.num_orbits
-    health_str = "HEALTHY (PASS)" if s.healthy else "DEAD - LIMIT BROKEN (FAIL)"
-    ppos_str = "YES (Power Positive)" if s.power_positive else "NO (Net Energy Deficit)"
-    breach_str = (
-        f"Yes, first crossed <{s.min_soc_limit_pct:.1f}% at t = {s.first_breach_time_min:.2f} min"
-        if s.limit_broken and s.first_breach_time_min is not None
-        else f"No (stayed >= {s.min_soc_limit_pct:.1f}% entire mission)"
+    summary = result.summary
+    capacity_wh = result.spacecraft.battery.capacity_wh
+    initial_energy_wh = capacity_wh * summary.initial_soc_pct / 100.0
+    final_energy_wh = capacity_wh * summary.final_soc_pct / 100.0
+    margin_per_orbit = summary.net_energy_generated_minus_load_wh / summary.num_orbits
+    health_label = "HEALTHY (PASS)" if summary.healthy else "DEAD - LIMIT BROKEN (FAIL)"
+    power_positive_label = "YES (Power Positive)" if summary.power_positive else "NO (Net Energy Deficit)"
+    breach_label = (
+        f"Yes, first crossed <{summary.min_soc_limit_pct:.1f}% at t = {summary.first_breach_time_min:.2f} min"
+        if summary.limit_broken and summary.first_breach_time_min is not None
+        else f"No (stayed >= {summary.min_soc_limit_pct:.1f}% entire mission)"
     )
 
     lines = [
         "=" * 72,
-        f"SPACECRAFT POWER SIMULATION SUMMARY — {s.scenario_name}",
+        f"SPACECRAFT POWER SIMULATION SUMMARY — {summary.scenario_name}",
         "=" * 72,
-        f"Spacecraft              : {s.spacecraft_name} ({res.spacecraft.mass_kg:.0f} kg)",
+        f"Spacecraft              : {summary.spacecraft_name} ({result.spacecraft.mass_kg:.0f} kg)",
         (
-            f"Orbit                   : {s.altitude_km:.1f} km circular | "
-            f"Period: {s.orbital_period_min:.2f} min | Orbits: {s.num_orbits:g}"
+            f"Orbit                   : {summary.altitude_km:.1f} km circular | "
+            f"Period: {summary.orbital_period_min:.2f} min | Orbits: {summary.num_orbits:g}"
         ),
         (
-            f"Sunlight / Eclipse      : {s.sunlight_fraction * 100:.1f}% sunlight | "
-            f"{s.eclipse_duration_min_per_orbit:.2f} min eclipse/orbit"
+            f"Sunlight / Eclipse      : {summary.sunlight_fraction * 100:.1f}% sunlight | "
+            f"{summary.eclipse_duration_min_per_orbit:.2f} min eclipse/orbit"
         ),
-        f"Solar Array Model       : {s.solar_mode} (Max {res.spacecraft.solar_array.max_power_w:.0f} W)",
+        f"Solar Array Model       : {summary.solar_mode} (Max {result.spacecraft.solar_array.max_power_w:.0f} W)",
         "-" * 72,
-        f"Initial Battery SoC     : {s.initial_soc_pct:.2f}% ({init_wh:.1f} Wh)",
-        f"Final Battery SoC       : {s.final_soc_pct:.2f}% ({final_wh:.1f} Wh, {s.net_soc_change_pct:+.2f}%)",
-        f"Lowest Battery SoC      : {s.min_soc_pct:.2f}% (reached at t = {s.min_soc_time_min:.2f} min)",
-        f"Highest Battery SoC     : {s.max_soc_pct:.2f}%",
-        f"Limit Broken (<{s.min_soc_limit_pct:.0f}%)     : {breach_str}",
+        f"Initial Battery SoC     : {summary.initial_soc_pct:.2f}% ({initial_energy_wh:.1f} Wh)",
+        (
+            f"Final Battery SoC       : {summary.final_soc_pct:.2f}% "
+            f"({final_energy_wh:.1f} Wh, {summary.net_soc_change_pct:+.2f}%)"
+        ),
+        f"Lowest Battery SoC      : {summary.min_soc_pct:.2f}% (reached at t = {summary.min_soc_time_min:.2f} min)",
+        f"Highest Battery SoC     : {summary.max_soc_pct:.2f}%",
+        f"Limit Broken (<{summary.min_soc_limit_pct:.0f}%)     : {breach_label}",
         "-" * 72,
         (
-            f"Total Solar Generated   : {s.total_energy_generated_wh:.2f} Wh "
-            f"(avg {s.avg_solar_power_w:.1f} W, peak {s.peak_solar_power_w:.1f} W)"
+            f"Total Solar Generated   : {summary.total_energy_generated_wh:.2f} Wh "
+            f"(avg {summary.avg_solar_power_w:.1f} W, peak {summary.peak_solar_power_w:.1f} W)"
         ),
         (
-            f"Total Load Consumed     : {s.total_energy_consumed_wh:.2f} Wh "
-            f"(avg {s.avg_load_power_w:.1f} W, peak {s.peak_load_power_w:.1f} W)"
+            f"Total Load Consumed     : {summary.total_energy_consumed_wh:.2f} Wh "
+            f"(avg {summary.avg_load_power_w:.1f} W, peak {summary.peak_load_power_w:.1f} W)"
         ),
         (
-            f"Unclamped Energy Margin : {s.net_energy_generated_minus_load_wh:+.2f} Wh "
-            f"({margin_per_orb:+.2f} Wh/orbit)"
+            f"Unclamped Energy Margin : {summary.net_energy_generated_minus_load_wh:+.2f} Wh "
+            f"({margin_per_orbit:+.2f} Wh/orbit)"
         ),
-        f"Power Positive?         : {ppos_str}",
-        f"Overall Verdict         : {health_str}",
+        f"Power Positive?         : {power_positive_label}",
+        f"Overall Verdict         : {health_label}",
         "=" * 72,
     ]
     return "\n".join(lines)
@@ -202,13 +205,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run_scenarios(sc_cfg: SpacecraftConfig, args: argparse.Namespace) -> None:
+def _run_scenarios(spacecraft_cfg: SpacecraftConfig, args: argparse.Namespace) -> None:
     single = len(args.scenario) == 1
     results: list[SimulationResult] = []
-    for scen_file in args.scenario:
-        res = run_simulation(
-            sc_cfg,
-            load_scenario(scen_file),
+    for scenario_file in args.scenario:
+        result = run_simulation(
+            spacecraft_cfg,
+            load_scenario(scenario_file),
             altitude_km=args.altitude_km,
             inclination_deg=args.inclination_deg,
             raan_deg=args.raan_deg,
@@ -219,50 +222,52 @@ def _run_scenarios(sc_cfg: SpacecraftConfig, args: argparse.Namespace) -> None:
             auto_slew=args.auto_slew,
             vizard_save_path=args.vizard_bin if single else None,
         )
-        results.append(res)
-        print(format_summary_report(res))
+        results.append(result)
+        print(format_summary_report(result))
         print()
 
         if not args.no_plot:
             plot_path = (
                 Path(args.output)
                 if single and args.output
-                else (Path(args.output) if args.output else Path("outputs")) / f"{Path(scen_file).stem}.png"
+                else (Path(args.output) if args.output else Path("outputs")) / f"{Path(scenario_file).stem}.png"
             )
-            _load_plotting().plot_simulation_result(res, output_path=plot_path, show=args.show and single)
+            _load_plotting().plot_simulation_result(result, output_path=plot_path, show=args.show and single)
             print(f"Saved telemetry plot: {plot_path}")
 
         if args.csv and single:
-            print(f"Exported CSV telemetry: {export_timeseries_csv(res, args.csv)}")
+            print(f"Exported CSV telemetry: {export_timeseries_csv(result, args.csv)}")
         if args.viz_html and single:
-            html_out = _load_visualizer().save_3d_visualizer_html(res, args.viz_html, animate=True)
+            html_out = _load_visualizer().save_3d_visualizer_html(result, args.viz_html, animate=True)
             print(f"Saved 3D interactive HTML visualizer: {html_out}")
         if args.vizard_bin and single:
             print(f"Saved Basilisk Vizard binary: {args.vizard_bin}")
 
     if not single and not args.no_plot:
-        comp_path = (Path(args.output) if args.output else Path("outputs")) / "scenario_comparison.png"
-        _load_plotting().plot_scenario_comparison(results, output_path=comp_path, show=args.show)
-        print(f"Saved multi-scenario comparison plot: {comp_path}")
+        comparison_path = (Path(args.output) if args.output else Path("outputs")) / "scenario_comparison.png"
+        _load_plotting().plot_scenario_comparison(results, output_path=comparison_path, show=args.show)
+        print(f"Saved multi-scenario comparison plot: {comparison_path}")
 
 
 def _execute_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
-    sc_path = args.spacecraft if args.spacecraft is not None else default_spacecraft_path()
-    sc_cfg = load_spacecraft(sc_path)
+    spacecraft_path = args.spacecraft if args.spacecraft is not None else default_spacecraft_path()
+    spacecraft_cfg = load_spacecraft(spacecraft_path)
 
     if args.verify:
-        scen_path = args.scenario[0] if args.scenario else scenarios_dir() / "basic.yaml"
-        bench, sim_res = verify_constant_load_single_orbit(sc_cfg, load_scenario(scen_path))
-        print(format_verification_report(bench))
+        scenario_path = args.scenario[0] if args.scenario else scenarios_dir() / "basic.yaml"
+        benchmark, result = verify_constant_load_single_orbit(spacecraft_cfg, load_scenario(scenario_path))
+        print(format_verification_report(benchmark))
         if not args.no_plot:
-            out_file = Path(args.output) if args.output else Path("outputs") / f"{Path(scen_path).stem}_verified.png"
-            _load_plotting().plot_simulation_result(sim_res, output_path=out_file, show=args.show)
-            print(f"Saved verification plot to: {out_file}")
-        return 0 if bench.passed else 1
+            output_file = (
+                Path(args.output) if args.output else Path("outputs") / f"{Path(scenario_path).stem}_verified.png"
+            )
+            _load_plotting().plot_simulation_result(result, output_path=output_file, show=args.show)
+            print(f"Saved verification plot to: {output_file}")
+        return 0 if benchmark.passed else 1
 
     if args.capacity_sweep:
         sweep = run_pass_capacity_sweep(
-            sc_cfg,
+            spacecraft_cfg,
             CapacitySweepConfig(
                 orbit=OrbitSpec(
                     altitude_km=args.altitude_km if args.altitude_km is not None else 500.0,
@@ -285,7 +290,7 @@ def _execute_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
     if len(args.scenario) > 1 and any((args.csv, args.viz_html, args.vizard_bin)):
         parser.error("--csv, --viz-html, and --vizard-bin are only supported with a single --scenario.")
 
-    _run_scenarios(sc_cfg, args)
+    _run_scenarios(spacecraft_cfg, args)
     return 0
 
 

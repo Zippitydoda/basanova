@@ -58,15 +58,15 @@ def _sparkline(series: np.ndarray, max_points: int = 48) -> list[float]:
 
 def _render_mission_badges(
     result: SimulationResult,
-    active_scen: ScenarioConfig,
+    active_scenario: ScenarioConfig,
     cfg: SidebarConfig,
     orbit_info: OrbitSummaryInfo,
 ) -> None:
-    s = result.summary
+    summary = result.summary
     with st.container(horizontal=True, vertical_alignment="center"):
-        st.badge(active_scen.name, icon=":material/rocket_launch:", color="primary")
+        st.badge(active_scenario.name, icon=":material/rocket_launch:", color="primary")
         st.badge(
-            f"{cfg.orbit.altitude_km:.0f} km · i={cfg.orbit.inclination_deg:.1f}° · {s.num_orbits:g} orb",
+            f"{cfg.orbit.altitude_km:.0f} km · i={cfg.orbit.inclination_deg:.1f}° · {summary.num_orbits:g} orb",
             icon=":material/public:",
             color="blue",
         )
@@ -75,7 +75,7 @@ def _render_mission_badges(
             icon=":material/wb_sunny:",
             color="orange",
         )
-        if s.healthy:
+        if summary.healthy:
             st.badge("Battery healthy", icon=":material/verified:", color="green")
         else:
             st.badge("Battery breach", icon=":material/error:", color="red")
@@ -83,38 +83,38 @@ def _render_mission_badges(
 
 def _render_kpis(
     result: SimulationResult,
-    active_scen: ScenarioConfig,
+    active_scenario: ScenarioConfig,
     cfg: SidebarConfig,
     orbit_info: OrbitSummaryInfo,
 ) -> None:
-    s = result.summary
-    _render_mission_badges(result, active_scen, cfg, orbit_info)
+    summary = result.summary
+    _render_mission_badges(result, active_scenario, cfg, orbit_info)
 
-    margin_per_orb = s.net_energy_generated_minus_load_wh / s.num_orbits
-    if s.healthy:
-        ppos_note = (
-            f"Power positive ({margin_per_orb:+.2f} Wh/orbit)"
-            if s.power_positive
+    margin_per_orbit = summary.net_energy_generated_minus_load_wh / summary.num_orbits
+    if summary.healthy:
+        power_balance_note = (
+            f"Power positive ({margin_per_orbit:+.2f} Wh/orbit)"
+            if summary.power_positive
             else (
-                f"Net energy deficit ({margin_per_orb:+.2f} Wh/orbit — "
+                f"Net energy deficit ({margin_per_orbit:+.2f} Wh/orbit — "
                 "survives window, but will eventually drain over more orbits)"
             )
         )
         st.success(
-            f"Lowest SoC reached: **{s.min_soc_pct:.2f}%** "
-            f"(limit >= {s.min_soc_limit_pct:.0f}%). {ppos_note}.",
+            f"Lowest SoC reached: **{summary.min_soc_pct:.2f}%** "
+            f"(limit >= {summary.min_soc_limit_pct:.0f}%). {power_balance_note}.",
             title="Battery healthy (pass)",
             icon=":material/battery_charging_full:",
         )
     else:
-        breach_txt = (
-            f"at **t = {s.first_breach_time_min:.1f} min**"
-            if s.first_breach_time_min is not None
+        breach_note = (
+            f"at **t = {summary.first_breach_time_min:.1f} min**"
+            if summary.first_breach_time_min is not None
             else ""
         )
         st.error(
-            f"Crossed below {s.min_soc_limit_pct:.0f}% SoC {breach_txt}, "
-            f"reaching a minimum of **{s.min_soc_pct:.2f}%**.",
+            f"Crossed below {summary.min_soc_limit_pct:.0f}% SoC {breach_note}, "
+            f"reaching a minimum of **{summary.min_soc_pct:.2f}%**.",
             title="Battery limit broken — spacecraft dead (fail)",
             icon=":material/battery_alert:",
         )
@@ -127,11 +127,11 @@ def _render_kpis(
     with st.grid(3, min_column_width=230):
         st.metric(
             "Mission verdict",
-            "HEALTHY" if s.healthy else "DEAD",
-            delta="Power positive" if s.power_positive else "Energy deficit",
-            delta_color="normal" if s.power_positive else "inverse",
+            "HEALTHY" if summary.healthy else "DEAD",
+            delta="Power positive" if summary.power_positive else "Energy deficit",
+            delta_color="normal" if summary.power_positive else "inverse",
             delta_arrow="off",
-            icon=":material/verified:" if s.healthy else ":material/dangerous:",
+            icon=":material/verified:" if summary.healthy else ":material/dangerous:",
             help="Overall pass/fail verdict against the configured minimum safe SoC threshold.",
             chart_data=soc_spark,
             chart_type="area",
@@ -140,8 +140,8 @@ def _render_kpis(
         )
         st.metric(
             "Lowest SoC",
-            f"{s.min_soc_pct:.2f}%",
-            delta=_signed_delta(s.min_soc_pct - s.min_soc_limit_pct, "{:+.2f}%"),
+            f"{summary.min_soc_pct:.2f}%",
+            delta=_signed_delta(summary.min_soc_pct - summary.min_soc_limit_pct, "{:+.2f}%"),
             delta_description="vs limit",
             icon=":material/battery_2_bar:",
             help="Minimum battery state of charge reached across the simulated window.",
@@ -152,8 +152,8 @@ def _render_kpis(
         )
         st.metric(
             "Final SoC",
-            f"{s.final_soc_pct:.2f}%",
-            delta=_signed_delta(s.net_soc_change_pct, "{:+.2f}%"),
+            f"{summary.final_soc_pct:.2f}%",
+            delta=_signed_delta(summary.net_soc_change_pct, "{:+.2f}%"),
             delta_description="vs start",
             icon=":material/battery_charging_full:",
             help="Ending battery state of charge compared with initial SoC.",
@@ -164,8 +164,8 @@ def _render_kpis(
         )
         st.metric(
             "Solar generated",
-            f"{s.total_energy_generated_wh:.1f} Wh",
-            delta=f"avg {s.avg_solar_power_w:.1f} W",
+            f"{summary.total_energy_generated_wh:.1f} Wh",
+            delta=f"avg {summary.avg_solar_power_w:.1f} W",
             delta_color="off",
             delta_arrow="off",
             icon=":material/solar_power:",
@@ -177,8 +177,8 @@ def _render_kpis(
         )
         st.metric(
             "Total bus load",
-            f"{s.total_energy_consumed_wh:.1f} Wh",
-            delta=f"avg {s.avg_load_power_w:.1f} W",
+            f"{summary.total_energy_consumed_wh:.1f} Wh",
+            delta=f"avg {summary.avg_load_power_w:.1f} W",
             delta_color="off",
             delta_arrow="off",
             icon=":material/bolt:",
@@ -190,8 +190,8 @@ def _render_kpis(
         )
         st.metric(
             "Margin / orbit",
-            f"{margin_per_orb:+.2f} Wh",
-            delta=_signed_delta(s.net_energy_generated_minus_load_wh, "{:+.1f} Wh"),
+            f"{margin_per_orbit:+.2f} Wh",
+            delta=_signed_delta(summary.net_energy_generated_minus_load_wh, "{:+.1f} Wh"),
             delta_description="total",
             icon=":material/balance:",
             help="Average net energy balance per orbit (solar generated minus bus load).",
@@ -237,15 +237,15 @@ def _render_pin_bar(result: SimulationResult, cfg: SidebarConfig) -> None:
                 icon=":material/warning:",
             )
         else:
-            existing_names = {lbl for lbl, _ in st.session_state.pinned_runs}
-            final_lbl = run_label.strip() or default_pin_label
+            existing_names = {label for label, _ in st.session_state.pinned_runs}
+            final_label = run_label.strip() or default_pin_label
             suffix = 2
-            while final_lbl in existing_names:
-                final_lbl = f"{run_label.strip() or default_pin_label} ({suffix})"
+            while final_label in existing_names:
+                final_label = f"{run_label.strip() or default_pin_label} ({suffix})"
                 suffix += 1
-            st.session_state.pinned_runs.append((final_lbl, result))
+            st.session_state.pinned_runs.append((final_label, result))
             st.session_state.pop("compare_displayed_runs", None)
-            st.toast(f"Saved '{final_lbl}' to Compare runs tab.", icon=":material/bookmark_added:")
+            st.toast(f"Saved '{final_label}' to Compare runs tab.", icon=":material/bookmark_added:")
 
     pinned_badge.badge(
         f"Pinned: {len(st.session_state.pinned_runs)}/{MAX_PINNED_RUNS}",
@@ -262,11 +262,11 @@ def run_dashboard() -> None:
         layout="wide",
     )
 
-    base_sc = cached_load_spacecraft(str(default_spacecraft_path()))
+    base_spacecraft = cached_load_spacecraft(str(default_spacecraft_path()))
     presets = discover_presets()
-    init_session_state(base_sc, presets)
+    init_session_state(base_spacecraft, presets)
 
-    cfg = render_sidebar(base_sc, presets)
+    cfg = render_sidebar(base_spacecraft, presets)
 
     st.title(
         "Spacecraft power & orbit mission studio",
@@ -274,14 +274,14 @@ def run_dashboard() -> None:
         anchor=False,
     )
     with st.skeleton(height=360):
-        active_sc, active_scen, result = build_active_simulation(base_sc, cfg)
+        active_spacecraft, active_scenario, result = build_active_simulation(base_spacecraft, cfg)
         period_min = result.orbital_period_sec / 60.0
         orbit_info = OrbitSummaryInfo(
             period_min=period_min,
             sun_min=result.summary.sunlight_fraction * period_min,
             ecl_min=result.summary.eclipse_duration_min_per_orbit,
         )
-        _render_kpis(result, active_scen, cfg, orbit_info)
+        _render_kpis(result, active_scenario, cfg, orbit_info)
 
     with st.sidebar:
         with st.container(border=True):
@@ -308,19 +308,19 @@ def run_dashboard() -> None:
     )
     if tabs[0].open:
         with tabs[0]:
-            render_viz_tab(result, active_sc, active_scen, cfg)
+            render_viz_tab(result, active_spacecraft, active_scenario, cfg)
     if tabs[1].open:
         with tabs[1]:
             render_telemetry_tab(result, cfg)
     if tabs[2].open:
         with tabs[2]:
-            render_editor_tab(active_sc, active_scen, cfg, orbit_info)
+            render_editor_tab(active_spacecraft, active_scenario, cfg, orbit_info)
     if tabs[3].open:
         with tabs[3]:
-            render_compare_tab(base_sc, active_sc, active_scen, presets)
+            render_compare_tab(base_spacecraft, active_spacecraft, active_scenario, presets)
     if tabs[4].open:
         with tabs[4]:
-            render_capacity_tab(active_sc, cfg)
+            render_capacity_tab(active_spacecraft, cfg)
     if tabs[5].open:
         with tabs[5]:
-            render_verify_tab(active_sc, cfg.orbit.altitude_km)
+            render_verify_tab(active_spacecraft, cfg.orbit.altitude_km)
