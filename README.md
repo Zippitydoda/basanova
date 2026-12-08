@@ -1,6 +1,6 @@
 # Spacecraft Power Model (Basilisk / Python)
 
-A spacecraft electrical power system (EPS) modeling tool built with the **Basilisk** (`bsk`) astrodynamics framework in Python (>= 3.10). Given a spacecraft bus configuration and a mission activity timeline, it simulates orbital motion, Earth eclipse (umbra/penumbra), 3D attitude pointing & slews, solar array cosine loss, per-component power draw, and battery state of charge (SoC) to answer:
+A spacecraft electrical power system (EPS) modeling tool built with the **Basilisk** (`bsk`) astrodynamics framework in Python (3.10–3.14; pinned to `3.13` in `.python-version`). Given a spacecraft bus configuration and a mission activity timeline, it simulates orbital motion, Earth eclipse (umbra/penumbra), 3D attitude pointing & slews, solar array cosine loss, per-component power draw, and battery state of charge (SoC) to answer:
 
 > **Given this spacecraft and this plan of activities, does the battery stay healthy (>= 30% SoC) the whole time?**
 
@@ -23,8 +23,16 @@ Each simulation builds and executes a multi-model Basilisk task (`epsSimTask`):
 
 ### 1. Setup
 
+Basilisk (`bsk`) requires **Python 3.10–3.14** (Python 3.15+ is not yet supported). A `.python-version` file pins `3.13` for `uv` / `pyenv`.
+
 ```powershell
-python -m venv .venv
+# Recommended with uv (automatically reads .python-version -> Python 3.13)
+uv venv --seed
+
+# Or with standard Python (confirm version is 3.10–3.14 first)
+py -3.13 -m venv .venv
+.venv\Scripts\python --version
+
 # Full interactive dashboard, 3D visualizer, plots, and test suite
 .venv\Scripts\pip install -e ".[ui,dev]"
 
