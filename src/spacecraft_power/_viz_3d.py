@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import math
 
 import numpy as np
@@ -226,7 +227,7 @@ def _orbit_activity_traces(result: SimulationResult) -> list[go.Scatter3d]:
             showlegend=True,
             customdata=bucket["custom"],
             hovertemplate=(
-                f"<b>Activity: {act}</b><br>"
+                f"<b>Activity: {html.escape(act)}</b><br>"
                 "t = %{customdata[0]:.1f} min (Orbit %{customdata[1]:.2f})<br>"
                 "Illumination: %{customdata[2]}<br>"
                 "Solar: %{customdata[3]} W | Load: %{customdata[4]} W<br>"
@@ -289,12 +290,16 @@ def _spacecraft_marker_trace(result: SimulationResult, idx: int, is_dead: bool) 
     soc = float(result.battery_soc_pct[idx])
     rim_color = "#ef4444" if is_dead else ("#64748b" if in_ecl else "#fde047")
 
+    safe_act_upper = html.escape(act.upper())
+    safe_act = html.escape(act)
+    safe_sc_name = html.escape(result.spacecraft.name)
+
     return go.Scatter3d(
         x=[float(r_km[0])],
         y=[float(r_km[1])],
         z=[float(r_km[2])],
         mode="markers+text",
-        text=[f"<b>  {act.upper()}  {soc:.1f}%</b>"],
+        text=[f"<b>  {safe_act_upper}  {soc:.1f}%</b>"],
         textposition="top center",
         textfont={"color": "#ffffff", "size": 16},
         marker={
@@ -305,8 +310,8 @@ def _spacecraft_marker_trace(result: SimulationResult, idx: int, is_dead: bool) 
         },
         name="Spacecraft",
         hovertemplate=(
-            f"<b>{result.spacecraft.name}</b><br>"
-            f"t = {result.time_min[idx]:.1f} min | {act}<br>"
+            f"<b>{safe_sc_name}</b><br>"
+            f"t = {result.time_min[idx]:.1f} min | {safe_act}<br>"
             f"State: {'ECLIPSE' if in_ecl else 'SUNLIGHT'}<br>"
             f"Solar: {float(result.solar_power_w[idx]):.1f} W | "
             f"Load: {float(result.total_load_w[idx]):.1f} W<br>"
@@ -385,7 +390,7 @@ def _hud_annotation_at(result: SimulationResult, idx: int) -> dict:
     state_str = "ECLIPSE" if in_ecl else "SUNLIGHT"
     if is_dead:
         state_str = f"{state_str} | DEAD"
-    act_str = display_activity_label(result.activity_series[idx], in_ecl, is_dead=is_dead).upper()
+    act_str = html.escape(display_activity_label(result.activity_series[idx], in_ecl, is_dead=is_dead).upper())
 
     hud_text = (
         f"<b>Time:</b> {t_min:.1f} min (Orbit {orb:.2f}) | <b>{state_str}</b><br>"

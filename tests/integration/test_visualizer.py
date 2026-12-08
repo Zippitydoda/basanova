@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import dataclasses
+import json
 from pathlib import Path
+import re
+import shutil
+import subprocess
 
 import numpy as np
 
@@ -209,3 +213,44 @@ def test_realtime_visualizer_performance_optimizations(
     assert "META.dyn3d" in html_doc
     assert "sampleFrameAtTime" in html_doc
     assert "lastStyleKey" in html_doc
+    assert "pendingIdx" in html_doc
+
+
+def _extract_embedded_json(html_doc: str, var_name: str) -> dict:
+    match = re.search(rf"const {var_name} = (.*?);\n", html_doc)
+    assert match is not None
+    return json.loads(match.group(1).replace("<\\/", "</").replace("<\\!--", "<!--"))
+
+
+def test_realtime_visualizer_placeholder_safety_trace_names_and_js_syntax(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+    tmp_path: Path,
+) -> None:
+    """Verify single-pass template substitution, dynamic trace-name resolution, and valid JS syntax."""
+    tricky_sc = dataclasses.replace(spacecraft_cfg, name="Sat __FIG3D_JSON__ <!--test-->")
+    html_doc = build_realtime_visualizer_html(
+        run_simulation(tricky_sc, load_preset("basic")),
+        include_plotlyjs=False,
+    )
+    assert "<title>Sat __FIG3D_JSON__ &lt;!--test--&gt; — 3D Orbit &amp; Attitude Visualizer</title>" in html_doc
+    assert "<\\!--test-->" in html_doc
+
+    fig3d_obj = _extract_embedded_json(html_doc, "FIG3D")
+    fig2d_obj = _extract_embedded_json(html_doc, "FIG2D")
+    meta_obj = _extract_embedded_json(html_doc, "META")
+
+    dyn3d_names = [fig3d_obj["data"][idx]["name"] for idx in meta_obj["dyn3d"]]
+    assert dyn3d_names[0] == "Spacecraft"
+    assert dyn3d_names[1] == "Solar Array Normal"
+    assert dyn3d_names[2] in {"Target / Downlink Beam", "Nadir Sub-Sat Line"}
+    assert [fig2d_obj["data"][idx]["name"] for idx in meta_obj["dyn2d"]] == ["Spacecraft Now", "Sub-Sat Point"]
+
+    script_match = re.search(r"<script>\n(.*?)\n</script>", html_doc, re.DOTALL)
+    assert script_match is not None
+    node_exe = shutil.which("node")
+    if node_exe is not None:
+        js_file = tmp_path / "player_check.js"
+        js_file.write_text(script_match.group(1), encoding="utf-8")
+        proc = subprocess.run([node_exe, "--check", str(js_file)], capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"JS syntax check failed: {proc.stderr}"

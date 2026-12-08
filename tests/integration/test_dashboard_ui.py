@@ -6,6 +6,8 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
+from spacecraft_power.dashboard.state import _detect_orbit_type
+
 
 def _dashboard_sources(project_root: Path) -> str:
     dash_dir = project_root / "src" / "spacecraft_power" / "dashboard"
@@ -82,3 +84,22 @@ def test_streamlit_prepare_standalone_html_and_architecture_guards(project_root:
     prep_buttons[0].click().run()
     assert not at.exception
     assert b"Plotly.restyle" in at.session_state["viz_html_bytes"]
+
+
+def test_orbit_type_detection_and_invalid_schedule_error_boundary(project_root: Path) -> None:
+    """Verify inclined presets detect orbit_type cleanly and bad orbit edits render st.error without crashing."""
+    assert _detect_orbit_type(0.0, 0.0) == "equatorial"
+    assert _detect_orbit_type(51.6, 0.0) == "iss"
+    assert _detect_orbit_type(97.4, 90.0) == "sso_dawn_dusk"
+    assert _detect_orbit_type(63.4, 45.0) == "custom"
+
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
+    at.run()
+    assert not at.exception
+
+    bad_df = at.session_state["events_df"].copy()
+    bad_df.loc[0, "orbit"] = "1, bad"
+    at.session_state["events_df"] = bad_df
+    at.run()
+    assert not at.exception
+    assert any("Configuration Error" in err.value for err in at.error)

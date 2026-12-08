@@ -11,7 +11,7 @@ from ..capacity import (
     PassTimingSpec,
     run_pass_capacity_sweep,
 )
-from ..dashboard_helpers import apply_bus_overrides
+from ..dashboard_helpers import apply_bus_overrides, config_cache_key
 from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig
 from ..plotly_charts import build_capacity_sweep_figure, build_telemetry_figure
 from ..verification import verification_summary_rows
@@ -34,7 +34,7 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
     )
     max_passes = int(cols[3].number_input("Max Passes to Test", 1, 8, 5, 1))
 
-    cap_key = repr((active_sc, cfg, timing, max_passes))
+    cap_key = config_cache_key(active_sc, cfg, timing, max_passes)
     if st.session_state.get("capacity_sweep_key") != cap_key:
         st.session_state.pop("capacity_sweep_result", None)
 

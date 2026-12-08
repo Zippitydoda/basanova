@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -214,7 +215,17 @@ __PLOTLY_SCRIPT__
   let last2dTs = -1e9;
   let lastStyleKey = "";
   let inFlight = false;
+  let pendingIdx = null;
   let rafId = null;
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
 
   function updateHud(f) {
     timeCounter.textContent = "t = " + f.t.toFixed(1) + " / " + META.maxTimeMin.toFixed(1) + " min";
@@ -315,7 +326,7 @@ __PLOTLY_SCRIPT__
       lastStyleKey = styleKey;
       jobs.push(
         Plotly.restyle("plot3d", {
-          text: [["<b>  " + f.act.toUpperCase() + "</b>"]],
+          text: [["<b>  " + escapeHtml(f.act.toUpperCase()) + "</b>"]],
           "marker.color": [f.col],
           "marker.line.color": [f.rim]
         }, [iMarker]),
@@ -399,22 +410,37 @@ __PLOTLY_SCRIPT__
     applyFrame(0, true);
   });
 
+  function flushPendingScrub() {
+    if (pendingIdx === null || inFlight) return;
+    const nextIdx = pendingIdx;
+    pendingIdx = null;
+    inFlight = true;
+    applyFrame(nextIdx, true).finally(function() {
+      inFlight = false;
+      flushPendingScrub();
+    });
+  }
+
   scrubber.addEventListener("input", function() {
     setPlaying(false);
     const idx = parseInt(scrubber.value, 10) || 0;
     if (FRAMES[idx]) simTimeMin = FRAMES[idx].t;
-    if (!inFlight) {
-      inFlight = true;
-      applyFrame(idx, true).finally(function() { inFlight = false; });
-    }
+    pendingIdx = idx;
+    flushPendingScrub();
   });
 
   const plotConfig = { responsive: true, displaylogo: false };
+  if (typeof Plotly === "undefined") {
+    timeCounter.textContent = "Error: Plotly library failed to load.";
+    return;
+  }
   Promise.all([
     Plotly.newPlot("plot3d", FIG3D.data, FIG3D.layout, plotConfig),
     Plotly.newPlot("plot2d", FIG2D.data, FIG2D.layout, plotConfig)
   ]).then(function() {
     applyFrame(0, true);
+  }).catch(function(err) {
+    timeCounter.textContent = "Visualizer error: " + (err && err.message ? err.message : String(err));
   });
 })();
 </script>
@@ -422,14 +448,19 @@ __PLOTLY_SCRIPT__
 </html>
 """
 
+_PLACEHOLDER_RE = re.compile(
+    r"__(?:TITLE|PLOTLY_SCRIPT|FIG3D_JSON|FIG2D_JSON|FRAMES_JSON|META_JSON)__"
+)
+
 
 def render_realtime_html(ctx: RealtimeHtmlContext) -> str:
-    """Substitute serialized figure and frame JSON payloads into the player HTML template."""
-    return (
-        REALTIME_PLAYER_TEMPLATE.replace("__TITLE__", ctx.escaped_title)
-        .replace("__PLOTLY_SCRIPT__", ctx.plotly_script_tag)
-        .replace("__FIG3D_JSON__", ctx.fig3d_json)
-        .replace("__FIG2D_JSON__", ctx.fig2d_json)
-        .replace("__FRAMES_JSON__", ctx.frames_json)
-        .replace("__META_JSON__", ctx.meta_json)
-    )
+    """Substitute serialized figure and frame JSON payloads in a single pass."""
+    replacements = {
+        "__TITLE__": ctx.escaped_title,
+        "__PLOTLY_SCRIPT__": ctx.plotly_script_tag,
+        "__FIG3D_JSON__": ctx.fig3d_json,
+        "__FIG2D_JSON__": ctx.fig2d_json,
+        "__FRAMES_JSON__": ctx.frames_json,
+        "__META_JSON__": ctx.meta_json,
+    }
+    return _PLACEHOLDER_RE.sub(lambda match: replacements[match.group(0)], REALTIME_PLAYER_TEMPLATE)

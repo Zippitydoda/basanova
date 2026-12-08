@@ -28,11 +28,14 @@ def _on_orbit_type_change() -> None:
 
 def _render_preset_controls(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> str:
     preset_labels = {k: k.replace("_", " ").title() for k in presets}
-    selected_preset = st.selectbox(
-        "Scenario Preset",
-        options=list(presets.keys()),
-        index=list(presets.keys()).index(st.session_state.active_preset),
-        format_func=lambda k: preset_labels[k],
+    selected_preset = str(
+        st.selectbox(
+            "Scenario Preset",
+            options=list(presets.keys()),
+            index=list(presets.keys()).index(st.session_state.active_preset),
+            format_func=lambda k: preset_labels[k],
+        )
+        or st.session_state.active_preset
     )
     col_reset1, col_reset2 = st.columns(2)
     if selected_preset != st.session_state.active_preset:
@@ -80,7 +83,10 @@ def _render_orbit_controls() -> OrbitSidebarSettings:
         format_func=lambda s: "Dawn (Sunrise)" if s == "dawn" else "Subsolar Noon",
         key="start_at",
     )
-    time_step_sec = time_cols[1].selectbox("Step Size (s)", options=[2.0, 5.0, 10.0, 15.0], key="time_step_sec")
+    time_step_sec = float(
+        time_cols[1].selectbox("Step Size (s)", options=[2.0, 5.0, 10.0, 15.0], key="time_step_sec")
+        or 5.0
+    )
     return OrbitSidebarSettings(
         altitude_km=float(altitude_km),
         inclination_deg=float(inclination_deg),

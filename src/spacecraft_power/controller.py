@@ -75,6 +75,19 @@ class _RuntimeState:
 
 
 @dataclass(frozen=True)
+class _DefaultProfile:
+    activity: ActivityTemplate
+    modes: dict[str, str]
+    explicit: set[str]
+
+
+@dataclass
+class _ControllerRuntime:
+    state: _RuntimeState
+    defaults: _DefaultProfile
+
+
+@dataclass(frozen=True)
 class _StepCommand:
     event: ResolvedEvent | None
     act_name: str
@@ -107,7 +120,14 @@ class MissionActivityController(sysModel.SysModel):
         default_explicit = set(config.scenario_cfg.default_component_modes.keys()) | set(
             default_act.component_modes.keys()
         )
-        self._runtime = (_RuntimeState(), (default_act, default_modes, default_explicit))
+        self._runtime = _ControllerRuntime(
+            state=_RuntimeState(),
+            defaults=_DefaultProfile(
+                activity=default_act,
+                modes=default_modes,
+                explicit=default_explicit,
+            ),
+        )
 
     @staticmethod
     def _bind_messages(messages: ControllerMessages) -> dict[str, Any]:
@@ -127,15 +147,18 @@ class MissionActivityController(sysModel.SysModel):
 
     def Reset(self, CurrentSimNanos: int) -> None:  # pylint: disable=invalid-name
         """Reset Basilisk controller state and telemetry buffers."""
-        self._runtime = (_RuntimeState(in_reset=True), self._runtime[1])
+        self._runtime = _ControllerRuntime(
+            state=_RuntimeState(in_reset=True),
+            defaults=self._runtime.defaults,
+        )
         self.logs.clear()
         try:
             self.UpdateState(CurrentSimNanos)
         finally:
-            self._runtime[0].in_reset = False
+            self._runtime.state.in_reset = False
 
     def _find_active_event(self, t_sec: float) -> ResolvedEvent | None:
-        state = self._runtime[0]
+        state = self._runtime.state
         if t_sec < state.last_t_sec:
             state.event_cursor = 0
         state.last_t_sec = t_sec
@@ -152,7 +175,7 @@ class MissionActivityController(sysModel.SysModel):
         return None
 
     def _check_breach_latch(self) -> None:
-        state = self._runtime[0]
+        state = self._runtime.state
         bat_reader = self._msgs["bat_reader"]
         if (
             not state.in_reset
@@ -181,7 +204,8 @@ class MissionActivityController(sysModel.SysModel):
             dcm_BN = off_sun_dcm_BN(panel_B, self._cfg.sun_hat_N, math.acos(frac))
             return dcm_to_mrp(dcm_BN), dcm_BN
         u_frac = (t_sec - ev_item.start_sec) / max(1e-6, ev_item.end_sec - ev_item.start_sec)
-        assert ev_item.slew_dcm_from is not None and ev_item.slew_dcm_to is not None
+        if ev_item.slew_dcm_from is None or ev_item.slew_dcm_to is None:
+            raise RuntimeError(f"Slew event '{ev_item.label}' is missing resolved boundary DCMs.")
         return slerp_dcm_to_mrp(ev_item.slew_dcm_from, ev_item.slew_dcm_to, u_frac)
 
     def _compute_attitude_and_modes(
@@ -190,26 +214,33 @@ class MissionActivityController(sysModel.SysModel):
         r_BN_N: np.ndarray,
         panel_B: np.ndarray,
     ) -> _StepCommand:
-        state, (default_act, default_modes, default_explicit) = self._runtime
+        state = self._runtime.state
+        defaults = self._runtime.defaults
         if state.dead:
-            bore_B = resolve_boresight_B(self._cfg.spacecraft_cfg, default_act.boresight)
+            bore_B = resolve_boresight_B(self._cfg.spacecraft_cfg, defaults.activity.boresight)
             dcm_BN = off_sun_dcm_BN(panel_B, self._cfg.sun_hat_N, 0.5 * math.pi)
             return _StepCommand(None, "dead (low battery)", {}, set(), bore_B, dcm_BN, dcm_to_mrp(dcm_BN))
 
         ev_item = self._find_active_event(t_sec)
         if ev_item is None:
-            bore_B = resolve_boresight_B(self._cfg.spacecraft_cfg, default_act.boresight)
+            bore_B = resolve_boresight_B(self._cfg.spacecraft_cfg, defaults.activity.boresight)
             req = PointingRequest(
-                pointing=default_act.pointing,
-                boresight=default_act.boresight,
-                solar_fraction=default_act.solar_fraction,
-                off_sun_deg=default_act.off_sun_deg,
+                pointing=defaults.activity.pointing,
+                boresight=defaults.activity.boresight,
+                solar_fraction=defaults.activity.solar_fraction,
+                off_sun_deg=defaults.activity.off_sun_deg,
                 r_BN_N=r_BN_N,
                 sun_hat_N=self._cfg.sun_hat_N,
             )
             dcm_BN = compute_pointing_dcm(self._cfg.spacecraft_cfg, self._cfg.solar_mode, req)
             return _StepCommand(
-                None, default_act.name, dict(default_modes), default_explicit, bore_B, dcm_BN, dcm_to_mrp(dcm_BN)
+                None,
+                defaults.activity.name,
+                dict(defaults.modes),
+                defaults.explicit,
+                bore_B,
+                dcm_BN,
+                dcm_to_mrp(dcm_BN),
             )
 
         bore_B = resolve_boresight_B(self._cfg.spacecraft_cfg, ev_item.boresight)
@@ -248,7 +279,7 @@ class MissionActivityController(sysModel.SysModel):
 
     def _command_component_sinks(self, cmd: _StepCommand, in_eclipse: bool) -> None:
         sinks = self._msgs["component_sinks"]
-        is_dead = self._runtime[0].dead
+        is_dead = self._runtime.state.dead
         for comp_name, comp_spec in self._cfg.spacecraft_cfg.components.items():
             if is_dead:
                 watts = 0.0
@@ -296,5 +327,5 @@ class MissionActivityController(sysModel.SysModel):
 
         self._write_state_messages(sc_in, cmd.mrp, CurrentSimNanos)
         self._command_component_sinks(cmd, float(ecl_in.shadowFactor) < 0.5)
-        if not self._runtime[0].in_reset:
+        if not self._runtime.state.in_reset:
             self._record_step(cmd, panel_B)

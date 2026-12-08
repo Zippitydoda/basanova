@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import math
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import cast
@@ -29,7 +30,30 @@ def _get_plotlyjs_bundle() -> str:
 
 def _safe_json_for_script(obj: object) -> str:
     raw = json.dumps(obj, cls=PlotlyJSONEncoder, separators=(",", ":"))
-    return raw.replace("</", "<\\/")
+    return (
+        raw.replace("</", "<\\/")
+        .replace("<!--", "<\\!--")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def _resolve_trace_indices(
+    traces: tuple[BaseTraceType, ...],
+    selectors: Sequence[set[str]],
+    fig_label: str,
+) -> list[int]:
+    indices: list[int] = []
+    for allowed_names in selectors:
+        matched = next(
+            (idx for idx, tr in enumerate(traces) if getattr(tr, "name", None) in allowed_names),
+            None,
+        )
+        if matched is None:
+            names_desc = " / ".join(sorted(allowed_names))
+            raise RuntimeError(f"Missing expected dynamic trace '{names_desc}' in {fig_label} figure.")
+        indices.append(matched)
+    return indices
 
 
 def _build_realtime_frame_entry(
@@ -104,17 +128,33 @@ def build_realtime_visualizer_html(
 
     fig_3d = build_3d_orbit_visualizer(result, step_idx=0, animate=False)
     fig_3d.update_layout(annotations=[], height=700, margin={"l": 0, "r": 0, "t": 16, "b": 10})
-    n3 = len(cast(tuple[BaseTraceType, ...], fig_3d.data))
-    if n3 >= 3 and len(result.activity_series) > 0:
-        init_dead = is_dead_at(result, 0)
-        init_act = display_activity_label(str(result.activity_series[0]), bool(result.in_eclipse[0]), is_dead=init_dead)
+    dyn3d_indices = _resolve_trace_indices(
+        cast(tuple[BaseTraceType, ...], fig_3d.data),
+        [
+            {"Spacecraft"},
+            {"Solar Array Normal"},
+            {"Target / Downlink Beam", "Nadir Sub-Sat Line"},
+        ],
+        "3D",
+    )
+    if len(result.activity_series) > 0:
+        init_act = display_activity_label(
+            str(result.activity_series[0]),
+            bool(result.in_eclipse[0]),
+            is_dead=is_dead_at(result, 0),
+        )
         fig_3d.update_traces(
-            text=[f"<b>  {init_act.upper()}</b>"],
+            text=[f"<b>  {html.escape(init_act.upper())}</b>"],
             selector={"name": "Spacecraft"},
         )
 
     fig_2d = build_2d_ground_track_figure(result, step_idx=0)
     fig_2d.update_layout(height=360)
+    dyn2d_indices = _resolve_trace_indices(
+        cast(tuple[BaseTraceType, ...], fig_2d.data),
+        [{"Spacecraft Now"}, {"Sub-Sat Point"}],
+        "2D",
+    )
 
     n_total = len(result.time_sec)
     if n_total <= 0:
@@ -130,8 +170,8 @@ def build_realtime_visualizer_html(
         "minSocLimit": float(result.summary.min_soc_limit_pct),
         "scName": str(result.spacecraft.name),
         "maxTimeMin": round(float(result.time_min[-1]) if n_total > 0 else 1.0, 2),
-        "dyn3d": [n3 - 3, n3 - 2, n3 - 1],
-        "dyn2d": [2, 4],
+        "dyn3d": dyn3d_indices,
+        "dyn2d": dyn2d_indices,
     }
 
     return render_realtime_html(

@@ -12,6 +12,7 @@ from ..dashboard_helpers import (
     apply_bus_overrides,
     build_updated_scenario,
     components_to_dataframe,
+    config_cache_key,
     dataframe_to_component_overrides,
     dataframe_to_events,
     events_to_dataframe,
@@ -19,7 +20,7 @@ from ..dashboard_helpers import (
 from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig, load_scenario, load_spacecraft
 from ..paths import scenarios_dir
 from ..simulation import SimulationResult, run_simulation
-from ..verification import verify_constant_load_single_orbit
+from ..verification import HandCalcBenchmark, verify_constant_load_single_orbit
 from ..visualizer import build_realtime_visualizer_html
 
 PRESET_ORDER = ["easy", "on_the_edge", "too_much", "basic"]
@@ -102,13 +103,13 @@ class OrbitSummaryInfo:
     ecl_min: float
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=16)
 def cached_load_spacecraft(path_str: str) -> SpacecraftConfig:
     """Load and cache SpacecraftConfig by filesystem path."""
     return load_spacecraft(path_str)
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=16)
 def cached_load_scenario(path_str: str) -> ScenarioConfig:
     """Load and cache ScenarioConfig by filesystem path."""
     return load_scenario(path_str)
@@ -116,27 +117,33 @@ def cached_load_scenario(path_str: str) -> ScenarioConfig:
 
 @st.cache_data(
     show_spinner=False,
-    hash_funcs={SpacecraftConfig: repr, ScenarioConfig: repr},
+    max_entries=16,
+    hash_funcs={SpacecraftConfig: config_cache_key, ScenarioConfig: config_cache_key},
 )
 def cached_run_simulation(
     spacecraft_cfg: SpacecraftConfig,
     scenario_cfg: ScenarioConfig,
 ) -> SimulationResult:
-    """Run and cache a Basilisk simulation keyed by immutable spacecraft and scenario configs."""
+    """Run and cache a Basilisk simulation keyed by canonical spacecraft and scenario configs."""
     return run_simulation(spacecraft_cfg, scenario_cfg)
 
 
 @st.cache_data(
     show_spinner=False,
-    hash_funcs={SpacecraftConfig: repr, ScenarioConfig: repr},
+    max_entries=16,
+    hash_funcs={SpacecraftConfig: config_cache_key, ScenarioConfig: config_cache_key},
 )
-def cached_verify(spacecraft_cfg: SpacecraftConfig, scenario_cfg: ScenarioConfig):
+def cached_verify(
+    spacecraft_cfg: SpacecraftConfig,
+    scenario_cfg: ScenarioConfig,
+) -> tuple[HandCalcBenchmark, SimulationResult]:
     """Run and cache the analytical hand-calculation benchmark."""
     return verify_constant_load_single_orbit(spacecraft_cfg, scenario_cfg)
 
 
 @st.cache_data(
     show_spinner=False,
+    max_entries=4,
     hash_funcs={SimulationResult: lambda _: ""},
 )
 def cached_realtime_viz_html(result: SimulationResult, sim_key: str) -> str:  # pylint: disable=unused-argument
@@ -156,6 +163,13 @@ def discover_presets() -> dict[str, Path]:
     return ordered
 
 
+def _detect_orbit_type(inclination_deg: float, raan_deg: float) -> str:
+    for preset_key, (inc, raan) in ORBIT_TYPE_PRESETS.items():
+        if abs(inclination_deg - inc) < 1e-3 and abs(raan_deg - raan) < 1e-3:
+            return preset_key
+    return "custom"
+
+
 def load_preset_into_state(preset_key: str, path: Path, base_sc: SpacecraftConfig) -> None:
     """Populate Streamlit session_state from a selected scenario YAML file."""
     scen = cached_load_scenario(str(path))
@@ -164,7 +178,10 @@ def load_preset_into_state(preset_key: str, path: Path, base_sc: SpacecraftConfi
     st.session_state.altitude_km = float(scen.orbit.altitude_km)
     st.session_state.inclination_deg = float(scen.orbit.inclination_deg)
     st.session_state.raan_deg = float(scen.orbit.raan_deg)
-    st.session_state.orbit_type = "equatorial"
+    st.session_state.orbit_type = _detect_orbit_type(
+        float(scen.orbit.inclination_deg),
+        float(scen.orbit.raan_deg),
+    )
     st.session_state.num_orbits = float(scen.orbit.num_orbits)
     st.session_state.start_at = (
         scen.orbit.start_at if scen.orbit.start_at in {"dawn", "noon"} else "dawn"
@@ -200,34 +217,33 @@ def build_active_simulation(
     cfg: SidebarConfig,
 ) -> tuple[SpacecraftConfig, ScenarioConfig, SimulationResult]:
     """Assemble active configs from sidebar/editor state and execute the cached simulation."""
-    active_sc = apply_bus_overrides(
-        base_sc,
-        max_solar_power_w=cfg.bus.max_solar_w,
-        battery_capacity_wh=cfg.bus.battery_wh,
-        min_soc_pct=cfg.bus.min_soc_limit,
-        component_watt_overrides=dataframe_to_component_overrides(st.session_state.comp_df),
-    )
-    active_events = dataframe_to_events(
-        st.session_state.events_df,
-        base_events=st.session_state.base_scenario.events,
-    )
     base_scen = st.session_state.base_scenario
-    active_scen = build_updated_scenario(
-        base_scen,
-        ScenarioUpdate(
-            orbit=cfg.orbit.to_orbit_spec(
-                initial_true_anomaly_deg=base_scen.orbit.initial_true_anomaly_deg,
-            ),
-            initial_soc_pct=cfg.bus.initial_soc,
-            solar_mode=cfg.modes.solar_mode,
-            auto_eclipse_heaters=cfg.modes.auto_heaters,
-            halt_on_breach=cfg.modes.halt_on_breach,
-            auto_slew=cfg.modes.auto_slew,
-            events=active_events,
-        ),
-    )
-
     try:
+        active_sc = apply_bus_overrides(
+            base_sc,
+            max_solar_power_w=cfg.bus.max_solar_w,
+            battery_capacity_wh=cfg.bus.battery_wh,
+            min_soc_pct=cfg.bus.min_soc_limit,
+            component_watt_overrides=dataframe_to_component_overrides(st.session_state.comp_df),
+        )
+        active_events = dataframe_to_events(
+            st.session_state.events_df,
+            base_events=base_scen.events,
+        )
+        active_scen = build_updated_scenario(
+            base_scen,
+            ScenarioUpdate(
+                orbit=cfg.orbit.to_orbit_spec(
+                    initial_true_anomaly_deg=base_scen.orbit.initial_true_anomaly_deg,
+                ),
+                initial_soc_pct=cfg.bus.initial_soc,
+                solar_mode=cfg.modes.solar_mode,
+                auto_eclipse_heaters=cfg.modes.auto_heaters,
+                halt_on_breach=cfg.modes.halt_on_breach,
+                auto_slew=cfg.modes.auto_slew,
+                events=active_events,
+            ),
+        )
         result = cached_run_simulation(active_sc, active_scen)
     except ValueError as exc:
         st.error(f"**Configuration Error:** {exc}")

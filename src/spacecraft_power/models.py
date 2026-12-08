@@ -88,6 +88,9 @@ class ComponentSpec:
     eclipse_mode: str | None = None
     notes: str = ""
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "modes", dict(self.modes))
+
     def power_for_mode(self, mode: str) -> float:
         """Return power draw in Watts for ``mode``, raising ValueError if undefined."""
         if mode not in self.modes:
@@ -110,6 +113,9 @@ class ActivityTemplate:
     off_sun_deg: float = 0.0
     description: str = ""
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "component_modes", dict(self.component_modes))
+
 
 @dataclass(frozen=True)
 class SpacecraftConfig:  # pylint: disable=too-many-instance-attributes
@@ -123,6 +129,10 @@ class SpacecraftConfig:  # pylint: disable=too-many-instance-attributes
     components: dict[str, ComponentSpec]
     activities: dict[str, ActivityTemplate]
     description: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "components", dict(self.components))
+        object.__setattr__(self, "activities", dict(self.activities))
 
     def validate(self) -> None:
         """Validate physical bounds and cross-references across components and activities."""
@@ -212,6 +222,11 @@ class ScheduledEvent:  # pylint: disable=too-many-instance-attributes
     component_modes: dict[str, str] = field(default_factory=dict)
     label: str = ""
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "component_modes", dict(self.component_modes))
+        if isinstance(self.orbit, list):
+            object.__setattr__(self, "orbit", list(self.orbit))
+
     @property
     def end_sec(self) -> float:
         """End offset in seconds (``start_sec + duration_sec``)."""
@@ -236,6 +251,11 @@ class ScenarioConfig:  # pylint: disable=too-many-instance-attributes
     auto_slew_duration_sec: float = 60.0
     activities: dict[str, ActivityTemplate] = field(default_factory=dict)
     events: list[ScheduledEvent] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "default_component_modes", dict(self.default_component_modes))
+        object.__setattr__(self, "activities", dict(self.activities))
+        object.__setattr__(self, "events", list(self.events))
 
     def _validate_scalar_fields(self, spacecraft: SpacecraftConfig, max_steps: int) -> tuple[float, float]:
         if self.orbit.altitude_km <= 80.0:

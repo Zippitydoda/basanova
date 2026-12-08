@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
@@ -19,7 +20,7 @@ from .state import (
 )
 
 
-def _schedule_column_config(active_sc: SpacecraftConfig) -> dict[str, object]:
+def _schedule_column_config(active_sc: SpacecraftConfig) -> dict[str, Any]:
     return {
         "orbit": st.column_config.TextColumn(
             "Orbit ('all', '1', '1,2', 'absolute')",
@@ -52,7 +53,7 @@ def _schedule_column_config(active_sc: SpacecraftConfig) -> dict[str, object]:
     }
 
 
-def _component_column_config() -> dict[str, object]:
+def _component_column_config() -> dict[str, Any]:
     return {
         "component": st.column_config.TextColumn("Component"),
         "mode": st.column_config.TextColumn("Mode"),
@@ -94,6 +95,7 @@ def render_editor_tab(
             num_rows="dynamic",
             width="stretch",
             hide_index=True,
+            column_order=("orbit", "start_min", "duration_min", "activity", "label"),
             column_config=_schedule_column_config(active_sc),
         )
         st.subheader("2. Component Power Draw Table (Watts)")
@@ -186,11 +188,14 @@ def render_compare_tab(
     all_labels = [lbl for lbl, _ in st.session_state.pinned_runs]
     sel_cols = st.columns([3, 1])
     chosen_labels = sel_cols[0].multiselect("Displayed Runs", options=all_labels, default=all_labels)
-    comp_x_mode = sel_cols[1].radio(
-        "Compare X-Axis",
-        options=["orbits", "minutes"],
-        format_func=lambda v: "Orbit Number" if v == "orbits" else "Minutes",
-        horizontal=True,
+    comp_x_mode = str(
+        sel_cols[1].radio(
+            "Compare X-Axis",
+            options=["orbits", "minutes"],
+            format_func=lambda v: "Orbit Number" if v == "orbits" else "Minutes",
+            horizontal=True,
+        )
+        or "orbits"
     )
 
     filtered_runs = [(lbl, r) for lbl, r in st.session_state.pinned_runs if lbl in chosen_labels]

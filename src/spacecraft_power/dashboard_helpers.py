@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,6 +19,15 @@ from .models import (
     SpacecraftConfig,
 )
 from .simulation import SimulationResult
+
+
+def config_cache_key(*configs: object) -> str:
+    """Return a canonical, order-independent JSON key for one or more dataclass configs."""
+    serialized = [
+        dataclasses.asdict(cfg) if dataclasses.is_dataclass(cfg) and not isinstance(cfg, type) else cfg
+        for cfg in configs
+    ]
+    return json.dumps(serialized, sort_keys=True, separators=(",", ":"))
 
 
 def apply_bus_overrides(
@@ -70,7 +80,7 @@ def apply_bus_overrides(
 def events_to_dataframe(events: list[ScheduledEvent]) -> pd.DataFrame:
     """Convert ScheduledEvent list into an editable DataFrame for st.data_editor."""
     rows = []
-    for ev in events:
+    for idx, ev in enumerate(events):
         if isinstance(ev.orbit, list):
             orbit_str = ",".join(str(x) for x in ev.orbit)
         else:
@@ -82,11 +92,12 @@ def events_to_dataframe(events: list[ScheduledEvent]) -> pd.DataFrame:
                 "duration_min": round(ev.duration_sec / 60.0, 2),
                 "activity": ev.activity,
                 "label": ev.label or ev.activity,
+                "_base_idx": idx,
             }
         )
     if not rows:
         return pd.DataFrame(
-            columns=["orbit", "start_min", "duration_min", "activity", "label"]
+            columns=["orbit", "start_min", "duration_min", "activity", "label", "_base_idx"]
         )
     return pd.DataFrame(rows)
 
@@ -100,28 +111,58 @@ def _parse_orbit_field(raw_val: Any) -> str | int | list[int]:
     if text == "absolute":
         return "absolute"
     if "," in text:
-        return [int(part.strip()) for part in text.split(",") if part.strip()]
+        parts = [part.strip() for part in text.split(",")]
+        if not parts or any(not p for p in parts):
+            raise ValueError(
+                f"Invalid orbit selector {raw_val!r}; expected comma-separated positive integers (e.g. '1,2')."
+            )
+        parsed: list[int] = []
+        for part in parts:
+            try:
+                num = int(part)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid orbit selector {raw_val!r}; '{part}' is not a positive integer."
+                ) from exc
+            if num <= 0:
+                raise ValueError(
+                    f"Invalid orbit selector {raw_val!r}; orbit numbers must be >= 1."
+                )
+            parsed.append(num)
+        return parsed
     try:
-        return int(float(text))
-    except ValueError:
-        return "all"
+        fval = float(text)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid orbit selector {raw_val!r}; expected 'all', 'absolute', a positive integer, or '1,2'."
+        ) from exc
+    if not fval.is_integer() or int(fval) <= 0:
+        raise ValueError(
+            f"Invalid orbit selector {raw_val!r}; orbit number must be a positive integer."
+        )
+    return int(fval)
 
 
 def _find_matching_base(
-    row_pos: int,
-    orbit_val: str | int | list[int],
-    act_str: str,
-    label_str: str,
+    base_idx_raw: Any,
+    has_base_idx_col: bool,
+    match_key: tuple[str | int | list[int], str, str],
     state: tuple[list[ScheduledEvent] | None, set[int]],
 ) -> ScheduledEvent | None:
     base_events, used_base = state
     if not base_events:
         return None
-    if row_pos < len(base_events) and row_pos not in used_base:
-        cand = base_events[row_pos]
-        if cand.activity == act_str:
-            used_base.add(row_pos)
-            return cand
+    orbit_val, act_str, label_str = match_key
+    if has_base_idx_col:
+        if base_idx_raw is None or pd.isna(base_idx_raw):
+            return None
+        b_idx = int(base_idx_raw)
+        if 0 <= b_idx < len(base_events) and b_idx not in used_base:
+            cand = base_events[b_idx]
+            if cand.activity == act_str:
+                used_base.add(b_idx)
+                return cand
+        return None
     for b_idx, cand in enumerate(base_events):
         if b_idx in used_base:
             continue
@@ -132,8 +173,8 @@ def _find_matching_base(
 
 
 def _row_to_scheduled_event(
-    row_pos: int,
     row: pd.Series,
+    has_base_idx_col: bool,
     state: tuple[list[ScheduledEvent] | None, set[int]],
 ) -> ScheduledEvent | None:
     act = row.get("activity")
@@ -153,7 +194,12 @@ def _row_to_scheduled_event(
         str(label_raw).strip() if label_raw is not None and not pd.isna(label_raw) else act_str
     ) or act_str
     orbit_val = _parse_orbit_field(row.get("orbit", "all"))
-    matched = _find_matching_base(row_pos, orbit_val, act_str, label, state)
+    matched = _find_matching_base(
+        row.get("_base_idx") if has_base_idx_col else None,
+        has_base_idx_col,
+        (orbit_val, act_str, label),
+        state,
+    )
 
     return ScheduledEvent(
         activity=act_str,
@@ -185,9 +231,10 @@ def dataframe_to_events(
         return []
 
     events: list[ScheduledEvent] = []
+    has_base_idx_col = "_base_idx" in df.columns
     state = (base_events, set[int]())
-    for row_pos, (_, row) in enumerate(df.iterrows()):
-        ev_item = _row_to_scheduled_event(row_pos, row, state)
+    for _, row in df.iterrows():
+        ev_item = _row_to_scheduled_event(row, has_base_idx_col, state)
         if ev_item is not None:
             events.append(ev_item)
     return events
@@ -269,19 +316,59 @@ def build_updated_scenario(
     )
 
 
+def _serialize_activity_template(act_tmpl: Any) -> dict[str, Any]:
+    act_dict: dict[str, Any] = {
+        "pointing": act_tmpl.pointing,
+        "boresight": act_tmpl.boresight,
+        "solar_fraction": act_tmpl.solar_fraction,
+    }
+    if abs(act_tmpl.off_sun_deg) > 1e-9:
+        act_dict["off_sun_deg"] = act_tmpl.off_sun_deg
+    if act_tmpl.description:
+        act_dict["description"] = act_tmpl.description
+    if act_tmpl.component_modes:
+        act_dict["component_modes"] = dict(act_tmpl.component_modes)
+    return act_dict
+
+
+def _serialize_scheduled_event(ev: ScheduledEvent) -> dict[str, Any]:
+    ev_dict: dict[str, Any] = {
+        "orbit": ev.orbit,
+        "start_min": round(ev.start_sec / 60.0, 3),
+        "duration_min": round(ev.duration_sec / 60.0, 3),
+        "activity": ev.activity,
+        "label": ev.label or ev.activity,
+    }
+    for attr in ("pointing", "boresight", "off_sun_deg", "solar_fraction"):
+        val = getattr(ev, attr)
+        if val is not None:
+            ev_dict[attr] = val
+    if ev.target_lon_deg is not None:
+        ev_dict["target_lon_deg"] = ev.target_lon_deg
+        ev_dict["target_lat_deg"] = ev.target_lat_deg
+    elif ev.target_lat_deg != 0.0:
+        ev_dict["target_lat_deg"] = ev.target_lat_deg
+    if ev.component_modes:
+        ev_dict["component_modes"] = dict(ev.component_modes)
+    return ev_dict
+
+
 def scenario_to_yaml_string(scenario_cfg: ScenarioConfig) -> str:
     """Serialize a ScenarioConfig to clean YAML so users can save custom dashboard scenarios."""
+    orbit_payload: dict[str, Any] = {
+        "altitude_km": scenario_cfg.orbit.altitude_km,
+        "inclination_deg": scenario_cfg.orbit.inclination_deg,
+        "raan_deg": scenario_cfg.orbit.raan_deg,
+        "num_orbits": scenario_cfg.orbit.num_orbits,
+        "start_at": scenario_cfg.orbit.start_at,
+        "time_step_sec": scenario_cfg.orbit.time_step_sec,
+    }
+    if scenario_cfg.orbit.start_at == "angle" or abs(scenario_cfg.orbit.initial_true_anomaly_deg) > 1e-9:
+        orbit_payload["initial_true_anomaly_deg"] = scenario_cfg.orbit.initial_true_anomaly_deg
     payload: dict[str, Any] = {
         "name": scenario_cfg.name,
         "description": scenario_cfg.description or "Custom scenario exported from interactive dashboard.",
-        "orbit": {
-            "altitude_km": scenario_cfg.orbit.altitude_km,
-            "inclination_deg": scenario_cfg.orbit.inclination_deg,
-            "raan_deg": scenario_cfg.orbit.raan_deg,
-            "num_orbits": scenario_cfg.orbit.num_orbits,
-            "start_at": scenario_cfg.orbit.start_at,
-            "time_step_sec": scenario_cfg.orbit.time_step_sec,
-        },
+        "orbit": orbit_payload,
         "initial_soc_pct": scenario_cfg.initial_soc_pct,
         "solar_mode": scenario_cfg.solar_mode,
         "normalize_solar_distance": scenario_cfg.normalize_solar_distance,
@@ -295,32 +382,11 @@ def scenario_to_yaml_string(scenario_cfg: ScenarioConfig) -> str:
         payload["auto_slew_duration_min"] = round(scenario_cfg.auto_slew_duration_sec / 60.0, 3)
     if scenario_cfg.default_component_modes:
         payload["default_component_modes"] = dict(scenario_cfg.default_component_modes)
-    serialized_events: list[dict[str, Any]] = []
-    for ev in scenario_cfg.events:
-        ev_dict: dict[str, Any] = {
-            "orbit": ev.orbit,
-            "start_min": round(ev.start_sec / 60.0, 3),
-            "duration_min": round(ev.duration_sec / 60.0, 3),
-            "activity": ev.activity,
-            "label": ev.label or ev.activity,
+    if scenario_cfg.activities:
+        payload["activities"] = {
+            name: _serialize_activity_template(tmpl) for name, tmpl in scenario_cfg.activities.items()
         }
-        if ev.pointing is not None:
-            ev_dict["pointing"] = ev.pointing
-        if ev.boresight is not None:
-            ev_dict["boresight"] = ev.boresight
-        if ev.off_sun_deg is not None:
-            ev_dict["off_sun_deg"] = ev.off_sun_deg
-        if ev.solar_fraction is not None:
-            ev_dict["solar_fraction"] = ev.solar_fraction
-        if ev.target_lon_deg is not None:
-            ev_dict["target_lon_deg"] = ev.target_lon_deg
-            ev_dict["target_lat_deg"] = ev.target_lat_deg
-        elif ev.target_lat_deg != 0.0:
-            ev_dict["target_lat_deg"] = ev.target_lat_deg
-        if ev.component_modes:
-            ev_dict["component_modes"] = dict(ev.component_modes)
-        serialized_events.append(ev_dict)
-    payload["events"] = serialized_events
+    payload["events"] = [_serialize_scheduled_event(ev) for ev in scenario_cfg.events]
     return yaml.safe_dump(payload, sort_keys=False)
 
 

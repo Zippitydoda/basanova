@@ -127,6 +127,16 @@ def _pointing_signature(
 
 
 @dataclass(frozen=True)
+class SlewContext:
+    """Activity templates and default modes required to synthesize transition slews."""
+
+    activities: dict[str, ActivityTemplate]
+    default_act: ActivityTemplate
+    base_modes: dict[str, str]
+    base_explicit: set[str]
+
+
+@dataclass(frozen=True)
 class _SlewTemplateContext:
     slew_tmpl: ActivityTemplate
     base_modes: dict[str, str]
@@ -182,8 +192,7 @@ def _gap_slews(
     next_off = next_ev is not None and next_ev.pointing != "slew" and next_sig != ctx.default_sig
 
     slews: list[ResolvedEvent] = []
-    if prev_off and next_off:
-        assert next_ev is not None
+    if prev_off and next_off and next_ev is not None:
         if (gap_b - gap_a) <= 2.0 * slew_duration_sec:
             if prev_sig != next_sig:
                 slews.append(
@@ -202,8 +211,7 @@ def _gap_slews(
         slews.append(
             _make_slew_event(ctx, gap_a, min(gap_b, gap_a + slew_duration_sec), label="Auto slew to sun")
         )
-    elif next_off and not (prev_ev is not None and prev_ev.pointing == "slew"):
-        assert next_ev is not None
+    elif next_off and next_ev is not None and not (prev_ev is not None and prev_ev.pointing == "slew"):
         slews.append(
             _make_slew_event(
                 ctx, max(gap_a, gap_b - slew_duration_sec), gap_b, label=f"Auto slew to {next_ev.label}"
@@ -214,7 +222,7 @@ def _gap_slews(
 
 def insert_auto_slews(
     resolved: list[ResolvedEvent],
-    context: tuple[dict[str, ActivityTemplate], ActivityTemplate, dict[str, str], set[str]],
+    context: SlewContext,
     total_duration_sec: float,
     slew_duration_sec: float,
 ) -> list[ResolvedEvent]:
@@ -222,12 +230,11 @@ def insert_auto_slews(
     if not resolved:
         return resolved
 
-    activities, default_act, base_modes, base_explicit = context
     ctx = _SlewTemplateContext(
-        slew_tmpl=_resolve_slew_template(activities),
-        base_modes=base_modes,
-        base_explicit=base_explicit,
-        default_sig=_pointing_signature(default_act.pointing, default_act.boresight, None),
+        slew_tmpl=_resolve_slew_template(context.activities),
+        base_modes=context.base_modes,
+        base_explicit=context.base_explicit,
+        default_sig=_pointing_signature(context.default_act.pointing, context.default_act.boresight, None),
     )
     auto_slews: list[ResolvedEvent] = []
     for idx in range(len(resolved) + 1):
@@ -370,7 +377,12 @@ def expand_events(
     if scenario_cfg.auto_slew:
         resolved = insert_auto_slews(
             resolved,
-            (activities, default_act, base_modes, base_explicit),
+            SlewContext(
+                activities=activities,
+                default_act=default_act,
+                base_modes=base_modes,
+                base_explicit=base_explicit,
+            ),
             params.total_duration_sec,
             scenario_cfg.auto_slew_duration_sec,
         )

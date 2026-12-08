@@ -204,18 +204,25 @@ def _is_power_positive(
     return bool(net_gen_minus_load >= -0.05 and steady_state_ok)
 
 
+@dataclass(frozen=True)
+class _SummaryArrays:
+    shadow_factor: np.ndarray
+    solar_power_w: np.ndarray
+    total_load_w: np.ndarray
+    battery_soc_pct: np.ndarray
+
+
 def _summarize_simulation(
     meta: _SummaryInputs,
     time_sec: np.ndarray,
-    arrays: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+    arrays: _SummaryArrays,
 ) -> SimulationSummary:
-    shadow_factor, solar_power_w, total_load_w, battery_soc_pct = arrays
     energy_gen_wh, energy_load_wh, sun_frac, avg_solar_w, avg_load_w = _integrate_energies(
-        time_sec, shadow_factor, solar_power_w, total_load_w
+        time_sec, arrays.shadow_factor, arrays.solar_power_w, arrays.total_load_w
     )
-    min_idx = int(np.argmin(battery_soc_pct))
-    max_soc_val = float(np.max(battery_soc_pct))
-    breach_indices = np.where(battery_soc_pct < meta.spacecraft_cfg.battery.min_soc_pct - 1e-6)[0]
+    min_idx = int(np.argmin(arrays.battery_soc_pct))
+    max_soc_val = float(np.max(arrays.battery_soc_pct))
+    breach_indices = np.where(arrays.battery_soc_pct < meta.spacecraft_cfg.battery.min_soc_pct - 1e-6)[0]
 
     return SimulationSummary(
         spacecraft_name=meta.spacecraft_cfg.name,
@@ -227,27 +234,45 @@ def _summarize_simulation(
         sunlight_fraction=sun_frac,
         eclipse_duration_min_per_orbit=(1.0 - sun_frac) * (meta.period_sec / 60.0),
         initial_soc_pct=meta.init_soc,
-        final_soc_pct=float(battery_soc_pct[-1]),
-        net_soc_change_pct=float(battery_soc_pct[-1]) - meta.init_soc,
-        min_soc_pct=float(battery_soc_pct[min_idx]),
+        final_soc_pct=float(arrays.battery_soc_pct[-1]),
+        net_soc_change_pct=float(arrays.battery_soc_pct[-1]) - meta.init_soc,
+        min_soc_pct=float(arrays.battery_soc_pct[min_idx]),
         min_soc_time_min=float(time_sec[min_idx] / 60.0),
         max_soc_pct=max_soc_val,
         min_soc_limit_pct=meta.spacecraft_cfg.battery.min_soc_pct,
         limit_broken=bool(len(breach_indices) > 0),
         first_breach_time_min=float(time_sec[int(breach_indices[0])] / 60.0) if len(breach_indices) > 0 else None,
-        depleted_zero=bool(np.any(battery_soc_pct <= 1e-4)),
+        depleted_zero=bool(np.any(arrays.battery_soc_pct <= 1e-4)),
         total_energy_generated_wh=energy_gen_wh,
         total_energy_consumed_wh=energy_load_wh,
         net_energy_generated_minus_load_wh=energy_gen_wh - energy_load_wh,
-        peak_solar_power_w=float(np.max(solar_power_w)),
+        peak_solar_power_w=float(np.max(arrays.solar_power_w)),
         avg_solar_power_w=avg_solar_w,
-        peak_load_power_w=float(np.max(total_load_w)),
+        peak_load_power_w=float(np.max(arrays.total_load_w)),
         avg_load_power_w=avg_load_w,
         power_positive=_is_power_positive(
-            meta, time_sec, battery_soc_pct, energy_gen_wh - energy_load_wh, max_soc_val
+            meta, time_sec, arrays.battery_soc_pct, energy_gen_wh - energy_load_wh, max_soc_val
         ),
         healthy=len(breach_indices) == 0,
     )
+
+
+@dataclass(frozen=True)
+class _OrbitalBodies:
+    sc_obj: spacecraft.Spacecraft
+    grav_factory: Any
+    earth: Any
+    earth_msg: Any
+    sun_msg: Any
+    eclipse_obj: Any
+
+
+@dataclass(frozen=True)
+class _PowerSubsystem:
+    component_sinks: dict[str, simplePowerSink.SimplePowerSink]
+    battery: simpleBattery.SimpleBattery
+    solar_panel: simpleSolarPanel.SimpleSolarPanel
+    controller: MissionActivityController
 
 
 @dataclass(frozen=True)
@@ -272,7 +297,7 @@ def _setup_spacecraft_and_bodies(
     spacecraft_cfg: SpacecraftConfig,
     mu: float,
     params: OrbitFrameParams,
-) -> tuple[spacecraft.Spacecraft, Any, Any, Any, Any, Any]:
+) -> _OrbitalBodies:
     sc_obj = spacecraft.Spacecraft()
     sc_obj.ModelTag = spacecraft_cfg.name
     sc_obj.hub.mHub = spacecraft_cfg.mass_kg
@@ -309,19 +334,20 @@ def _setup_spacecraft_and_bodies(
     eclipse_obj.addPlanetToModel(earth_msg)
     eclipse_obj.addSpacecraftToModel(sc_obj.scStateOutMsg)
 
-    return sc_obj, grav_factory, earth, earth_msg, sun_msg, eclipse_obj
+    return _OrbitalBodies(
+        sc_obj=sc_obj,
+        grav_factory=grav_factory,
+        earth=earth,
+        earth_msg=earth_msg,
+        sun_msg=sun_msg,
+        eclipse_obj=eclipse_obj,
+    )
 
 
 def _build_power_subsystem(
     ctx: _SceneContext,
-    dynamics: tuple[spacecraft.Spacecraft, Any, Any],
-) -> tuple[
-    dict[str, simplePowerSink.SimplePowerSink],
-    simpleBattery.SimpleBattery,
-    simpleSolarPanel.SimpleSolarPanel,
-    MissionActivityController,
-]:
-    sc_obj, sun_msg, eclipse_obj = dynamics
+    bodies: _OrbitalBodies,
+) -> _PowerSubsystem:
     component_sinks: dict[str, simplePowerSink.SimplePowerSink] = {}
     for comp_name, comp_spec in ctx.spacecraft_cfg.components.items():
         sink = simplePowerSink.SimplePowerSink()
@@ -341,11 +367,11 @@ def _build_power_subsystem(
             solar_mode=ctx.params.solar_mode,
             resolved_events=ctx.resolved_events,
             sun_hat_N=ctx.params.sun_hat_N,
-            initial_r_BN_N=np.asarray(sc_obj.hub.r_CN_NInit, dtype=float),
+            initial_r_BN_N=np.asarray(bodies.sc_obj.hub.r_CN_NInit, dtype=float),
         ),
         ControllerMessages(
-            sc_state_msg=sc_obj.scStateOutMsg,
-            eclipse_msg=eclipse_obj.eclipseOutMsgs[0],
+            sc_state_msg=bodies.sc_obj.scStateOutMsg,
+            eclipse_msg=bodies.eclipse_obj.eclipseOutMsgs[0],
             component_sinks=component_sinks,
             battery_msg=battery.batPowerOutMsg,
         ),
@@ -357,27 +383,32 @@ def _build_power_subsystem(
     area = ctx.spacecraft_cfg.solar_array.max_power_w / (astroConstants.SOLAR_FLUX_EARTH * eff)
     solar_panel.setPanelParameters(list(ctx.spacecraft_cfg.solar_array.panel_normal_B), area, eff)
     solar_panel.stateInMsg.subscribeTo(controller.att_state_out_msg)
-    solar_panel.sunInMsg.subscribeTo(sun_msg)
-    solar_panel.sunEclipseInMsg.subscribeTo(eclipse_obj.eclipseOutMsgs[0])
+    solar_panel.sunInMsg.subscribeTo(bodies.sun_msg)
+    solar_panel.sunEclipseInMsg.subscribeTo(bodies.eclipse_obj.eclipseOutMsgs[0])
 
     battery.addPowerNodeToModel(solar_panel.nodePowerOutMsg)
     for sink in component_sinks.values():
         battery.addPowerNodeToModel(sink.nodePowerOutMsg)
 
-    return component_sinks, battery, solar_panel, controller
+    return _PowerSubsystem(
+        component_sinks=component_sinks,
+        battery=battery,
+        solar_panel=solar_panel,
+        controller=controller,
+    )
 
 
 def _attach_recorders(
     sc_sim: SimulationBaseClass.SimBaseClass,
-    models: tuple[Any, Any, Any, Any, dict[str, simplePowerSink.SimplePowerSink]],
+    bodies: _OrbitalBodies,
+    power: _PowerSubsystem,
 ) -> dict[str, Any]:
-    sc_obj, eclipse_obj, solar_panel, battery, component_sinks = models
     recorders: dict[str, Any] = {
-        "sc_rec": sc_obj.scStateOutMsg.recorder(),
-        "ecl_rec": eclipse_obj.eclipseOutMsgs[0].recorder(),
-        "pan_rec": solar_panel.nodePowerOutMsg.recorder(),
-        "bat_rec": battery.batPowerOutMsg.recorder(),
-        "sink_recs": {name: sink.nodePowerOutMsg.recorder() for name, sink in component_sinks.items()},
+        "sc_rec": bodies.sc_obj.scStateOutMsg.recorder(),
+        "ecl_rec": bodies.eclipse_obj.eclipseOutMsgs[0].recorder(),
+        "pan_rec": power.solar_panel.nodePowerOutMsg.recorder(),
+        "bat_rec": power.battery.batPowerOutMsg.recorder(),
+        "sink_recs": {name: sink.nodePowerOutMsg.recorder() for name, sink in power.component_sinks.items()},
     }
     for key in ("sc_rec", "ecl_rec", "pan_rec", "bat_rec"):
         sc_sim.AddModelToTask("epsSimTask", recorders[key], ModelPriority=10)
@@ -388,17 +419,16 @@ def _attach_recorders(
 
 def _wire_vizard(
     sc_sim: SimulationBaseClass.SimBaseClass,
-    bodies: tuple[Any, ...],
+    bodies: _OrbitalBodies,
     controller: MissionActivityController,
     vizard_save_path: str | Path | None,
 ) -> Any:
     if vizard_save_path is None or not vizSupport.vizFound:
         return None
-    sc_obj, _, earth, earth_msg, _, _ = bodies
     viz_out = Path(vizard_save_path).resolve()
     viz_out.parent.mkdir(parents=True, exist_ok=True)
-    earth.planetBodyInMsg.subscribeTo(earth_msg)
-    viz = vizSupport.enableUnityVisualization(sc_sim, "epsSimTask", sc_obj, saveFile=str(viz_out))
+    bodies.earth.planetBodyInMsg.subscribeTo(bodies.earth_msg)
+    viz = vizSupport.enableUnityVisualization(sc_sim, "epsSimTask", bodies.sc_obj, saveFile=str(viz_out))
     if viz is not None:
         viz.scData[0].scStateInMsg.subscribeTo(controller.viz_state_out_msg)
     return viz
@@ -411,27 +441,25 @@ def _build_basilisk_scene(ctx: _SceneContext, vizard_save_path: str | Path | Non
     dyn_process.addTask(dyn_task)
 
     bodies = _setup_spacecraft_and_bodies(ctx.spacecraft_cfg, ctx.mu, ctx.params)
-    component_sinks, battery, solar_panel, controller = _build_power_subsystem(
-        ctx, (bodies[0], bodies[4], bodies[5])
-    )
+    power = _build_power_subsystem(ctx, bodies)
 
     # All sinks share priority 70 (> battery 40) so >30 sinks never push priority negative
-    sc_sim.AddModelToTask("epsSimTask", bodies[0], ModelPriority=100)
-    sc_sim.AddModelToTask("epsSimTask", bodies[5], ModelPriority=90)
-    sc_sim.AddModelToTask("epsSimTask", controller, ModelPriority=80)
-    sc_sim.AddModelToTask("epsSimTask", solar_panel, ModelPriority=70)
-    for sink in component_sinks.values():
+    sc_sim.AddModelToTask("epsSimTask", bodies.sc_obj, ModelPriority=100)
+    sc_sim.AddModelToTask("epsSimTask", bodies.eclipse_obj, ModelPriority=90)
+    sc_sim.AddModelToTask("epsSimTask", power.controller, ModelPriority=80)
+    sc_sim.AddModelToTask("epsSimTask", power.solar_panel, ModelPriority=70)
+    for sink in power.component_sinks.values():
         sc_sim.AddModelToTask("epsSimTask", sink, ModelPriority=70)
-    sc_sim.AddModelToTask("epsSimTask", battery, ModelPriority=40)
+    sc_sim.AddModelToTask("epsSimTask", power.battery, ModelPriority=40)
 
-    recorders = _attach_recorders(sc_sim, (bodies[0], bodies[5], solar_panel, battery, component_sinks))
-    viz = _wire_vizard(sc_sim, bodies, controller, vizard_save_path)
+    recorders = _attach_recorders(sc_sim, bodies, power)
+    viz = _wire_vizard(sc_sim, bodies, power.controller, vizard_save_path)
 
     return _SceneHandles(
         sc_sim=sc_sim,
-        controller=controller,
+        controller=power.controller,
         recorders=recorders,
-        keepalive=(dyn_process, dyn_task, bodies, component_sinks, battery, solar_panel, viz),
+        keepalive=(dyn_process, dyn_task, bodies, power, viz),
     )
 
 
@@ -482,7 +510,7 @@ def _extract_telemetry(ctx: _SceneContext, scene: _SceneHandles) -> SimulationRe
         summary=_summarize_simulation(
             _SummaryInputs(ctx.spacecraft_cfg, ctx.eff_scenario, ctx.params.period_sec, ctx.init_soc),
             time_sec,
-            (shadow_factor, solar_power_w, total_load_w, battery_soc_pct),
+            _SummaryArrays(shadow_factor, solar_power_w, total_load_w, battery_soc_pct),
         ),
     )
 

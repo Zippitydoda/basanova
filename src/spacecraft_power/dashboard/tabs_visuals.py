@@ -7,7 +7,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from ..dashboard_helpers import component_energy_breakdown_df
+from ..dashboard_helpers import component_energy_breakdown_df, config_cache_key
 from ..models import ScenarioConfig, SpacecraftConfig
 from ..plotly_charts import build_telemetry_figure
 from ..simulation import SimulationResult, run_simulation
@@ -22,7 +22,7 @@ def render_viz_tab(
     cfg: SidebarConfig,
 ) -> None:
     """Render the isolated HTML 3D/2D visualizer and standalone HTML/Vizard download controls."""
-    sim_key = repr((active_sc, active_scen))
+    sim_key = config_cache_key(active_sc, active_scen)
     # Invalidate stale export blobs whenever the simulation configuration changes
     if st.session_state.get("viz_html_key") != sim_key:
         st.session_state.pop("viz_html_bytes", None)
@@ -70,13 +70,16 @@ def render_viz_tab(
 def render_telemetry_tab(result: SimulationResult, cfg: SidebarConfig) -> None:
     """Render the interactive 4-panel telemetry figure, CSV export, and component breakdown."""
     ctrl_cols = st.columns([3, 1])
-    x_mode = ctrl_cols[0].radio(
-        "Horizontal Axis",
-        options=["minutes", "orbits"],
-        format_func=lambda v: (
-            "Mission Elapsed Time (minutes)" if v == "minutes" else "Orbit Number"
-        ),
-        horizontal=True,
+    x_mode = str(
+        ctrl_cols[0].radio(
+            "Horizontal Axis",
+            options=["minutes", "orbits"],
+            format_func=lambda v: (
+                "Mission Elapsed Time (minutes)" if v == "minutes" else "Orbit Number"
+            ),
+            horizontal=True,
+        )
+        or "minutes"
     )
     ctrl_cols[1].download_button(
         "Download Telemetry CSV",

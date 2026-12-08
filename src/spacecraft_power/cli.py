@@ -150,12 +150,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--halt-on-breach",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=None,
         help="Shut down all bus loads and disconnect solar array once battery drops below survival limit",
     )
     parser.add_argument(
         "--auto-slew",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=None,
         help="Automatically insert transition slews between pointing changes in free schedule gaps",
     )
     parser.add_argument(
@@ -213,8 +215,8 @@ def _run_scenarios(sc_cfg: SpacecraftConfig, args: argparse.Namespace) -> None:
             solar_mode=args.solar_mode,
             initial_soc_pct=args.initial_soc,
             num_orbits=args.orbits,
-            halt_on_breach=True if args.halt_on_breach else None,
-            auto_slew=True if args.auto_slew else None,
+            halt_on_breach=args.halt_on_breach,
+            auto_slew=args.auto_slew,
             vizard_save_path=args.vizard_bin if single else None,
         )
         results.append(res)
@@ -244,11 +246,7 @@ def _run_scenarios(sc_cfg: SpacecraftConfig, args: argparse.Namespace) -> None:
         print(f"Saved multi-scenario comparison plot: {comp_path}")
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Execute the spacecraft-power CLI command and return process exit status."""
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
+def _execute_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     sc_path = args.spacecraft if args.spacecraft is not None else default_spacecraft_path()
     sc_cfg = load_spacecraft(sc_path)
 
@@ -284,8 +282,22 @@ def main(argv: list[str] | None = None) -> int:
     if not args.scenario:
         parser.error("Please provide --scenario <file.yaml> (or --verify / --capacity-sweep).")
 
+    if len(args.scenario) > 1 and any((args.csv, args.viz_html, args.vizard_bin)):
+        parser.error("--csv, --viz-html, and --vizard-bin are only supported with a single --scenario.")
+
     _run_scenarios(sc_cfg, args)
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Execute the spacecraft-power CLI command and return process exit status."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return _execute_cli(parser, args)
+    except (FileNotFoundError, ValueError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
