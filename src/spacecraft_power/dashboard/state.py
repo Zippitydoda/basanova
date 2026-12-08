@@ -6,13 +6,17 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
+from plotly.offline import get_plotlyjs
 
 from ..capacity import CapacitySweepConfig, CapacitySweepResult, run_pass_capacity_sweep
 from ..dashboard_helpers import (
     ScenarioUpdate,
     apply_bus_overrides,
     build_updated_scenario,
+    component_energy_breakdown_df,
     components_to_dataframe,
     config_cache_key,
     dataframe_to_component_overrides,
@@ -21,6 +25,11 @@ from ..dashboard_helpers import (
 )
 from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig, load_scenario, load_spacecraft
 from ..paths import scenarios_dir
+from ..plotly_charts import (
+    build_capacity_sweep_figure,
+    build_comparison_figure,
+    build_telemetry_figure,
+)
 from ..simulation import SimulationResult, run_simulation
 from ..verification import HandCalcBenchmark, verify_constant_load_single_orbit
 from ..visualizer import build_realtime_visualizer_html
@@ -105,6 +114,21 @@ class OrbitSummaryInfo:
     ecl_min: float
 
 
+@st.cache_resource(show_spinner=False)
+def ensure_static_plotlyjs() -> str | None:
+    """Materialize plotly.min.js once under static/ so live iframes reuse a browser-cached bundle."""
+    repo_root = Path(__file__).resolve().parents[3]
+    base_dir = repo_root if (repo_root / "app.py").exists() else Path.cwd()
+    target = base_dir / "static" / "plotly.min.js"
+    try:
+        if not target.exists() or target.stat().st_size == 0:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(get_plotlyjs(), encoding="utf-8")
+    except OSError:
+        return None
+    return "/app/static/plotly.min.js"
+
+
 @st.cache_data(show_spinner=False, max_entries=16)
 def cached_load_spacecraft(path_str: str) -> SpacecraftConfig:
     """Load and cache SpacecraftConfig by filesystem path."""
@@ -119,7 +143,7 @@ def cached_load_scenario(path_str: str) -> ScenarioConfig:
 
 @st.cache_data(
     show_spinner="Running Basilisk power simulation...",
-    max_entries=16,
+    max_entries=64,
     hash_funcs={SpacecraftConfig: config_cache_key, ScenarioConfig: config_cache_key},
 )
 def cached_run_simulation(
@@ -156,11 +180,63 @@ def cached_pass_capacity_sweep(
     return run_pass_capacity_sweep(spacecraft_cfg, sweep_cfg)
 
 
-@st.cache_data(show_spinner="Building 3D orbit visualizer...", max_entries=4)
-def cached_realtime_viz_html(_result: SimulationResult, sim_key: str) -> str:  # pylint: disable=unused-argument
-    """Build and cache standalone real-time HTML keyed by serialized config ``sim_key``."""
-    # `sim_key` is hashed by @st.cache_data while `_result` is excluded via leading underscore.
-    return build_realtime_visualizer_html(_result, include_plotlyjs=True)
+@st.cache_data(show_spinner="Building 3D orbit visualizer...", max_entries=24)
+def cached_realtime_viz_html(
+    _result: SimulationResult,
+    sim_key: str,  # pylint: disable=unused-argument
+    *,
+    plotly_script_src: str | None = None,
+) -> str:
+    """Build and cache real-time visualizer HTML keyed by serialized config ``sim_key``."""
+    return build_realtime_visualizer_html(
+        _result,
+        include_plotlyjs=plotly_script_src is None,
+        plotly_script_src=plotly_script_src,
+    )
+
+
+def build_standalone_viz_html_bytes(result: SimulationResult) -> bytes:
+    """Build a self-contained offline 3D visualizer HTML payload with embedded Plotly.js."""
+    return build_realtime_visualizer_html(result, include_plotlyjs=True).encode("utf-8")
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def cached_telemetry_figure(
+    _result: SimulationResult,
+    sim_key: str,  # pylint: disable=unused-argument
+    x_mode: str,
+) -> go.Figure:
+    """Build and cache the 4-panel telemetry Plotly figure keyed by simulation config and X-axis mode."""
+    return build_telemetry_figure(_result, x_mode=x_mode)
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def cached_component_breakdown(
+    _result: SimulationResult,
+    sim_key: str,  # pylint: disable=unused-argument
+) -> pd.DataFrame:
+    """Compute and cache per-component energy breakdown keyed by simulation config."""
+    return component_energy_breakdown_df(_result)
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def cached_comparison_figure(
+    _named_runs: list[tuple[str, SimulationResult]],
+    comp_key: str,  # pylint: disable=unused-argument
+    x_mode: str,
+) -> go.Figure:
+    """Build and cache the multi-run comparison figure keyed by selected runs and X-axis mode."""
+    return build_comparison_figure(_named_runs, x_mode=x_mode)
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def cached_capacity_sweep_figure(
+    _sweep: CapacitySweepResult,
+    sweep_key: str,  # pylint: disable=unused-argument
+    min_soc_limit_pct: float,
+) -> go.Figure:
+    """Build and cache the pass-capacity sweep chart keyed by sweep parameters."""
+    return build_capacity_sweep_figure(_sweep, min_soc_limit_pct=min_soc_limit_pct)
 
 
 def generate_vizard_binary_bytes(
@@ -231,6 +307,7 @@ def load_preset_into_state(preset_key: str, path: Path, base_sc: SpacecraftConfi
 def init_session_state(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> None:
     """Initialize required Streamlit session_state entries on first render."""
     st.session_state.setdefault("pinned_runs", [])  # list[tuple[str, SimulationResult]]
+    st.session_state.setdefault("auto_update_sim", True)
     if "active_preset" not in st.session_state:
         first_key = next(iter(presets.keys()))
         load_preset_into_state(first_key, presets[first_key], base_sc)

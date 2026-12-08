@@ -6,7 +6,7 @@ import streamlit as st
 
 from ..models import ScenarioConfig
 from ..paths import default_spacecraft_path
-from ..simulation import SimulationResult, compute_orbit_parameters
+from ..simulation import SimulationResult
 from .sidebar import render_sidebar
 from .state import (
     MAX_PINNED_RUNS,
@@ -196,12 +196,7 @@ def run_dashboard() -> None:
         active_sc, active_scen, result = build_active_simulation(base_sc, cfg)
         _render_kpis(result, active_scen)
 
-    _, _, _, period_sec, _ = compute_orbit_parameters(
-        cfg.orbit.altitude_km,
-        inclination_deg=cfg.orbit.inclination_deg,
-        raan_deg=cfg.orbit.raan_deg,
-    )
-    period_min = period_sec / 60.0
+    period_min = result.orbital_period_sec / 60.0
     orbit_info = OrbitSummaryInfo(
         period_min=period_min,
         sun_min=result.summary.sunlight_fraction * period_min,

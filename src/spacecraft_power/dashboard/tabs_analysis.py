@@ -12,9 +12,14 @@ from ..capacity import (
 )
 from ..dashboard_helpers import apply_bus_overrides, config_cache_key
 from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig
-from ..plotly_charts import build_capacity_sweep_figure, build_telemetry_figure
 from ..verification import verification_summary_rows
-from .state import SidebarConfig, cached_pass_capacity_sweep, cached_verify
+from .state import (
+    SidebarConfig,
+    cached_capacity_sweep_figure,
+    cached_pass_capacity_sweep,
+    cached_telemetry_figure,
+    cached_verify,
+)
 
 
 @st.fragment
@@ -169,7 +174,7 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
         ),
     )
     st.plotly_chart(
-        build_capacity_sweep_figure(sweep, min_soc_limit_pct=active_sc.battery.min_soc_pct),
+        cached_capacity_sweep_figure(sweep, cap_key, active_sc.battery.min_soc_pct),
         key="capacity_sweep_chart",
         alt=(
             f"Minimum and final battery SoC versus passes per orbit; "
@@ -281,7 +286,7 @@ def render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
             ),
         )
         st.plotly_chart(
-            build_telemetry_figure(bench_res, x_mode="minutes"),
+            cached_telemetry_figure(bench_res, config_cache_key(verify_sc, verify_scen), "minutes"),
             key="verify_chart",
             alt=(
                 f"Single-orbit verification telemetry at {test_load_w:.0f} W constant load; "

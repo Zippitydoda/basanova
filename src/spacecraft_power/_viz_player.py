@@ -121,6 +121,7 @@ def build_realtime_visualizer_html(
     *,
     max_points: int = 1200,
     include_plotlyjs: bool = True,
+    plotly_script_src: str | None = None,
 ) -> str:
     """Build a self-contained HTML/JS real-time player using Plotly.restyle + requestAnimationFrame."""
     req_km = REQ_EARTH_KM
@@ -174,10 +175,17 @@ def build_realtime_visualizer_html(
         "dyn2d": dyn2d_indices,
     }
 
+    if plotly_script_src:
+        script_tag = f'<script src="{html.escape(plotly_script_src, quote=True)}"></script>'
+    elif include_plotlyjs:
+        script_tag = f"<script>{_get_plotlyjs_bundle()}</script>"
+    else:
+        script_tag = ""
+
     return render_realtime_html(
         RealtimeHtmlContext(
             escaped_title=html.escape(result.spacecraft.name),
-            plotly_script_tag=f"<script>{_get_plotlyjs_bundle()}</script>" if include_plotlyjs else "",
+            plotly_script_tag=script_tag,
             fig3d_json=_safe_json_for_script(fig_3d.to_plotly_json()),
             fig2d_json=_safe_json_for_script(fig_2d.to_plotly_json()),
             frames_json=_safe_json_for_script(_build_realtime_frames_payload(result, indices, vec_len_km, req_km)),

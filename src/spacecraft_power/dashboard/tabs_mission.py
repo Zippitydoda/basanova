@@ -7,14 +7,14 @@ from typing import Any
 
 import streamlit as st
 
-from ..dashboard_helpers import comparison_summary_df, scenario_to_yaml_string
+from ..dashboard_helpers import comparison_summary_df, config_cache_key, scenario_to_yaml_string
 from ..models import ScenarioConfig, SpacecraftConfig
-from ..plotly_charts import build_comparison_figure
 from ..simulation import find_missing_slew_warnings
 from .state import (
     MAX_PINNED_RUNS,
     OrbitSummaryInfo,
     SidebarConfig,
+    cached_comparison_figure,
     cached_load_scenario,
     cached_run_simulation,
 )
@@ -238,6 +238,9 @@ def _render_compare_results() -> None:
 
     filtered_runs = [(lbl, r) for lbl, r in st.session_state.pinned_runs if lbl in chosen_labels]
     if filtered_runs:
+        comp_key = "|".join(
+            f"{lbl}:{config_cache_key(r.spacecraft, r.scenario)}" for lbl, r in filtered_runs
+        )
         st.dataframe(
             comparison_summary_df(filtered_runs),
             hide_index=True,
@@ -245,7 +248,7 @@ def _render_compare_results() -> None:
             alt=f"Side-by-side power and SoC summary across {len(filtered_runs)} pinned runs",
         )
         st.plotly_chart(
-            build_comparison_figure(filtered_runs, x_mode=comp_x_mode),
+            cached_comparison_figure(filtered_runs, comp_key, comp_x_mode),
             key="compare_chart",
             alt=f"Overlaid battery SoC and solar generation comparison across {len(filtered_runs)} pinned runs",
         )

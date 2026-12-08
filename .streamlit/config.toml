@@ -1,6 +1,9 @@
 [browser]
 gatherUsageStats = false
 
+[server]
+enableStaticServing = true
+
 # Dense dual-mode dashboard theme (compact padding + light/dark toggle)
 [theme]
 showWidgetBorder = true

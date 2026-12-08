@@ -84,6 +84,14 @@ def test_deferred_export_generators_and_slider_reactivity(project_root: Path) ->
     assert not at.exception
     assert at.session_state["max_solar_w"] == 300.0
 
+    # Batch mode: turn off auto-update, change slider (on_change="ignore"), and apply via button
+    at.toggle(key="auto_update_sim").set_value(False).run()
+    assert not at.exception
+    at.slider(key="battery_wh").set_value(750.0)
+    at.button(key="apply_sidebar_btn").click().run()
+    assert not at.exception
+    assert at.session_state["battery_wh"] == 750.0
+
 
 def test_dynamic_tabs_render_telemetry_editor_capacity_and_verify(project_root: Path) -> None:
     """Verify every dynamic tab renders cleanly on demand without exceptions."""

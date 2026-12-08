@@ -3,14 +3,35 @@
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 import numpy as np
 from Basilisk.utilities import RigidBodyKinematics as rbk
+
+_AXIS_Z = np.array([0.0, 0.0, 1.0], dtype=float)
+_AXIS_Y = np.array([0.0, 1.0, 0.0], dtype=float)
+_AXIS_X = np.array([1.0, 0.0, 0.0], dtype=float)
+
+
+def _cross3(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    ax, ay, az = float(a[0]), float(a[1]), float(a[2])
+    bx, by, bz = float(b[0]), float(b[1]), float(b[2])
+    return np.array(
+        (ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx),
+        dtype=float,
+    )
 
 
 def normalize(vec: np.ndarray | list[float] | tuple[float, ...]) -> np.ndarray:
     """Return unit vector along ``vec``, raising ValueError on near-zero inputs."""
     arr = np.asarray(vec, dtype=float)
+    if arr.ndim == 1 and arr.shape[0] == 3:
+        x, y, z = float(arr[0]), float(arr[1]), float(arr[2])
+        nrm = math.sqrt(x * x + y * y + z * z)
+        if nrm < 1e-12:
+            raise ValueError("Cannot normalize near-zero vector")
+        inv = 1.0 / nrm
+        return np.array((x * inv, y * inv, z * inv), dtype=float)
     nrm = float(np.linalg.norm(arr))
     if nrm < 1e-12:
         raise ValueError("Cannot normalize near-zero vector")
@@ -19,21 +40,26 @@ def normalize(vec: np.ndarray | list[float] | tuple[float, ...]) -> np.ndarray:
 
 def fallback_orthogonal(u: np.ndarray) -> np.ndarray:
     """Return a deterministic unit vector not collinear with unit vector u."""
-    candidates = [
-        np.array([0.0, 0.0, 1.0]),
-        np.array([0.0, 1.0, 0.0]),
-        np.array([1.0, 0.0, 0.0]),
-    ]
-    for cand in candidates:
-        if abs(float(np.dot(u, cand))) < 0.9:
-            return cand
-    return np.array([0.0, 1.0, 0.0])
+    if abs(float(u[2])) < 0.9:
+        return _AXIS_Z.copy()
+    if abs(float(u[1])) < 0.9:
+        return _AXIS_Y.copy()
+    if abs(float(u[0])) < 0.9:
+        return _AXIS_X.copy()
+    return _AXIS_Y.copy()
 
 
 def _frame_basis(e1: np.ndarray, cross_vec: np.ndarray) -> np.ndarray:
     e3 = normalize(cross_vec)
-    e2 = normalize(np.cross(e3, e1))
-    return np.column_stack((e1, e2, e3))
+    e2 = normalize(_cross3(e3, e1))
+    return np.array(
+        (
+            (float(e1[0]), float(e2[0]), float(e3[0])),
+            (float(e1[1]), float(e2[1]), float(e3[1])),
+            (float(e1[2]), float(e2[2]), float(e3[2])),
+        ),
+        dtype=float,
+    )
 
 
 def triad_dcm_BN(
@@ -50,15 +76,37 @@ def triad_dcm_BN(
     e1_B = normalize(primary_B)
     e1_N = normalize(primary_N)
 
-    cross_B = np.cross(e1_B, normalize(secondary_B))
-    cross_N = np.cross(e1_N, normalize(secondary_N))
+    cross_B = _cross3(e1_B, normalize(secondary_B))
+    cross_N = _cross3(e1_N, normalize(secondary_N))
 
-    if np.linalg.norm(cross_B) < 1e-7 or np.linalg.norm(cross_N) < 1e-7:
+    norm_B = math.sqrt(float(cross_B[0]) ** 2 + float(cross_B[1]) ** 2 + float(cross_B[2]) ** 2)
+    norm_N = math.sqrt(float(cross_N[0]) ** 2 + float(cross_N[1]) ** 2 + float(cross_N[2]) ** 2)
+    if norm_B < 1e-7 or norm_N < 1e-7:
         # Secondary vector is collinear with primary in either frame; use deterministic roll reference
-        cross_B = np.cross(e1_B, fallback_orthogonal(e1_B))
-        cross_N = np.cross(e1_N, fallback_orthogonal(e1_N))
+        cross_B = _cross3(e1_B, fallback_orthogonal(e1_B))
+        cross_N = _cross3(e1_N, fallback_orthogonal(e1_N))
 
     return _frame_basis(e1_B, cross_B) @ _frame_basis(e1_N, cross_N).T
+
+
+@lru_cache(maxsize=64)
+def _off_sun_dcm_cached(
+    panel_key: tuple[float, float, float],
+    sun_key: tuple[float, float, float],
+    tilt_rad: float,
+) -> np.ndarray:
+    panel_B = np.array(panel_key, dtype=float)
+    s_N = normalize(np.array(sun_key, dtype=float))
+    raw_perp = _cross3(_AXIS_Z, s_N)
+    raw_norm = math.sqrt(float(raw_perp[0]) ** 2 + float(raw_perp[1]) ** 2 + float(raw_perp[2]) ** 2)
+    perp_N = fallback_orthogonal(s_N) if raw_norm < 1e-7 else normalize(raw_perp)
+    target_panel_N = math.cos(tilt_rad) * s_N + math.sin(tilt_rad) * perp_N
+    return triad_dcm_BN(
+        primary_B=panel_B,
+        primary_N=target_panel_N,
+        secondary_B=fallback_orthogonal(normalize(panel_B)),
+        secondary_N=_AXIS_Z,
+    )
 
 
 def off_sun_dcm_BN(
@@ -67,16 +115,9 @@ def off_sun_dcm_BN(
     tilt_rad: float,
 ) -> np.ndarray:
     """Compute DCM [BN] where panel_normal_B is tilted away from sun_hat_N by tilt_rad."""
-    s_N = normalize(sun_hat_N)
-    raw_perp = np.cross(np.array([0.0, 0.0, 1.0]), s_N)
-    perp_N = fallback_orthogonal(s_N) if np.linalg.norm(raw_perp) < 1e-7 else normalize(raw_perp)
-    target_panel_N = math.cos(tilt_rad) * s_N + math.sin(tilt_rad) * perp_N
-    return triad_dcm_BN(
-        primary_B=panel_normal_B,
-        primary_N=target_panel_N,
-        secondary_B=fallback_orthogonal(normalize(panel_normal_B)),
-        secondary_N=np.array([0.0, 0.0, 1.0]),
-    )
+    panel_key = (float(panel_normal_B[0]), float(panel_normal_B[1]), float(panel_normal_B[2]))
+    sun_key = (float(sun_hat_N[0]), float(sun_hat_N[1]), float(sun_hat_N[2]))
+    return _off_sun_dcm_cached(panel_key, sun_key, float(tilt_rad)).copy()
 
 
 def slerp_quat(q0: np.ndarray, q1: np.ndarray, u: float) -> np.ndarray:

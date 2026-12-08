@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import streamlit as st
 
-from ..dashboard_helpers import component_energy_breakdown_df, config_cache_key
+from ..dashboard_helpers import config_cache_key
 from ..models import ScenarioConfig, SpacecraftConfig
-from ..plotly_charts import build_telemetry_figure
 from ..simulation import SimulationResult
 from ..telemetry_utils import result_to_csv_bytes
-from .state import SidebarConfig, cached_realtime_viz_html, generate_vizard_binary_bytes
+from .state import (
+    SidebarConfig,
+    build_standalone_viz_html_bytes,
+    cached_component_breakdown,
+    cached_realtime_viz_html,
+    cached_telemetry_figure,
+    ensure_static_plotlyjs,
+    generate_vizard_binary_bytes,
+)
 
 
 def render_viz_tab(
@@ -20,9 +27,10 @@ def render_viz_tab(
 ) -> None:
     """Render the isolated HTML 3D/2D visualizer and deferred standalone HTML/Vizard exports."""
     sim_key = config_cache_key(active_sc, active_scen)
+    plotly_src = ensure_static_plotlyjs()
 
     with st.skeleton(height=1260):
-        viz_html = cached_realtime_viz_html(result, sim_key)
+        viz_html = cached_realtime_viz_html(result, sim_key, plotly_script_src=plotly_src)
         st.iframe(
             viz_html,
             height=1260,
@@ -35,7 +43,7 @@ def render_viz_tab(
     with st.container(horizontal=True):
         st.download_button(
             "Download standalone 3D visualizer (.html)",
-            data=lambda: viz_html.encode("utf-8"),
+            data=lambda: build_standalone_viz_html_bytes(result),
             file_name=f"{cfg.selected_preset}_{cfg.orbit.altitude_km:.0f}km_3d_orbit.html",
             mime="text/html",
             on_click="ignore",
@@ -58,6 +66,7 @@ def render_viz_tab(
 @st.fragment
 def render_telemetry_tab(result: SimulationResult, cfg: SidebarConfig) -> None:
     """Render the interactive 4-panel telemetry figure, CSV export, and component breakdown."""
+    sim_key = config_cache_key(result.spacecraft, result.scenario)
     ctrl_cols = st.columns([3, 1], vertical_alignment="bottom")
     x_mode = str(
         ctrl_cols[0].segmented_control(
@@ -86,7 +95,7 @@ def render_telemetry_tab(result: SimulationResult, cfg: SidebarConfig) -> None:
 
     s = result.summary
     st.plotly_chart(
-        build_telemetry_figure(result, x_mode=x_mode),
+        cached_telemetry_figure(result, sim_key, x_mode),
         key="telemetry_chart",
         alt=(
             f"Telemetry for {result.scenario.name}: lowest SoC {s.min_soc_pct:.1f}%, "
@@ -104,7 +113,7 @@ def render_telemetry_tab(result: SimulationResult, cfg: SidebarConfig) -> None:
     if breakdown_exp.open:
         with breakdown_exp:
             st.dataframe(
-                component_energy_breakdown_df(result),
+                cached_component_breakdown(result, sim_key),
                 hide_index=True,
                 key="telemetry_breakdown_df",
                 alt="Component energy used, average power, peak power, and share of total bus load",

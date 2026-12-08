@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import streamlit as st
 
@@ -16,6 +17,8 @@ from .state import (
     SimModeSettings,
     load_preset_into_state,
 )
+
+OnChangeMode = Literal["rerun", "ignore"]
 
 
 def _on_orbit_type_change() -> None:
@@ -75,9 +78,16 @@ def _render_preset_controls(base_sc: SpacecraftConfig, presets: dict[str, Path])
     return selected_preset
 
 
-def _render_orbit_controls() -> OrbitSidebarSettings:
+def _render_orbit_controls(slider_mode: OnChangeMode) -> OrbitSidebarSettings:
     st.subheader("Orbit and geometry")
-    altitude_km = st.slider("Orbit altitude (km)", 200.0, 2000.0, step=25.0, key="altitude_km")
+    altitude_km = st.slider(
+        "Orbit altitude (km)",
+        200.0,
+        2000.0,
+        step=25.0,
+        key="altitude_km",
+        on_change=slider_mode,
+    )
     st.selectbox(
         "Orbit plane preset",
         options=["equatorial", "iss", "polar_noon", "sso_dawn_dusk", "custom"],
@@ -92,9 +102,30 @@ def _render_orbit_controls() -> OrbitSidebarSettings:
         on_change=_on_orbit_type_change,
     )
     inc_cols = st.columns(2)
-    inclination_deg = inc_cols[0].slider("Inclination i (°)", 0.0, 110.0, step=0.5, key="inclination_deg")
-    raan_deg = inc_cols[1].slider("RAAN Ω (°)", 0.0, 180.0, step=5.0, key="raan_deg")
-    num_orbits = st.slider("Number of orbits", 1.0, 12.0, step=1.0, key="num_orbits")
+    inclination_deg = inc_cols[0].slider(
+        "Inclination i (°)",
+        0.0,
+        110.0,
+        step=0.5,
+        key="inclination_deg",
+        on_change=slider_mode,
+    )
+    raan_deg = inc_cols[1].slider(
+        "RAAN Ω (°)",
+        0.0,
+        180.0,
+        step=5.0,
+        key="raan_deg",
+        on_change=slider_mode,
+    )
+    num_orbits = st.slider(
+        "Number of orbits",
+        1.0,
+        12.0,
+        step=1.0,
+        key="num_orbits",
+        on_change=slider_mode,
+    )
     start_at = str(
         st.segmented_control(
             "Orbit start",
@@ -102,6 +133,7 @@ def _render_orbit_controls() -> OrbitSidebarSettings:
             format_func=lambda s: "Dawn (sunrise)" if s == "dawn" else "Subsolar noon",
             key="start_at",
             required=True,
+            on_change=slider_mode,
         )
         or "dawn"
     )
@@ -112,6 +144,7 @@ def _render_orbit_controls() -> OrbitSidebarSettings:
             format_func=lambda s: f"{s:g} s",
             key="time_step_sec",
             required=True,
+            on_change=slider_mode,
         )
         or 5.0
     )
@@ -125,7 +158,7 @@ def _render_orbit_controls() -> OrbitSidebarSettings:
     )
 
 
-def _render_mode_controls() -> SimModeSettings:
+def _render_mode_controls(slider_mode: OnChangeMode) -> SimModeSettings:
     solar_mode = st.selectbox(
         "Off-sun solar array model",
         options=["cosine_3d", "fixed_fraction", "zero_off_sun"],
@@ -135,17 +168,24 @@ def _render_mode_controls() -> SimModeSettings:
             "zero_off_sun": "Zero power when off-sun (worst case)",
         }[m],
         key="solar_mode",
+        on_change=slider_mode,
     )
-    auto_heaters = st.toggle("Auto-enable heaters in eclipse (10 W)", key="auto_heaters")
+    auto_heaters = st.toggle(
+        "Auto-enable heaters in eclipse (10 W)",
+        key="auto_heaters",
+        on_change=slider_mode,
+    )
     halt_on_breach = st.toggle(
         "Shut down bus below safe limit",
         key="halt_on_breach",
         help="Disconnect solar array and zero all loads once SoC crosses below minimum limit",
+        on_change=slider_mode,
     )
     auto_slew = st.toggle(
         "Auto-insert transition slews (1 min)",
         key="auto_slew",
         help="Automatically insert 1-minute slews in free schedule gaps whenever pointing changes",
+        on_change=slider_mode,
     )
     return SimModeSettings(
         solar_mode=str(solar_mode),
@@ -155,12 +195,40 @@ def _render_mode_controls() -> SimModeSettings:
     )
 
 
-def _render_bus_controls() -> BusSizingSettings:
+def _render_bus_controls(slider_mode: OnChangeMode) -> BusSizingSettings:
     st.subheader("Solar array and battery sizing")
-    max_solar_w = st.slider("Solar array max power (W)", 50.0, 600.0, step=10.0, key="max_solar_w")
-    battery_wh = st.slider("Battery capacity (Wh)", 100.0, 1500.0, step=25.0, key="battery_wh")
-    initial_soc = st.slider("Initial battery SoC (%)", 5.0, 100.0, step=0.5, key="initial_soc")
-    min_soc_limit = st.slider("Min safe SoC limit (%)", 5.0, 60.0, step=5.0, key="min_soc_limit")
+    max_solar_w = st.slider(
+        "Solar array max power (W)",
+        50.0,
+        600.0,
+        step=10.0,
+        key="max_solar_w",
+        on_change=slider_mode,
+    )
+    battery_wh = st.slider(
+        "Battery capacity (Wh)",
+        100.0,
+        1500.0,
+        step=25.0,
+        key="battery_wh",
+        on_change=slider_mode,
+    )
+    initial_soc = st.slider(
+        "Initial battery SoC (%)",
+        5.0,
+        100.0,
+        step=0.5,
+        key="initial_soc",
+        on_change=slider_mode,
+    )
+    min_soc_limit = st.slider(
+        "Min safe SoC limit (%)",
+        5.0,
+        60.0,
+        step=5.0,
+        key="min_soc_limit",
+        on_change=slider_mode,
+    )
     return BusSizingSettings(
         max_solar_w=float(max_solar_w),
         battery_wh=float(battery_wh),
@@ -174,12 +242,26 @@ def render_sidebar(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> Sideb
     with st.sidebar:
         st.header("EPS controls", anchor=False)
         st.caption("Basilisk astrodynamics power simulator")
+        auto_update = st.toggle(
+            "Auto-update on slider change",
+            key="auto_update_sim",
+            help="Turn off to adjust multiple sliders without rerunning, then click Apply changes and simulate.",
+        )
+        if not auto_update:
+            st.button(
+                "Apply changes and simulate",
+                type="primary",
+                icon=":material/play_arrow:",
+                width="stretch",
+                key="apply_sidebar_btn",
+            )
+        slider_mode: OnChangeMode = "rerun" if auto_update else "ignore"
         selected_preset = _render_preset_controls(base_sc, presets)
         st.divider()
-        orbit_cfg = _render_orbit_controls()
-        mode_cfg = _render_mode_controls()
+        orbit_cfg = _render_orbit_controls(slider_mode)
+        mode_cfg = _render_mode_controls(slider_mode)
         st.divider()
-        bus_cfg = _render_bus_controls()
+        bus_cfg = _render_bus_controls(slider_mode)
 
     return SidebarConfig(
         selected_preset=selected_preset,
