@@ -25,65 +25,66 @@ from .state import (
 @st.fragment
 def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None:
     """Render the interactive per-orbit pass-capacity sweep controls, table, and chart."""
-    st.subheader("Per-orbit pass capacity and brief questions")
-    st.markdown(
-        "Sweeps `0` to `N` full **Imaging + Processing + Downlink** cycles per orbit using your "
-        "current sidebar spacecraft sizing, orbit geometry, solar model, and initial SoC."
-    )
+    with st.container(border=True):
+        st.subheader("Per-orbit pass capacity", icon=":material/speed:")
+        st.caption(
+            "Sweeps 0 to N full Imaging + Processing + Downlink cycles per orbit using your "
+            "current sidebar spacecraft sizing, orbit geometry, solar model, and initial SoC."
+        )
 
-    with st.form("capacity_sweep_form", border=False):
-        cols = st.columns(4)
-        timing = PassTimingSpec(
-            imaging_min=float(
-                cols[0].number_input(
-                    "Imaging pass (min)",
-                    min_value=1.0,
-                    max_value=20.0,
-                    value=4.0,
-                    step=0.5,
-                    key="cap_imaging_min",
-                    persist_state="page",
-                )
-            ),
-            processing_min=float(
-                cols[1].number_input(
-                    "Processing (min)",
-                    min_value=1.0,
-                    max_value=20.0,
-                    value=5.0,
-                    step=0.5,
-                    key="cap_processing_min",
-                    persist_state="page",
-                )
-            ),
-            downlink_min=float(
-                cols[2].number_input(
-                    "Downlink pass (min)",
-                    min_value=1.0,
-                    max_value=20.0,
-                    value=5.0,
-                    step=0.5,
-                    key="cap_downlink_min",
-                    persist_state="page",
-                )
-            ),
-        )
-        max_passes = int(
-            cols[3].number_input(
-                "Max passes to test",
-                min_value=1,
-                max_value=8,
-                value=5,
-                step=1,
-                key="cap_max_passes",
-                persist_state="page",
+        with st.form("capacity_sweep_form", border=False):
+            cols = st.columns(4)
+            timing = PassTimingSpec(
+                imaging_min=float(
+                    cols[0].number_input(
+                        "Imaging pass (min)",
+                        min_value=1.0,
+                        max_value=20.0,
+                        value=4.0,
+                        step=0.5,
+                        key="cap_imaging_min",
+                        persist_state="page",
+                    )
+                ),
+                processing_min=float(
+                    cols[1].number_input(
+                        "Processing (min)",
+                        min_value=1.0,
+                        max_value=20.0,
+                        value=5.0,
+                        step=0.5,
+                        key="cap_processing_min",
+                        persist_state="page",
+                    )
+                ),
+                downlink_min=float(
+                    cols[2].number_input(
+                        "Downlink pass (min)",
+                        min_value=1.0,
+                        max_value=20.0,
+                        value=5.0,
+                        step=0.5,
+                        key="cap_downlink_min",
+                        persist_state="page",
+                    )
+                ),
             )
-        )
-        run_clicked = st.form_submit_button(
-            "Run pass capacity sweep",
-            type="primary",
-            icon=":material/play_arrow:",
-        )
+            max_passes = int(
+                cols[3].number_input(
+                    "Max passes to test",
+                    min_value=1,
+                    max_value=8,
+                    value=5,
+                    step=1,
+                    key="cap_max_passes",
+                    persist_state="page",
+                )
+            )
+            run_clicked = st.form_submit_button(
+                "Run pass capacity sweep",
+                type="primary",
+                icon=":material/play_arrow:",
+            )
 
     cap_key = config_cache_key(active_sc, cfg, timing, max_passes)
     if st.session_state.get("capacity_sweep_key") != cap_key:
@@ -119,6 +120,8 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
             delta="0 passes/orbit",
             delta_color="off",
             delta_arrow="off",
+            icon=":material/wb_sunny:",
+            help="Whether a pure sun-pointing orbit with zero payload passes achieves net battery recovery.",
             border=True,
             height="stretch",
         )
@@ -128,6 +131,8 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
             delta=f"Healthy in window: {sweep.max_healthy_passes}",
             delta_color="off",
             delta_arrow="off",
+            icon=":material/verified:",
+            help="Highest per-orbit pass count that remains both healthy and power positive.",
             border=True,
             height="stretch",
         )
@@ -137,6 +142,8 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
             delta=f"Limit < {active_sc.battery.min_soc_pct:.0f}% SoC",
             delta_color="off",
             delta_arrow="off",
+            icon=":material/warning:",
+            help="Smallest per-orbit pass count that breaches the minimum safe SoC threshold.",
             border=True,
             height="stretch",
         )
@@ -155,63 +162,71 @@ def render_capacity_tab(active_sc: SpacecraftConfig, cfg: SidebarConfig) -> None
             for pt in sweep.points
         ]
     )
-    st.dataframe(
-        sweep_df,
-        hide_index=True,
-        key="capacity_sweep_df",
-        column_config={
-            "passes": st.column_config.NumberColumn("Passes / orbit", format="%d"),
-            "status": st.column_config.TextColumn("Status"),
-            "power_positive": st.column_config.TextColumn("Power positive"),
-            "min_soc": st.column_config.NumberColumn("Min SoC (%)", format="%.2f%%"),
-            "final_soc": st.column_config.NumberColumn("Final SoC (%)", format="%.2f%%"),
-            "margin": st.column_config.NumberColumn("Net margin (Wh/orb)", format="%+.2f"),
-            "breach_min": st.column_config.NumberColumn("Breach time (min)", format="%.1f"),
-        },
-        alt=(
-            f"Pass capacity sweep from 0 to {max_passes} passes per orbit: "
-            f"maximum sustainable workload is {sweep.max_sustainable_passes} passes per orbit"
-        ),
-    )
-    st.plotly_chart(
-        cached_capacity_sweep_figure(sweep, cap_key, active_sc.battery.min_soc_pct),
-        key="capacity_sweep_chart",
-        alt=(
-            f"Minimum and final battery SoC versus passes per orbit; "
-            f"up to {sweep.max_sustainable_passes} passes per orbit stay power positive"
-        ),
-    )
+    with st.container(border=True):
+        st.markdown("**Sweep results by pass count**")
+        st.dataframe(
+            sweep_df,
+            hide_index=True,
+            key="capacity_sweep_df",
+            column_config={
+                "passes": st.column_config.NumberColumn("Passes / orbit", format="%d"),
+                "status": st.column_config.TextColumn("Status"),
+                "power_positive": st.column_config.TextColumn("Power positive"),
+                "min_soc": st.column_config.ProgressColumn(
+                    "Min SoC", min_value=0.0, max_value=100.0, format="%.1f%%"
+                ),
+                "final_soc": st.column_config.ProgressColumn(
+                    "Final SoC", min_value=0.0, max_value=100.0, format="%.1f%%"
+                ),
+                "margin": st.column_config.NumberColumn("Net margin (Wh/orb)", format="%+.2f"),
+                "breach_min": st.column_config.NumberColumn("Breach time (min)", format="%.1f"),
+            },
+            alt=(
+                f"Pass capacity sweep from 0 to {max_passes} passes per orbit: "
+                f"maximum sustainable workload is {sweep.max_sustainable_passes} passes per orbit"
+            ),
+        )
+    with st.container(border=True):
+        st.markdown("**SoC & margin vs. pass workload**")
+        st.plotly_chart(
+            cached_capacity_sweep_figure(sweep, cap_key, active_sc.battery.min_soc_pct),
+            key="capacity_sweep_chart",
+            alt=(
+                f"Minimum and final battery SoC versus passes per orbit; "
+                f"up to {sweep.max_sustainable_passes} passes per orbit stay power positive"
+            ),
+        )
 
 
 @st.fragment
 def render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
     """Render the closed-form hand-calculation benchmark comparison tab."""
-    st.subheader("Closed-form hand calculation vs. Basilisk verification")
-    st.markdown(
-        "Sets up a **1-orbit, constant-load, continuously sun-pointing** benchmark on an "
-        "equatorial orbit using your current altitude, solar array wattage, and battery capacity, "
-        "and checks that Basilisk's numerical integration matches closed-form orbital equations."
-    )
-    v_cols = st.columns(2)
-    test_load_w = v_cols[0].slider(
-        "Constant verification bus load (W)",
-        min_value=10.0,
-        max_value=150.0,
-        value=50.0,
-        step=5.0,
-        key="verify_load_w",
-        persist_state="page",
-    )
-    test_init_soc = v_cols[1].slider(
-        "Verification initial SoC (%)",
-        min_value=20.0,
-        max_value=80.0,
-        value=60.0,
-        step=5.0,
-        help="Pick ~50-65% to avoid 100% battery cap clamping.",
-        key="verify_init_soc",
-        persist_state="page",
-    )
+    with st.container(border=True):
+        st.subheader("Closed-form vs. Basilisk verification", icon=":material/verified:")
+        st.caption(
+            "Runs a 1-orbit, constant-load, sun-pointing equatorial benchmark at your current "
+            "altitude, solar wattage, and battery capacity against closed-form orbital equations."
+        )
+        v_cols = st.columns(2)
+        test_load_w = v_cols[0].slider(
+            "Constant verification bus load (W)",
+            min_value=10.0,
+            max_value=150.0,
+            value=50.0,
+            step=5.0,
+            key="verify_load_w",
+            persist_state="page",
+        )
+        test_init_soc = v_cols[1].slider(
+            "Verification initial SoC (%)",
+            min_value=20.0,
+            max_value=80.0,
+            value=60.0,
+            step=5.0,
+            help="Pick ~50-65% to avoid 100% battery cap clamping.",
+            key="verify_init_soc",
+            persist_state="page",
+        )
 
     verify_scen = ScenarioConfig(
         name="Interactive Hand-Calculation Benchmark",
@@ -270,26 +285,30 @@ def render_verify_tab(active_sc: SpacecraftConfig, altitude_km: float) -> None:
                 for name, hand_val, bsk_val, diff_val in verification_summary_rows(bench)
             ]
         )
-        st.dataframe(
-            ver_df,
-            hide_index=True,
-            key="verify_df",
-            column_config={
-                "metric": st.column_config.TextColumn("Metric"),
-                "hand": st.column_config.NumberColumn("Closed-form hand formula", format="%.4f"),
-                "bsk": st.column_config.NumberColumn("Basilisk simulation", format="%.4f"),
-                "diff": st.column_config.NumberColumn("Abs difference", format="%.4f"),
-            },
-            alt=(
-                f"Closed-form hand calculation versus Basilisk benchmark metrics: "
-                f"final SoC differs by {bench.final_soc_diff_pct:.4f}%"
-            ),
-        )
-        st.plotly_chart(
-            cached_telemetry_figure(bench_res, config_cache_key(verify_sc, verify_scen), "minutes"),
-            key="verify_chart",
-            alt=(
-                f"Single-orbit verification telemetry at {test_load_w:.0f} W constant load; "
-                f"final SoC reaches {bench.bsk_final_soc_pct:.2f}%"
-            ),
-        )
+        with st.container(border=True):
+            st.markdown("**Analytical vs. numerical comparison**")
+            st.dataframe(
+                ver_df,
+                hide_index=True,
+                key="verify_df",
+                column_config={
+                    "metric": st.column_config.TextColumn("Metric"),
+                    "hand": st.column_config.NumberColumn("Closed-form hand formula", format="%.4f"),
+                    "bsk": st.column_config.NumberColumn("Basilisk simulation", format="%.4f"),
+                    "diff": st.column_config.NumberColumn("Abs difference", format="%.4f"),
+                },
+                alt=(
+                    f"Closed-form hand calculation versus Basilisk benchmark metrics: "
+                    f"final SoC differs by {bench.final_soc_diff_pct:.4f}%"
+                ),
+            )
+        with st.container(border=True):
+            st.markdown("**Benchmark single-orbit telemetry**")
+            st.plotly_chart(
+                cached_telemetry_figure(bench_res, config_cache_key(verify_sc, verify_scen), "minutes"),
+                key="verify_chart",
+                alt=(
+                    f"Single-orbit verification telemetry at {test_load_w:.0f} W constant load; "
+                    f"final SoC reaches {bench.bsk_final_soc_pct:.2f}%"
+                ),
+            )

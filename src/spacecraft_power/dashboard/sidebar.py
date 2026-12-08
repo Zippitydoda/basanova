@@ -79,7 +79,7 @@ def _render_preset_controls(base_sc: SpacecraftConfig, presets: dict[str, Path])
 
 
 def _render_orbit_controls(slider_mode: OnChangeMode) -> OrbitSidebarSettings:
-    st.subheader("Orbit and geometry")
+    st.subheader("Orbit and geometry", icon=":material/public:")
     altitude_km = st.slider(
         "Orbit altitude (km)",
         200.0,
@@ -196,7 +196,7 @@ def _render_mode_controls(slider_mode: OnChangeMode) -> SimModeSettings:
 
 
 def _render_bus_controls(slider_mode: OnChangeMode) -> BusSizingSettings:
-    st.subheader("Solar array and battery sizing")
+    st.subheader("Solar array and battery sizing", icon=":material/battery_charging_full:")
     max_solar_w = st.slider(
         "Solar array max power (W)",
         50.0,
@@ -240,7 +240,7 @@ def _render_bus_controls(slider_mode: OnChangeMode) -> BusSizingSettings:
 def render_sidebar(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> SidebarConfig:
     """Render the complete dashboard control sidebar and return grouped settings."""
     with st.sidebar:
-        st.header("EPS controls", anchor=False)
+        st.header("EPS controls", icon=":material/tune:", anchor=False)
         st.caption("Basilisk astrodynamics power simulator")
         auto_update = st.toggle(
             "Auto-update on slider change",
@@ -257,10 +257,8 @@ def render_sidebar(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> Sideb
             )
         slider_mode: OnChangeMode = "rerun" if auto_update else "ignore"
         selected_preset = _render_preset_controls(base_sc, presets)
-        st.divider()
         orbit_cfg = _render_orbit_controls(slider_mode)
         mode_cfg = _render_mode_controls(slider_mode)
-        st.divider()
         bus_cfg = _render_bus_controls(slider_mode)
 
     return SidebarConfig(
