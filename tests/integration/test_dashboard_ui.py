@@ -6,7 +6,24 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from spacecraft_power.dashboard.state import _detect_orbit_type
+from spacecraft_power.dashboard import (
+    TAB_CAPACITY,
+    TAB_COMPARE,
+    TAB_EDITOR,
+    TAB_TELEMETRY,
+    TAB_VERIFY,
+)
+from spacecraft_power.dashboard.state import (
+    _detect_orbit_type,
+    cached_load_scenario,
+    cached_load_spacecraft,
+    cached_realtime_viz_html,
+    cached_run_simulation,
+    discover_presets,
+    generate_vizard_binary_bytes,
+)
+from spacecraft_power.dashboard_helpers import config_cache_key
+from spacecraft_power.paths import default_spacecraft_path
 
 
 def _dashboard_sources(project_root: Path) -> str:
@@ -14,26 +31,15 @@ def _dashboard_sources(project_root: Path) -> str:
     return "\n".join(p.read_text(encoding="utf-8") for p in sorted(dash_dir.glob("*.py")))
 
 
-def test_no_unsafe_html_and_vizard_invalidated_on_param_change(project_root: Path) -> None:
-    """Ensure changing sidebar sliders invalidates cached Vizard binary downloads."""
+def test_modern_streamlit_architecture_and_accessibility_guards(project_root: Path) -> None:
+    """Verify dashboard uses isolated st.iframe, fragments, dynamic tabs, alt text, and no unsafe HTML."""
     dashboard_src = _dashboard_sources(project_root)
+    assert "st.iframe" in dashboard_src
+    assert "@st.fragment" in dashboard_src
+    assert 'on_change="rerun"' in dashboard_src
+    assert "alt=" in dashboard_src
     assert "unsafe_allow_html" not in dashboard_src
-
-    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
-    at.run()
-    assert not at.exception
-
-    viz_buttons = [b for b in at.button if "Generate Basilisk Vizard Binary" in b.label]
-    viz_buttons[0].click().run()
-    assert not at.exception
-    assert "vizard_bin_bytes" in at.session_state
-
-    # Changing solar power invalidates vizard_bin_bytes so users cannot download stale telemetry
-    solar_sliders = [s for s in at.slider if "Solar Array Max Power" in s.label]
-    assert len(solar_sliders) == 1
-    solar_sliders[0].set_value(300.0).run()
-    assert not at.exception
-    assert "vizard_bin_bytes" not in at.session_state
+    assert "use_container_width" not in dashboard_src
 
 
 def test_streamlit_app_renders_and_compares_runs(project_root: Path) -> None:
@@ -42,48 +48,53 @@ def test_streamlit_app_renders_and_compares_runs(project_root: Path) -> None:
     at.run()
     assert not at.exception
 
-    pin_buttons = [b for b in at.button if "Save Run to Comparison" in b.label]
-    assert len(pin_buttons) == 1
-    pin_buttons[0].click().run()
+    at.button(key="save_run_btn").click().run()
     assert not at.exception
     assert len(at.session_state["pinned_runs"]) == 1
 
-    load_all_buttons = [b for b in at.button if "Load All 4 Starter Scenarios" in b.label]
-    assert len(load_all_buttons) == 1
-    load_all_buttons[0].click().run()
+    # Switch to Compare runs tab (dynamic tabs only render active tab body)
+    at.session_state["active_tab"] = TAB_COMPARE
+    at.run()
+    assert not at.exception
+
+    at.button(key="load_starter_scenarios_btn").click().run()
     assert not at.exception
     assert len(at.session_state["pinned_runs"]) == 4
 
 
-def test_streamlit_stage3_visualizer_and_vizard_button(project_root: Path) -> None:
-    """Verify the Stage 3 Vizard export button generates valid binary bytes in session state."""
-    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
-    at.run()
-    assert not at.exception
+def test_deferred_export_generators_and_slider_reactivity(project_root: Path) -> None:
+    """Verify standalone HTML and Basilisk Vizard binary export helpers and slider updates."""
+    base_sc = cached_load_spacecraft(str(default_spacecraft_path()))
+    presets = discover_presets()
+    first_key = next(iter(presets))
+    scen = cached_load_scenario(str(presets[first_key]))
+    res = cached_run_simulation(base_sc, scen)
 
-    viz_buttons = [b for b in at.button if "Generate Basilisk Vizard Binary" in b.label]
-    assert len(viz_buttons) == 1
-    viz_buttons[0].click().run()
-    assert not at.exception
-    assert len(at.session_state["vizard_bin_bytes"]) > 10_000
+    viz_html = cached_realtime_viz_html(res, config_cache_key(base_sc, scen))
+    assert "Plotly.restyle" in viz_html
 
-
-def test_streamlit_prepare_standalone_html_and_architecture_guards(project_root: Path) -> None:
-    """Verify dashboard uses isolated st.iframe (no @st.fragment or unsafe_allow_html) and prepares HTML."""
-    dashboard_src = _dashboard_sources(project_root)
-    assert "st.iframe" in dashboard_src
-    assert "@st.fragment" not in dashboard_src
-    assert "unsafe_allow_html" not in dashboard_src
+    vizard_bytes = generate_vizard_binary_bytes(base_sc, scen, first_key)
+    assert len(vizard_bytes) > 10_000
 
     at = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
     at.run()
     assert not at.exception
 
-    prep_buttons = [b for b in at.button if "Prepare Standalone 3D Visualizer" in b.label]
-    assert len(prep_buttons) == 1
-    prep_buttons[0].click().run()
+    at.slider(key="max_solar_w").set_value(300.0).run()
     assert not at.exception
-    assert b"Plotly.restyle" in at.session_state["viz_html_bytes"]
+    assert at.session_state["max_solar_w"] == 300.0
+
+
+def test_dynamic_tabs_render_telemetry_editor_capacity_and_verify(project_root: Path) -> None:
+    """Verify every dynamic tab renders cleanly on demand without exceptions."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
+    at.run()
+    assert not at.exception
+
+    for tab_label in (TAB_TELEMETRY, TAB_EDITOR, TAB_CAPACITY, TAB_VERIFY):
+        at.session_state["active_tab"] = tab_label
+        at.run()
+        assert not at.exception
 
 
 def test_orbit_type_detection_and_invalid_schedule_error_boundary(project_root: Path) -> None:
@@ -102,4 +113,7 @@ def test_orbit_type_detection_and_invalid_schedule_error_boundary(project_root: 
     at.session_state["events_df"] = bad_df
     at.run()
     assert not at.exception
-    assert any("Configuration Error" in err.value for err in at.error)
+    assert any(
+        "Configuration error" in (getattr(err.proto, "title", "") or err.value)
+        for err in at.error
+    )

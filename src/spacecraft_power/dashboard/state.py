@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import streamlit as st
 
+from ..capacity import CapacitySweepConfig, CapacitySweepResult, run_pass_capacity_sweep
 from ..dashboard_helpers import (
     ScenarioUpdate,
     apply_bus_overrides,
@@ -116,7 +118,7 @@ def cached_load_scenario(path_str: str) -> ScenarioConfig:
 
 
 @st.cache_data(
-    show_spinner=False,
+    show_spinner="Running Basilisk power simulation...",
     max_entries=16,
     hash_funcs={SpacecraftConfig: config_cache_key, ScenarioConfig: config_cache_key},
 )
@@ -129,7 +131,7 @@ def cached_run_simulation(
 
 
 @st.cache_data(
-    show_spinner=False,
+    show_spinner="Running closed-form verification benchmark...",
     max_entries=16,
     hash_funcs={SpacecraftConfig: config_cache_key, ScenarioConfig: config_cache_key},
 )
@@ -142,16 +144,38 @@ def cached_verify(
 
 
 @st.cache_data(
-    show_spinner=False,
-    max_entries=4,
-    hash_funcs={SimulationResult: lambda _: ""},
+    show_spinner="Running pass capacity sweep...",
+    max_entries=16,
+    hash_funcs={SpacecraftConfig: config_cache_key, CapacitySweepConfig: config_cache_key},
 )
-def cached_realtime_viz_html(result: SimulationResult, sim_key: str) -> str:  # pylint: disable=unused-argument
+def cached_pass_capacity_sweep(
+    spacecraft_cfg: SpacecraftConfig,
+    sweep_cfg: CapacitySweepConfig,
+) -> CapacitySweepResult:
+    """Run and cache a multi-pass per-orbit capacity sweep."""
+    return run_pass_capacity_sweep(spacecraft_cfg, sweep_cfg)
+
+
+@st.cache_data(show_spinner="Building 3D orbit visualizer...", max_entries=4)
+def cached_realtime_viz_html(_result: SimulationResult, sim_key: str) -> str:  # pylint: disable=unused-argument
     """Build and cache standalone real-time HTML keyed by serialized config ``sim_key``."""
-    # `sim_key` is intentionally hashed by @st.cache_data while `result` is ignored.
-    return build_realtime_visualizer_html(result, include_plotlyjs=True)
+    # `sim_key` is hashed by @st.cache_data while `_result` is excluded via leading underscore.
+    return build_realtime_visualizer_html(_result, include_plotlyjs=True)
 
 
+def generate_vizard_binary_bytes(
+    spacecraft_cfg: SpacecraftConfig,
+    scenario_cfg: ScenarioConfig,
+    preset_name: str,
+) -> bytes:
+    """Run a simulation into a temporary Basilisk Vizard binary and return its bytes."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        bin_path = Path(tmpdir) / f"{preset_name}_vizard.bin"
+        run_simulation(spacecraft_cfg, scenario_cfg, vizard_save_path=bin_path)
+        return bin_path.read_bytes()
+
+
+@st.cache_data(show_spinner=False, ttl="5m", max_entries=1)
 def discover_presets() -> dict[str, Path]:
     """Return ordered starter scenario YAML paths from the resolved scenarios directory."""
     found = {p.stem: p for p in sorted(scenarios_dir().glob("*.yaml"))}
@@ -174,6 +198,7 @@ def load_preset_into_state(preset_key: str, path: Path, base_sc: SpacecraftConfi
     """Populate Streamlit session_state from a selected scenario YAML file."""
     scen = cached_load_scenario(str(path))
     st.session_state.active_preset = preset_key
+    st.session_state.preset_selector = preset_key
     st.session_state.base_scenario = scen
     st.session_state.altitude_km = float(scen.orbit.altitude_km)
     st.session_state.inclination_deg = float(scen.orbit.inclination_deg)
@@ -205,11 +230,14 @@ def load_preset_into_state(preset_key: str, path: Path, base_sc: SpacecraftConfi
 
 def init_session_state(base_sc: SpacecraftConfig, presets: dict[str, Path]) -> None:
     """Initialize required Streamlit session_state entries on first render."""
-    if "pinned_runs" not in st.session_state:
-        st.session_state.pinned_runs = []  # list[tuple[str, SimulationResult]]
+    st.session_state.setdefault("pinned_runs", [])  # list[tuple[str, SimulationResult]]
     if "active_preset" not in st.session_state:
         first_key = next(iter(presets.keys()))
         load_preset_into_state(first_key, presets[first_key], base_sc)
+
+
+def _revert_schedule_to_preset(base_scen: ScenarioConfig) -> None:
+    st.session_state.events_df = events_to_dataframe(base_scen.events)
 
 
 def build_active_simulation(
@@ -246,10 +274,14 @@ def build_active_simulation(
         )
         result = cached_run_simulation(active_sc, active_scen)
     except ValueError as exc:
-        st.error(f"**Configuration Error:** {exc}")
-        if st.button("Revert Schedule to Preset"):
-            st.session_state.events_df = events_to_dataframe(base_scen.events)
-            st.rerun()
+        st.error(str(exc), title="Configuration error", icon=":material/error:")
+        st.button(
+            "Revert schedule to preset",
+            icon=":material/undo:",
+            key="revert_schedule_btn",
+            on_click=_revert_schedule_to_preset,
+            args=(base_scen,),
+        )
         st.stop()
 
     return active_sc, active_scen, result

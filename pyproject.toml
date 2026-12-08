@@ -19,7 +19,7 @@ dependencies = [
 ui = [
     "matplotlib>=3.8",
     "plotly>=5.20",
-    "streamlit>=1.56",
+    "streamlit>=1.68",
 ]
 dev = [
     "mypy>=1.10",
