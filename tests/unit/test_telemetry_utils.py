@@ -6,9 +6,9 @@ from collections.abc import Callable
 import dataclasses
 from pathlib import Path
 
-from spacecraft_power.models import ScenarioConfig, SpacecraftConfig
-from spacecraft_power.simulation import run_simulation
-from spacecraft_power.telemetry_utils import (
+from basanova.models import ScenarioConfig, SpacecraftConfig
+from basanova.simulation import run_simulation
+from basanova.telemetry_utils import (
     display_activity_label,
     export_timeseries_csv,
     sanitize_csv_cell,

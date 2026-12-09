@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from spacecraft_power.capacity import CapacitySweepConfig, run_pass_capacity_sweep
-from spacecraft_power.models import OrbitSpec, SpacecraftConfig
+from basanova.capacity import CapacitySweepConfig, run_pass_capacity_sweep
+from basanova.models import OrbitSpec, SpacecraftConfig
 
 
 def test_pass_capacity_sweep(spacecraft_cfg: SpacecraftConfig) -> None:

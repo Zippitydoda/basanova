@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 from Basilisk.architecture import astroConstants
 
-from spacecraft_power.constants import AU_M, MU_EARTH_M3_S2, REQ_EARTH_KM, SOLAR_FLUX_EARTH_W_M2, iter_event_intervals
-from spacecraft_power.models import ScenarioConfig, ScheduledEvent, SpacecraftConfig
-from spacecraft_power.schedule import (
+from basanova.constants import AU_M, MU_EARTH_M3_S2, REQ_EARTH_KM, SOLAR_FLUX_EARTH_W_M2, iter_event_intervals
+from basanova.models import ScenarioConfig, ScheduledEvent, SpacecraftConfig
+from basanova.schedule import (
     OrbitFrameParams,
     expand_events,
     find_missing_slew_warnings,

@@ -8,9 +8,9 @@ import math
 import numpy as np
 from Basilisk.architecture import astroConstants
 
-from spacecraft_power.kinematics import circular_position_N
-from spacecraft_power.models import ScenarioConfig, SpacecraftConfig
-from spacecraft_power.simulation import compute_orbit_parameters, run_simulation
+from basanova.kinematics import circular_position_N
+from basanova.models import ScenarioConfig, SpacecraftConfig
+from basanova.simulation import compute_orbit_parameters, run_simulation
 
 
 def test_higher_altitude_reduces_eclipse_fraction(

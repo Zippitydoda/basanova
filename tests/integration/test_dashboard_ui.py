@@ -6,14 +6,14 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from spacecraft_power.dashboard import (
+from basanova.dashboard import (
     TAB_CAPACITY,
     TAB_COMPARE,
     TAB_EDITOR,
     TAB_TELEMETRY,
     TAB_VERIFY,
 )
-from spacecraft_power.dashboard.state import (
+from basanova.dashboard.state import (
     _detect_orbit_type,
     cached_load_scenario,
     cached_load_spacecraft,
@@ -22,12 +22,12 @@ from spacecraft_power.dashboard.state import (
     discover_presets,
     generate_vizard_binary_bytes,
 )
-from spacecraft_power.dashboard_helpers import config_cache_key
-from spacecraft_power.paths import default_spacecraft_path
+from basanova.dashboard_helpers import config_cache_key
+from basanova.paths import default_spacecraft_path
 
 
 def _dashboard_sources(project_root: Path) -> str:
-    dash_dir = project_root / "src" / "spacecraft_power" / "dashboard"
+    dash_dir = project_root / "src" / "basanova" / "dashboard"
     return "\n".join(p.read_text(encoding="utf-8") for p in sorted(dash_dir.glob("*.py")))
 
 

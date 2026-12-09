@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from spacecraft_power.models import ScenarioConfig, ScheduledEvent, SpacecraftConfig
-from spacecraft_power.simulation import run_simulation
+from basanova.models import ScenarioConfig, ScheduledEvent, SpacecraftConfig
+from basanova.simulation import run_simulation
 
 
 def test_overlapping_events_rejected_while_adjacent_allowed(

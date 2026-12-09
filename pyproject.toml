@@ -3,9 +3,9 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "spacecraft-power"
+name = "basanova"
 version = "0.1.0"
-description = "Spacecraft electrical power system simulator built on Basilisk (BSK)"
+description = "B.A.S.A. Nova — Spacecraft electrical power system simulator built on Basilisk (BSK)"
 readme = "README.md"
 requires-python = ">=3.10,<3.15"
 dependencies = [
@@ -28,11 +28,11 @@ dev = [
     "types-PyYAML>=6.0",
 ]
 all = [
-    "spacecraft-power[ui,dev]",
+    "basanova[ui,dev]",
 ]
 
 [project.scripts]
-spacecraft-power = "spacecraft_power.cli:main"
+basanova = "basanova.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,4 +1,4 @@
-# Spacecraft Power Model: Hobby Project Brief
+# B.A.S.A. Nova — Spacecraft Power Model: Hobby Project Brief
 
 ## What this is
 

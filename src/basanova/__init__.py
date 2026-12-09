@@ -1,4 +1,4 @@
-"""Spacecraft electrical power system modeling built with Basilisk (BSK)."""
+"""B.A.S.A. Nova — Spacecraft electrical power system modeling built with Basilisk (BSK)."""
 
 from .capacity import (
     CapacitySweepConfig,

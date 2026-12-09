@@ -1,6 +1,6 @@
-# Spacecraft Power Model (Basilisk / Python)
+# B.A.S.A. Nova — Spacecraft Power Simulator (Basilisk / Python)
 
-A spacecraft electrical power system (EPS) modeling tool built with the **Basilisk** (`bsk`) astrodynamics framework in Python (3.10–3.14; pinned to `3.13` in `.python-version`). Given a spacecraft bus configuration and a mission activity timeline, it simulates orbital motion, Earth eclipse (umbra/penumbra), 3D attitude pointing & slews, solar array cosine loss, per-component power draw, and battery state of charge (SoC) to answer:
+**B.A.S.A. Nova** (`basanova`) is a spacecraft electrical power system (EPS) modeling tool built with the **Basilisk** (`bsk`) astrodynamics framework in Python (3.10–3.14; pinned to `3.13` in `.python-version`). Given a spacecraft bus configuration and a mission activity timeline, it simulates orbital motion, Earth eclipse (umbra/penumbra), 3D attitude pointing & slews, solar array cosine loss, per-component power draw, and battery state of charge (SoC) to answer:
 
 > **Given this spacecraft and this plan of activities, does the battery stay healthy (>= 30% SoC) the whole time?**
 
@@ -40,7 +40,7 @@ py -3.13 -m venv .venv
 .venv\Scripts\pip install -e .
 ```
 
-This editable install also registers the `spacecraft-power` CLI command.
+This editable install also registers the `basanova` CLI command (and `python -m basanova`).
 
 ### 2. Launch the Interactive Dashboard & 3D Orbit Visualizer
 
@@ -138,10 +138,10 @@ Both YAML and JSON configuration files are supported:
 
 - `app.py` / `run_power_sim.py` — Root entry points for the Streamlit studio and CLI runner.
 - `configs/` — Baseline `spacecraft.yaml` and starter mission `scenarios/*.yaml`.
-- `src/spacecraft_power/`:
+- `src/basanova/`:
   - `__init__.py` — Headless public library API (`load_spacecraft`, `load_scenario`, `run_simulation`, `verify_constant_load_single_orbit`, `run_pass_capacity_sweep`).
   - `constants.py` — Shared physical Earth/solar constants, circular orbital parameters, and orbit interval expansion.
-  - `paths.py` — Wheel-safe resolution for `configs/` (`SPACECRAFT_POWER_CONFIG_DIR` env override, CWD, or repo root).
+  - `paths.py` — Wheel-safe resolution for `configs/` (`BASANOVA_CONFIG_DIR` env override, CWD, or repo root).
   - `models.py` — Dataclasses, validation, and YAML/JSON loaders.
   - `kinematics.py` — TRIAD pointing, off-Sun tilt DCMs, and cubic smoothstep quaternion SLERP.
   - `schedule.py` — Pure-Python timeline expansion, auto-slew insertion, and missing-slew checks.

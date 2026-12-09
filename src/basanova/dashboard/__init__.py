@@ -1,4 +1,4 @@
-"""Interactive Streamlit Mission Studio package for spacecraft power and orbit analysis."""
+"""Interactive Streamlit Mission Studio package for B.A.S.A. Nova spacecraft power and orbit analysis."""
 
 from __future__ import annotations
 
@@ -257,7 +257,7 @@ def _render_pin_bar(result: SimulationResult, cfg: SidebarConfig) -> None:
 def run_dashboard() -> None:
     """Render the interactive Streamlit mission studio."""
     st.set_page_config(
-        page_title="Spacecraft power model (Basilisk)",
+        page_title="B.A.S.A. Nova",
         page_icon=":material/satellite_alt:",
         layout="wide",
     )
@@ -269,7 +269,7 @@ def run_dashboard() -> None:
     cfg = render_sidebar(base_spacecraft, presets)
 
     st.title(
-        "Spacecraft power & orbit mission studio",
+        "B.A.S.A. Nova — Mission Studio",
         icon=":material/satellite_alt:",
         anchor=False,
     )

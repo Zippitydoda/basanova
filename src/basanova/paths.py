@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-CONFIG_DIR_ENV = "SPACECRAFT_POWER_CONFIG_DIR"
+CONFIG_DIR_ENV = "BASANOVA_CONFIG_DIR"
 
 
 def resolve_configs_dir() -> Path:

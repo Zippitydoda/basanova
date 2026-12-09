@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from spacecraft_power.models import ScenarioConfig, SpacecraftConfig, load_scenario, load_spacecraft
+from basanova.models import ScenarioConfig, SpacecraftConfig, load_scenario, load_spacecraft
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SPACECRAFT_YAML = ROOT_DIR / "configs" / "spacecraft.yaml"

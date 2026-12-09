@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from spacecraft_power.kinematics import (
+from basanova.kinematics import (
     normalize,
     off_sun_dcm_BN,
     slerp_dcm_to_mrp,

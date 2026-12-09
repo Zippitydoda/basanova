@@ -8,14 +8,14 @@ import math
 
 import numpy as np
 
-from spacecraft_power.models import (
+from basanova.models import (
     ComponentSpec,
     OrbitSpec,
     ScenarioConfig,
     ScheduledEvent,
     SpacecraftConfig,
 )
-from spacecraft_power.simulation import find_missing_slew_warnings, run_simulation
+from basanova.simulation import find_missing_slew_warnings, run_simulation
 
 
 def test_solar_modeling_modes_hierarchy(

@@ -1,4 +1,4 @@
-"""Integration tests for the spacecraft-power CLI entry points and file exports."""
+"""Integration tests for the basanova CLI entry points and file exports."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from spacecraft_power.cli import build_parser, main as cli_main
+from basanova.cli import build_parser, main as cli_main
 
 
 def test_cli_generates_plots_and_csv(spacecraft_yaml: Path, scenarios_dir: Path, tmp_path: Path) -> None:

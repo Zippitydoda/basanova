@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from spacecraft_power.dashboard_helpers import (
+from basanova.dashboard_helpers import (
     ScenarioUpdate,
     apply_bus_overrides,
     build_updated_scenario,
@@ -18,7 +18,7 @@ from spacecraft_power.dashboard_helpers import (
     events_to_dataframe,
     scenario_to_yaml_string,
 )
-from spacecraft_power.models import (
+from basanova.models import (
     ActivityTemplate,
     OrbitSpec,
     ScenarioConfig,

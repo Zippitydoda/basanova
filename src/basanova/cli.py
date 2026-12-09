@@ -1,4 +1,4 @@
-"""Command-line interface for running and verifying Basilisk spacecraft power simulations."""
+"""Command-line interface for running and verifying B.A.S.A. Nova spacecraft power simulations."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def format_summary_report(result: SimulationResult) -> str:
 
     lines = [
         "=" * 72,
-        f"SPACECRAFT POWER SIMULATION SUMMARY — {summary.scenario_name}",
+        f"B.A.S.A. NOVA SIMULATION SUMMARY — {summary.scenario_name}",
         "=" * 72,
         f"Spacecraft              : {summary.spacecraft_name} ({result.spacecraft.mass_kg:.0f} kg)",
         (
@@ -95,11 +95,11 @@ def format_summary_report(result: SimulationResult) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build and return the argument parser for ``spacecraft-power`` CLI invocations."""
+    """Build and return the argument parser for ``basanova`` CLI invocations."""
     parser = argparse.ArgumentParser(
-        prog="spacecraft-power",
+        prog="basanova",
         description=(
-            "Simulate a satellite electrical power system in orbit using Basilisk (BSK) "
+            "B.A.S.A. Nova — Simulate a satellite electrical power system in orbit using Basilisk (BSK) "
             "and evaluate whether the battery stays healthy."
         ),
     )
@@ -295,7 +295,7 @@ def _execute_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Execute the spacecraft-power CLI command and return process exit status."""
+    """Execute the basanova CLI command and return process exit status."""
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

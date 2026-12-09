@@ -12,11 +12,11 @@ import subprocess
 
 import numpy as np
 
-from spacecraft_power.dashboard_helpers import comparison_summary_df, component_energy_breakdown_df
-from spacecraft_power.models import ScenarioConfig, SpacecraftConfig
-from spacecraft_power.plotly_charts import build_comparison_figure, build_telemetry_figure
-from spacecraft_power.simulation import run_simulation
-from spacecraft_power.visualizer import (
+from basanova.dashboard_helpers import comparison_summary_df, component_energy_breakdown_df
+from basanova.models import ScenarioConfig, SpacecraftConfig
+from basanova.plotly_charts import build_comparison_figure, build_telemetry_figure
+from basanova.simulation import run_simulation
+from basanova.visualizer import (
     build_2d_ground_track_figure,
     build_3d_orbit_visualizer,
     build_realtime_visualizer_html,

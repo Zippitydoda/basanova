@@ -1,4 +1,4 @@
-"""Allow `python -m spacecraft_power` execution."""
+"""Allow `python -m basanova` execution."""
 
 from .cli import main
 

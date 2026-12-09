@@ -7,8 +7,8 @@ import dataclasses
 
 import pytest
 
-from spacecraft_power.models import ScenarioConfig, SpacecraftConfig
-from spacecraft_power.verification import verify_constant_load_single_orbit
+from basanova.models import ScenarioConfig, SpacecraftConfig
+from basanova.verification import verify_constant_load_single_orbit
 
 
 def test_hand_calculation_benchmark(
