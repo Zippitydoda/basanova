@@ -488,8 +488,12 @@ def _parse_events(raw_events: list[dict[str, Any]]) -> list[ScheduledEvent]:
 
         raw_orbit = raw_event.get("orbit", "all")
         if isinstance(raw_orbit, list):
+            if any(isinstance(x, bool) for x in raw_orbit):
+                raise ValueError(
+                    f"Event #{idx + 1} invalid orbit selector {raw_orbit!r}; booleans are not valid orbit numbers"
+                )
             orbit_selector: str | int | list[int] = [int(x) for x in raw_orbit]
-        elif isinstance(raw_orbit, int):
+        elif isinstance(raw_orbit, int) and not isinstance(raw_orbit, bool):
             orbit_selector = int(raw_orbit)
         else:
             orbit_selector = str(raw_orbit)

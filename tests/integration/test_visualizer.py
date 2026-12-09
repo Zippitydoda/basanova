@@ -1,4 +1,4 @@
-"""Integration tests for Plotly telemetry charts and Stage 3 3D/2D visualizers."""
+"""Integration tests for Plotly telemetry/capacity charts and Stage 3 3D/2D visualizers."""
 
 from __future__ import annotations
 
@@ -11,10 +11,16 @@ import shutil
 import subprocess
 
 import numpy as np
+import pytest
 
+from basanova.capacity import CapacitySweepConfig, run_pass_capacity_sweep
 from basanova.dashboard_helpers import comparison_summary_df, component_energy_breakdown_df
-from basanova.models import ScenarioConfig, SpacecraftConfig
-from basanova.plotly_charts import build_comparison_figure, build_telemetry_figure
+from basanova.models import OrbitSpec, ScenarioConfig, SpacecraftConfig
+from basanova.plotly_charts import (
+    build_capacity_sweep_figure,
+    build_comparison_figure,
+    build_telemetry_figure,
+)
 from basanova.simulation import run_simulation
 from basanova.visualizer import (
     build_2d_ground_track_figure,
@@ -24,26 +30,60 @@ from basanova.visualizer import (
 )
 
 
-def test_plotly_telemetry_and_comparison_figures(
+def _extract_embedded_json(html_doc: str, var_name: str) -> dict:
+    """Extract and unescape a JSON constant embedded in the realtime visualizer script tag."""
+    match = re.search(rf"const {var_name} = (.*?);\n", html_doc)
+    assert match is not None
+    return json.loads(match.group(1).replace("<\\/", "</").replace("<\\!--", "<!--"))
+
+
+def test_plotly_telemetry_comparison_and_capacity_figures(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Verify Plotly single-run telemetry, component breakdown, and multi-run comparison figures."""
+    """Verify Plotly telemetry (minutes/orbits + breach line), comparison, and capacity-sweep figures."""
     res_easy = run_simulation(spacecraft_cfg, load_preset("easy"), num_orbits=1.0)
-    res_too_much = run_simulation(spacecraft_cfg, load_preset("too_much"), num_orbits=1.0)
+    res_too_much = run_simulation(spacecraft_cfg, load_preset("too_much"), initial_soc_pct=45.0, num_orbits=2.0)
+    assert res_too_much.summary.first_breach_time_min is not None
 
-    fig_tel = build_telemetry_figure(res_easy, x_mode="minutes")
-    assert len(fig_tel.data) >= 12
+    # Telemetry figure in minutes and orbits, plus breached scenario vertical breach marker
+    fig_tel_min = build_telemetry_figure(res_easy, x_mode="minutes")
+    assert len(fig_tel_min.data) >= 12
+    assert "minutes" in fig_tel_min.layout.xaxis4.title.text.lower()
+
+    fig_tel_orb = build_telemetry_figure(res_too_much, x_mode="orbits")
+    assert len(fig_tel_orb.data) >= 12
+    assert "orbit" in fig_tel_orb.layout.xaxis4.title.text.lower()
+    # Breached telemetry figure must include the dashed-dot vertical breach line shape
+    assert any(getattr(shape.line, "dash", None) == "dashdot" for shape in fig_tel_orb.layout.shapes)
 
     breakdown_df = component_energy_breakdown_df(res_easy)
     assert len(breakdown_df) == len(spacecraft_cfg.components)
     assert abs(float(breakdown_df["Share of Total Load (%)"].sum()) - 100.0) < 0.5
 
+    # Multi-run comparison figure in both orbits and minutes X modes
     named = [("Easy", res_easy), ("Too Much", res_too_much)]
     comp_df = comparison_summary_df(named)
     assert len(comp_df) == 2
-    fig_comp = build_comparison_figure(named, x_mode="orbits")
-    assert len(fig_comp.data) == 6  # 3 traces (SoC, Solar, Load) per run * 2 runs
+    fig_comp_orb = build_comparison_figure(named, x_mode="orbits")
+    assert len(fig_comp_orb.data) == 6  # 3 traces (SoC, Solar, Load) per run * 2 runs
+    fig_comp_min = build_comparison_figure(named, x_mode="minutes")
+    assert len(fig_comp_min.data) == 6
+    assert "minutes" in fig_comp_min.layout.xaxis3.title.text.lower()
+
+    # Pass capacity sweep 2-panel Plotly chart (Min SoC Scatter + Net Margin Bar)
+    sweep = run_pass_capacity_sweep(
+        spacecraft_cfg,
+        CapacitySweepConfig(
+            orbit=OrbitSpec(altitude_km=500.0, num_orbits=1.0, time_step_sec=20.0),
+            max_passes=3,
+        ),
+    )
+    fig_cap = build_capacity_sweep_figure(sweep, min_soc_limit_pct=spacecraft_cfg.battery.min_soc_pct)
+    assert len(fig_cap.data) == 2
+    assert fig_cap.data[0].type == "scatter"
+    assert fig_cap.data[1].type == "bar"
+    assert list(fig_cap.data[0].x) == [pt.passes_per_orbit for pt in sweep.points]
 
 
 def test_3d_orbit_visualizer_and_ground_track(
@@ -51,7 +91,7 @@ def test_3d_orbit_visualizer_and_ground_track(
     load_preset: Callable[[str], ScenarioConfig],
     tmp_path: Path,
 ) -> None:
-    """Verify static/animated 3D scenes, 2D ground track traces, and standalone HTML export."""
+    """Verify static/animated 3D scenes, target pins, step clamping, 2D ground track, and HTML export."""
     res = run_simulation(spacecraft_cfg, load_preset("easy"), inclination_deg=51.6, num_orbits=1.0)
 
     r_km = res.r_BN_N_m / 1000.0
@@ -62,6 +102,15 @@ def test_3d_orbit_visualizer_and_ground_track(
     fig_static = build_3d_orbit_visualizer(res, step_idx=150, animate=False)
     assert len(fig_static.data) >= 10
     assert len(fig_static.frames) == 0
+    trace_names = {tr.name for tr in fig_static.data}
+    assert "Imaging Ground Target" in trace_names
+    assert "Ground Station" in trace_names
+
+    # Out-of-bounds step indices must clamp cleanly to [0, n-1] without IndexError
+    fig_lo = build_3d_orbit_visualizer(res, step_idx=-10, animate=False)
+    fig_hi = build_3d_orbit_visualizer(res, step_idx=999_999, animate=False)
+    assert len(fig_lo.data) == len(fig_static.data)
+    assert len(fig_hi.data) == len(fig_static.data)
 
     fig_anim = build_3d_orbit_visualizer(res, step_idx=0, animate=True, max_anim_frames=40)
     assert len(fig_anim.frames) >= 20
@@ -147,7 +196,7 @@ def test_dead_visual_state_in_visualizer(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Verify the 3D scene and realtime player mark timesteps at/after breach as DEAD (LOW BATTERY)."""
+    """Verify 3D scene and realtime player mark post-breach steps as DEAD and drop active target beams."""
     res_continue = run_simulation(spacecraft_cfg, load_preset("too_much"), halt_on_breach=False)
     assert res_continue.summary.first_breach_time_min is not None
     breach_t = res_continue.summary.first_breach_time_min
@@ -161,9 +210,14 @@ def test_dead_visual_state_in_visualizer(
     fig_post = build_3d_orbit_visualizer(res_continue, step_idx=post_idx, animate=False)
     assert "DEAD (LOW BATTERY)" in fig_post.data[-3].text[0]
     assert "DEAD" in fig_post.layout.annotations[0].text
+    # Dead spacecraft must drop any active target/downlink beam and render only the muted nadir line
+    assert fig_post.data[-1].name == "Nadir Sub-Sat Line"
 
     html_doc = build_realtime_visualizer_html(res_continue, include_plotlyjs=False)
-    assert '"dead":1' in html_doc
+    frames = _extract_embedded_json(html_doc, "FRAMES")
+    dead_frames = [frame for frame in frames if frame["dead"] == 1]
+    assert len(dead_frames) > 0
+    assert all(frame["bt"] == 0 for frame in dead_frames)
 
 
 def test_realtime_visualizer_xss_escaping_and_self_contained_html(
@@ -171,19 +225,37 @@ def test_realtime_visualizer_xss_escaping_and_self_contained_html(
     load_preset: Callable[[str], ScenarioConfig],
     tmp_path: Path,
 ) -> None:
-    """Verify </script> breakout escaping, DOM textContent safety, and offline inline plotly.js."""
+    """Verify </script> breakout escaping, absence of raw payloads, attribute escaping, and offline plotly.js."""
     basic = load_preset("basic")
-    evil_act = dataclasses.replace(spacecraft_cfg.activities["charging"], name="</script><script>alert(1)</script>")
-    sc_evil = dataclasses.replace(spacecraft_cfg, activities={**spacecraft_cfg.activities, evil_act.name: evil_act})
+    raw_xss = "</script><script>alert(1)</script>"
+    evil_act = dataclasses.replace(spacecraft_cfg.activities["charging"], name=raw_xss)
+    sc_evil = dataclasses.replace(
+        spacecraft_cfg,
+        name=f"Sat {raw_xss}\u2028\u2029",
+        activities={**spacecraft_cfg.activities, evil_act.name: evil_act},
+    )
     scen_evil = dataclasses.replace(basic, default_activity=evil_act.name)
     res_evil = run_simulation(sc_evil, scen_evil)
 
-    html_no_js = build_realtime_visualizer_html(res_evil, include_plotlyjs=False)
+    html_no_js = build_realtime_visualizer_html(
+        res_evil,
+        include_plotlyjs=False,
+        plotly_script_src='/static/plotly.js" onload="alert(1)',
+    )
     assert "Plotly.restyle" in html_no_js
     assert "requestAnimationFrame" in html_no_js
     assert ".textContent" in html_no_js
     assert ".innerHTML" not in html_no_js
+    # Escaped sequence must appear AND the raw unescaped breakout tag must NOT appear anywhere in the document
     assert "<\\/script><script>alert(1)<\\/script>" in html_no_js
+    assert raw_xss not in html_no_js
+    # Line/paragraph separators must be escaped inside the <script> block so JSON literals stay valid JS
+    script_match = re.search(r"<script>\n(.*?)\n</script>", html_no_js, re.DOTALL)
+    assert script_match is not None
+    assert "\u2028" not in script_match.group(1)
+    assert "\u2029" not in script_match.group(1)
+    # Script src quotes must be HTML-attribute escaped so onload injection cannot break out of src="..."
+    assert 'onload="alert(1)' not in html_no_js
 
     # Offline export must inline plotly.js instead of pulling from external CDNs
     html_doc = build_realtime_visualizer_html(res_evil, include_plotlyjs=True)
@@ -216,18 +288,11 @@ def test_realtime_visualizer_performance_optimizations(
     assert "pendingIdx" in html_doc
 
 
-def _extract_embedded_json(html_doc: str, var_name: str) -> dict:
-    match = re.search(rf"const {var_name} = (.*?);\n", html_doc)
-    assert match is not None
-    return json.loads(match.group(1).replace("<\\/", "</").replace("<\\!--", "<!--"))
-
-
-def test_realtime_visualizer_placeholder_safety_trace_names_and_js_syntax(
+def test_realtime_visualizer_placeholder_safety_and_trace_names(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
-    tmp_path: Path,
 ) -> None:
-    """Verify single-pass template substitution, dynamic trace-name resolution, and valid JS syntax."""
+    """Verify single-pass template substitution prevents double-expansion and resolves dynamic trace names."""
     tricky_sc = dataclasses.replace(spacecraft_cfg, name="Sat __FIG3D_JSON__ <!--test-->")
     html_doc = build_realtime_visualizer_html(
         run_simulation(tricky_sc, load_preset("basic")),
@@ -246,11 +311,25 @@ def test_realtime_visualizer_placeholder_safety_trace_names_and_js_syntax(
     assert dyn3d_names[2] in {"Target / Downlink Beam", "Nadir Sub-Sat Line"}
     assert [fig2d_obj["data"][idx]["name"] for idx in meta_obj["dyn2d"]] == ["Spacecraft Now", "Sub-Sat Point"]
 
+
+def test_realtime_visualizer_js_syntax_with_node(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+    tmp_path: Path,
+) -> None:
+    """Parse generated inline player JavaScript with `node --check`, explicitly skipping if node is absent."""
+    node_exe = shutil.which("node")
+    if node_exe is None:
+        pytest.skip("node executable not available on PATH to run `node --check` on embedded JS")
+
+    html_doc = build_realtime_visualizer_html(
+        run_simulation(spacecraft_cfg, load_preset("basic")),
+        include_plotlyjs=False,
+    )
     script_match = re.search(r"<script>\n(.*?)\n</script>", html_doc, re.DOTALL)
     assert script_match is not None
-    node_exe = shutil.which("node")
-    if node_exe is not None:
-        js_file = tmp_path / "player_check.js"
-        js_file.write_text(script_match.group(1), encoding="utf-8")
-        proc = subprocess.run([node_exe, "--check", str(js_file)], capture_output=True, text=True, check=False)
-        assert proc.returncode == 0, f"JS syntax check failed: {proc.stderr}"
+
+    js_file = tmp_path / "player_check.js"
+    js_file.write_text(script_match.group(1), encoding="utf-8")
+    proc = subprocess.run([node_exe, "--check", str(js_file)], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"JS syntax check failed: {proc.stderr}"

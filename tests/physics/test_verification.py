@@ -7,39 +7,107 @@ import dataclasses
 
 import pytest
 
-from basanova.models import ScenarioConfig, SpacecraftConfig
-from basanova.verification import verify_constant_load_single_orbit
+from basanova.models import ComponentSpec, ScenarioConfig, SpacecraftConfig
+from basanova.verification import (
+    format_verification_report,
+    verification_summary_rows,
+    verify_constant_load_single_orbit,
+)
 
 
-def test_hand_calculation_benchmark(
+def test_hand_calculation_benchmark_peak_multi_orbit_and_reporting(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Verify Basilisk 1-orbit constant-load simulation agrees with closed-form equations (<0.05% SoC)."""
+    """Verify 1-orbit, multi-orbit, and saturated Basilisk runs agree with closed-form equations.
+
+    Checks peak SoC as well as final SoC so dawn-vs-dusk phase errors cannot hide behind identical
+    full-orbit net energy balance.
+    """
     basic_cfg = load_preset("basic")
     bench, res = verify_constant_load_single_orbit(spacecraft_cfg, basic_cfg)
     assert bench.passed
     assert bench.final_soc_diff_pct < 0.05
+    # Peak SoC check verifies sunlit charging occurs BEFORE eclipse discharge (catches dawn/dusk inversion)
+    assert abs(bench.bsk_peak_soc_pct - bench.hand_peak_soc_pct) < 0.05
     assert bench.energy_gen_diff_wh < 0.15
     assert bench.energy_load_diff_wh < 0.05
     assert res.summary.healthy is True
     assert res.summary.power_positive is True
 
+    # Summary rows and formatted CLI report must include all 4 benchmark metrics and PASS status
+    rows = verification_summary_rows(bench)
+    assert len(rows) == 4
+    report = format_verification_report(bench)
+    assert "[PASS]" in report
+    assert "Final Battery SoC (%)" in report
 
-def test_verification_rejects_non_constant_and_inclined_scenarios(
+    # Tightening tolerance below the penumbra residual must flip passed to False and report [FAIL]
+    strict_bench, _ = verify_constant_load_single_orbit(spacecraft_cfg, basic_cfg, soc_tolerance_pct=1e-9)
+    assert strict_bench.passed is False
+    assert "[FAIL]" in format_verification_report(strict_bench)
+
+    # Multi-orbit saturated run (initial SoC = 95% over 2 orbits) must also match hand clamping
+    sat_2orb = dataclasses.replace(
+        basic_cfg,
+        orbit=dataclasses.replace(basic_cfg.orbit, num_orbits=2.0),
+        initial_soc_pct=95.0,
+    )
+    bench_sat, _ = verify_constant_load_single_orbit(spacecraft_cfg, sat_2orb)
+    assert bench_sat.passed
+    assert abs(bench_sat.bsk_peak_soc_pct - 100.0) < 0.05
+    assert abs(bench_sat.bsk_peak_soc_pct - bench_sat.hand_peak_soc_pct) < 0.05
+
+
+def test_verification_rejects_all_invalid_benchmark_assumptions(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Ensure the analytical benchmark rejects scheduled events or non-equatorial orbits."""
+    """Verify every analytical benchmark guard rejects scenarios violating its closed-form assumptions."""
     easy = load_preset("easy")
     basic = load_preset("basic")
 
+    # 1. Scheduled events violate constant-load assumption
     with pytest.raises(ValueError, match="no scheduled events"):
         verify_constant_load_single_orbit(spacecraft_cfg, easy)
 
-    inclined = dataclasses.replace(
-        basic,
-        orbit=dataclasses.replace(basic.orbit, inclination_deg=51.6),
-    )
+    # 2. Non-equatorial inclination violates equatorial shadow geometry formula
+    inclined = dataclasses.replace(basic, orbit=dataclasses.replace(basic.orbit, inclination_deg=51.6))
     with pytest.raises(ValueError, match="equatorial"):
         verify_constant_load_single_orbit(spacecraft_cfg, inclined)
+
+    # 3. Nonzero RAAN shifts node geometry relative to sun vector
+    nonzero_raan = dataclasses.replace(basic, orbit=dataclasses.replace(basic.orbit, raan_deg=45.0))
+    with pytest.raises(ValueError, match="raan_deg"):
+        verify_constant_load_single_orbit(spacecraft_cfg, nonzero_raan)
+
+    # 4. Non-dawn start violates sunlight-first charging phase assumption
+    noon_start = dataclasses.replace(basic, orbit=dataclasses.replace(basic.orbit, start_at="noon"))
+    with pytest.raises(ValueError, match="start_at"):
+        verify_constant_load_single_orbit(spacecraft_cfg, noon_start)
+
+    # 5. Fractional orbits cannot be compared to integer-orbit hand loops
+    frac_orbits = dataclasses.replace(basic, orbit=dataclasses.replace(basic.orbit, num_orbits=1.5))
+    with pytest.raises(ValueError, match="integer number of orbits"):
+        verify_constant_load_single_orbit(spacecraft_cfg, frac_orbits)
+
+    # 6. Auto-eclipse heaters make bus load step-change in shadow
+    heaters_on = dataclasses.replace(basic, auto_eclipse_heaters=True)
+    with pytest.raises(ValueError, match="auto_eclipse_heaters=False"):
+        verify_constant_load_single_orbit(spacecraft_cfg, heaters_on)
+
+    # 7. Non-constant load caused by breach shutdown (halt_on_breach=True) must trigger post-sim constant-load guard
+    heavy_comp = ComponentSpec(name="load", modes={"on": 200.0}, default_mode="on")
+    sc_heavy = dataclasses.replace(
+        spacecraft_cfg,
+        components={"load": heavy_comp},
+        activities={"charging": spacecraft_cfg.activities["charging"]},
+    )
+    breach_basic = dataclasses.replace(
+        basic,
+        initial_soc_pct=31.0,
+        halt_on_breach=True,
+        default_component_modes={},
+    )
+    with pytest.raises(ValueError, match="constant bus load"):
+        verify_constant_load_single_orbit(sc_heavy, breach_basic)

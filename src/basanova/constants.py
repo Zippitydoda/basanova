@@ -72,11 +72,23 @@ def iter_event_intervals(
     elif event.orbit == "all":
         orbit_indices = list(range(max_orbits))
         use_offset = True
-    elif isinstance(event.orbit, int):
+    elif isinstance(event.orbit, int) and not isinstance(event.orbit, bool):
+        if event.orbit <= 0:
+            raise ValueError(
+                f"Invalid orbit selector {event.orbit!r}; orbit numbers must be >= 1"
+            )
         orbit_indices = [event.orbit - 1]
         use_offset = True
     elif isinstance(event.orbit, list):
-        orbit_indices = [int(orbit_num) - 1 for orbit_num in event.orbit]
+        if not event.orbit:
+            raise ValueError("Invalid orbit selector []; orbit list cannot be empty")
+        orbit_indices = []
+        for orbit_num in event.orbit:
+            if isinstance(orbit_num, bool) or not isinstance(orbit_num, int) or orbit_num <= 0:
+                raise ValueError(
+                    f"Invalid orbit selector {event.orbit!r}; orbit numbers must be positive integers >= 1"
+                )
+            orbit_indices.append(orbit_num - 1)
         use_offset = True
     else:
         raise ValueError(
@@ -85,8 +97,6 @@ def iter_event_intervals(
 
     intervals: list[tuple[float, float]] = []
     for orbit_idx in orbit_indices:
-        if orbit_idx < 0:
-            continue
         offset_sec = orbit_idx * period_sec if use_offset else 0.0
         t_start = offset_sec + event.start_sec
         if t_start >= total_duration_sec:
