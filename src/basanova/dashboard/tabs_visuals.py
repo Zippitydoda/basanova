@@ -42,7 +42,7 @@ def render_viz_tab(
 
     with st.container(border=True):
         controls = _card_header(
-            "3D orbit & attitude playback",
+            "4. 3D orbit visualizer",
             (
                 f"{active_scenario.name} · {cfg.orbit.altitude_km:.0f} km · "
                 f"i={cfg.orbit.inclination_deg:.1f}° · dt={cfg.orbit.time_step_sec:g} s"
@@ -69,11 +69,11 @@ def render_viz_tab(
             key="download_vizard_bin",
         )
 
-        with st.skeleton(height=1260):
+        with st.skeleton(height=980):
             viz_html = cached_realtime_viz_html(result, sim_key, plotly_script_src=plotly_src)
             st.iframe(
                 viz_html,
-                height=1260,
+                height=980,
                 alt=(
                     f"Interactive 3D spacecraft orbit and attitude visualization for "
                     f"{active_scenario.name} at {cfg.orbit.altitude_km:.0f} km altitude"
@@ -88,7 +88,7 @@ def render_telemetry_tab(result: SimulationResult, cfg: SidebarConfig) -> None:
 
     with st.container(border=True):
         controls = _card_header(
-            "Telemetry & power time series",
+            "5. Telemetry & power",
             "Battery SoC, solar generation, bus loads, and orbital eclipse intervals",
         )
         x_mode = str(

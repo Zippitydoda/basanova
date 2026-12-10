@@ -263,11 +263,15 @@ def discover_presets() -> dict[str, Path]:
     return ordered
 
 
-def _detect_orbit_type(inclination_deg: float, raan_deg: float) -> str:
+def detect_orbit_type(inclination_deg: float, raan_deg: float) -> str:
+    """Return matching orbit plane preset key for ``(inclination_deg, raan_deg)`` or ``'custom'``."""
     for preset_key, (preset_inc, preset_raan) in ORBIT_TYPE_PRESETS.items():
         if abs(inclination_deg - preset_inc) < 1e-3 and abs(raan_deg - preset_raan) < 1e-3:
             return preset_key
     return "custom"
+
+
+_detect_orbit_type = detect_orbit_type
 
 
 def load_preset_into_state(preset_key: str, path: Path, base_spacecraft: SpacecraftConfig) -> None:
@@ -279,7 +283,11 @@ def load_preset_into_state(preset_key: str, path: Path, base_spacecraft: Spacecr
     st.session_state.altitude_km = float(scenario.orbit.altitude_km)
     st.session_state.inclination_deg = float(scenario.orbit.inclination_deg)
     st.session_state.raan_deg = float(scenario.orbit.raan_deg)
-    st.session_state.orbit_type = _detect_orbit_type(
+    st.session_state["last_orbit_angles"] = (
+        float(scenario.orbit.inclination_deg),
+        float(scenario.orbit.raan_deg),
+    )
+    st.session_state.orbit_type = detect_orbit_type(
         float(scenario.orbit.inclination_deg),
         float(scenario.orbit.raan_deg),
     )

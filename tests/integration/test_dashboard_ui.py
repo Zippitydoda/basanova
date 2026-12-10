@@ -8,11 +8,9 @@ from pathlib import Path
 from streamlit.testing.v1 import AppTest
 
 from basanova.dashboard import (
-    TAB_CAPACITY,
-    TAB_COMPARE,
-    TAB_EDITOR,
-    TAB_TELEMETRY,
-    TAB_VERIFY,
+    ANALYSIS_CAPACITY,
+    ANALYSIS_COMPARE,
+    ANALYSIS_VERIFY,
 )
 from basanova.dashboard.state import (
     _detect_orbit_type,
@@ -60,8 +58,9 @@ def test_modern_streamlit_architecture_and_accessibility_guards(project_root: Pa
 
     found_iframe = False
     found_fragment = False
-    found_dynamic_tabs = False
+    found_lazy_expander = False
     checked_alt_calls = 0
+    checked_select_calls = 0
 
     for py_path in source_files:
         tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
@@ -85,23 +84,33 @@ def test_modern_streamlit_architecture_and_accessibility_guards(project_root: Pa
                     assert node.func.value.attr != "v1", f"Deprecated components.v1 used in {py_path.name}"
                 if attr == "iframe":
                     found_iframe = True
-                if attr == "tabs":
+                if attr == "expander":
                     on_change_kw = next((kw for kw in node.keywords if kw.arg == "on_change"), None)
                     if (
                         on_change_kw is not None
                         and isinstance(on_change_kw.value, ast.Constant)
                         and on_change_kw.value.value == "rerun"
                     ):
-                        found_dynamic_tabs = True
+                        found_lazy_expander = True
                 # Every author-content display call must specify a keyword-only alt= description
                 if attr in alt_required_cmds:
                     checked_alt_calls += 1
                     assert "alt" in kw_names, f"Missing alt= on st.{attr} in {py_path.name}:{node.lineno}"
+                # Disallow free-text typing in dropdown menus
+                if attr in {"selectbox", "multiselect"}:
+                    checked_select_calls += 1
+                    filter_kw = next((kw for kw in node.keywords if kw.arg == "filter_mode"), None)
+                    assert (
+                        filter_kw is not None
+                        and isinstance(filter_kw.value, ast.Constant)
+                        and filter_kw.value.value is None
+                    ), f"Expected filter_mode=None on {attr} in {py_path.name}:{node.lineno}"
 
     assert found_iframe, "Expected isolated st.iframe usage in dashboard"
     assert found_fragment, "Expected @st.fragment isolation in dashboard"
-    assert found_dynamic_tabs, "Expected st.tabs(..., on_change='rerun') dynamic tabs in dashboard"
+    assert found_lazy_expander, "Expected st.expander(..., on_change='rerun') lazy expanders in dashboard"
     assert checked_alt_calls >= 6
+    assert checked_select_calls >= 4
 
 
 def test_streamlit_app_renders_and_compares_runs(project_root: Path) -> None:
@@ -121,8 +130,9 @@ def test_streamlit_app_renders_and_compares_runs(project_root: Path) -> None:
     assert len(at.session_state["pinned_runs"]) == 2
     assert at.session_state["pinned_runs"][1][0].endswith("(2)")
 
-    # Switch to Compare runs tab and exercise Clear -> empty info banner -> Compare 3 solar models -> Load 4 presets
-    at.session_state["active_tab"] = TAB_COMPARE
+    # Open Analysis & verification drawer -> Compare runs and exercise Clear -> empty info banner -> Compare 3 -> Load 4
+    at.session_state["analysis_verify_exp"] = True
+    at.session_state["analysis_view"] = ANALYSIS_COMPARE
     at.run()
     assert not at.exception
 
@@ -202,29 +212,40 @@ def test_deferred_export_generators_slider_reactivity_and_sidebar_callbacks(proj
     assert at.session_state["inclination_deg"] == 97.4
     assert at.session_state["raan_deg"] == 90.0
 
+    # Moving either Inclination or RAAN away from a preset switches orbit_type to 'custom'
+    at.slider(key="inclination_deg").set_value(63.5).run()
+    assert not at.exception
+    assert at.session_state["orbit_type"] == "custom"
 
-def test_dynamic_tabs_interactive_telemetry_editor_capacity_and_verify(project_root: Path) -> None:
-    """Verify every dynamic tab renders and executes its interactive controls (expander, form, capacity sweep)."""
+    at.selectbox(key="orbit_type").select("iss").run()
+    assert not at.exception
+    assert at.session_state["inclination_deg"] == 51.6
+    assert at.session_state["raan_deg"] == 0.0
+
+    at.slider(key="raan_deg").set_value(45.0).run()
+    assert not at.exception
+    assert at.session_state["orbit_type"] == "custom"
+
+
+def test_vertical_sections_and_analysis_drawer_interactions(project_root: Path) -> None:
+    """Verify vertical Telemetry/Schedule sections and the collapsible Analysis & verification drawer."""
     at = AppTest.from_file(str(project_root / "app.py"), default_timeout=40)
     at.run()
     assert not at.exception
 
-    # 1. Telemetry tab: open the component breakdown expander and confirm DataFrame renders
-    at.session_state["active_tab"] = TAB_TELEMETRY
+    # 1. Telemetry section: open the component breakdown expander and confirm DataFrame renders
     at.session_state["telemetry_breakdown_exp"] = True
     at.run()
     assert not at.exception
     assert len(at.dataframe) >= 1
 
-    # 2. Schedule & components editor tab: submit the edit form cleanly
-    at.session_state["active_tab"] = TAB_EDITOR
-    at.run()
-    assert not at.exception
+    # 2. Schedule & components section: submit the edit form cleanly on the main page
     _click_button_by_label(at, "Apply schedule and component edits")
     assert not at.exception
 
-    # 3. Capacity sweep tab: shrink max_passes to 2 for speed, submit sweep form, and verify outputs render
-    at.session_state["active_tab"] = TAB_CAPACITY
+    # 3. Open Analysis & verification -> Capacity sweep: shrink max_passes to 2 for speed and run sweep
+    at.session_state["analysis_verify_exp"] = True
+    at.session_state["analysis_view"] = ANALYSIS_CAPACITY
     at.run()
     assert not at.exception
     at.number_input(key="cap_max_passes").set_value(2)
@@ -234,8 +255,8 @@ def test_dynamic_tabs_interactive_telemetry_editor_capacity_and_verify(project_r
     assert len(at.dataframe) >= 1
     assert any(m.label == "1. Quiet orbit recovers?" for m in at.metric)
 
-    # 4. Hand-calc verification tab: verify PASS banner and 4-row analytical comparison table
-    at.session_state["active_tab"] = TAB_VERIFY
+    # 4. Analysis & verification -> Hand-calc verification: verify PASS banner and 4-row table
+    at.session_state["analysis_view"] = ANALYSIS_VERIFY
     at.run()
     assert not at.exception
     assert any("Final SoC agrees" in s.value for s in at.success)

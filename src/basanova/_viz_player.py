@@ -133,7 +133,7 @@ def build_realtime_visualizer_html(
     vec_len_km = max(1800.0, (req_km + result.altitude_km) * 0.28)
 
     fig_3d = build_3d_orbit_visualizer(result, step_idx=0, animate=False)
-    fig_3d.update_layout(annotations=[], height=700, margin={"l": 0, "r": 0, "t": 16, "b": 10})
+    fig_3d.update_layout(annotations=[], height=560, margin={"l": 0, "r": 0, "t": 12, "b": 8})
     dyn3d_indices = _resolve_trace_indices(
         cast(tuple[BaseTraceType, ...], fig_3d.data),
         [
@@ -155,7 +155,7 @@ def build_realtime_visualizer_html(
         )
 
     fig_2d = build_2d_ground_track_figure(result, step_idx=0)
-    fig_2d.update_layout(height=360)
+    fig_2d.update_layout(height=300, margin={"l": 48, "r": 22, "t": 36, "b": 40})
     dyn2d_indices = _resolve_trace_indices(
         cast(tuple[BaseTraceType, ...], fig_2d.data),
         [{"Spacecraft Now"}, {"Sub-Sat Point"}],

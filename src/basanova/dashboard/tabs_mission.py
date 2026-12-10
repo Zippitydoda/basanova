@@ -1,4 +1,4 @@
-"""Dashboard tabs for live schedule/component editing and multi-run comparison."""
+"""Dashboard sections for live schedule/component editing and multi-run comparison."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import streamlit as st
 from ..dashboard_helpers import comparison_summary_df, config_cache_key, scenario_to_yaml_string
 from ..models import ScenarioConfig, SpacecraftConfig
 from ..simulation import find_missing_slew_warnings
+from .sidebar import OnChangeMode
 from .state import (
     MAX_PINNED_RUNS,
-    OrbitSummaryInfo,
     SidebarConfig,
     cached_comparison_figure,
     cached_load_scenario,
@@ -20,7 +20,7 @@ from .state import (
 )
 
 
-def _schedule_column_config(active_spacecraft: SpacecraftConfig) -> dict[str, Any]:
+def _schedule_column_config(base_spacecraft: SpacecraftConfig) -> dict[str, Any]:
     return {
         "orbit": st.column_config.TextColumn(
             "Orbit ('all', '1', '1,2', 'absolute')",
@@ -45,7 +45,7 @@ def _schedule_column_config(active_spacecraft: SpacecraftConfig) -> dict[str, An
         ),
         "activity": st.column_config.SelectboxColumn(
             "Activity",
-            options=list(active_spacecraft.activities.keys()),
+            options=list(base_spacecraft.activities.keys()),
             default="imaging",
             required=True,
         ),
@@ -63,88 +63,99 @@ def _component_column_config() -> dict[str, Any]:
     }
 
 
-def render_editor_tab(
+def render_schedule_section(
+    base_spacecraft: SpacecraftConfig,
+    slider_mode: OnChangeMode,
+) -> tuple[bool, bool, Any, Any]:
+    """Render Section 3 (Schedule & components) and return heater/slew toggles plus post-sim slots."""
+    with st.container(border=True):
+        st.subheader("3. Schedule & components", icon=":material/edit_calendar:", anchor=False)
+        st.caption(
+            "Configure thermal/slew automation, edit scheduled mission activities, and adjust "
+            "component power draw."
+        )
+
+        toggle_cols = st.columns(2)
+        auto_heaters = toggle_cols[0].toggle(
+            "Auto-enable heaters in eclipse (10 W)",
+            key="auto_heaters",
+            on_change=slider_mode,
+        )
+        auto_slew = toggle_cols[1].toggle(
+            "Auto-insert transition slews (1 min)",
+            key="auto_slew",
+            help="Automatically insert 1-minute slews in free schedule gaps whenever pointing changes",
+            on_change=slider_mode,
+        )
+
+        slew_warning_slot = st.empty()
+
+        with st.form("schedule_and_components_form", border=False):
+            st.markdown("**Mission activity schedule**")
+            st.caption(
+                "Add, edit, or delete scheduled activities, then apply changes below to re-simulate."
+            )
+            edited_events_df = st.data_editor(
+                st.session_state.events_df,
+                num_rows="dynamic",
+                hide_index=True,
+                key="schedule_editor",
+                column_order=("orbit", "start_min", "duration_min", "activity", "label"),
+                column_config=_schedule_column_config(base_spacecraft),
+                alt="Editable mission activity schedule by orbit, start time, duration, and activity",
+            )
+            st.markdown("**Component power draw table (watts)**")
+            edited_components_df = st.data_editor(
+                st.session_state.comp_df,
+                num_rows="fixed",
+                hide_index=True,
+                key="component_editor",
+                disabled=["component", "mode", "is_default", "notes"],
+                column_config=_component_column_config(),
+                alt="Editable spacecraft component power draw in watts by operating mode",
+            )
+            if st.form_submit_button(
+                "Apply schedule and component edits",
+                type="primary",
+                icon=":material/check:",
+            ):
+                st.session_state.events_df = edited_events_df
+                st.session_state.comp_df = edited_components_df
+                st.rerun()
+
+        yaml_export_slot = st.empty()
+
+    return bool(auto_heaters), bool(auto_slew), slew_warning_slot, yaml_export_slot
+
+
+def populate_schedule_post_sim(
+    slew_warning_slot: Any,
+    yaml_export_slot: Any,
     active_spacecraft: SpacecraftConfig,
     active_scenario: ScenarioConfig,
     cfg: SidebarConfig,
-    orbit_info: OrbitSummaryInfo,
 ) -> None:
-    """Render live mission schedule/component editors, slew diagnostics, and YAML export."""
-    with st.grid(3, min_column_width=190):
-        st.metric(
-            f"Orbital period ({cfg.orbit.altitude_km:.0f} km)",
-            f"{orbit_info.period_min:.2f} min",
-            icon=":material/schedule:",
-            border=True,
-            height="stretch",
-        )
-        st.metric(
-            "Sunlit window",
-            f"{orbit_info.sun_min:.1f} min/orb",
-            icon=":material/wb_sunny:",
-            border=True,
-            height="stretch",
-        )
-        st.metric(
-            "Eclipse window",
-            f"{orbit_info.ecl_min:.1f} min/orb",
-            icon=":material/dark_mode:",
-            border=True,
-            height="stretch",
-        )
-
+    """Fill post-simulation slew diagnostics and YAML export button inside Section 3."""
     slew_warnings = find_missing_slew_warnings(active_spacecraft, active_scenario)
     if slew_warnings:
         warn_lines = "\n".join(f"- {warning}" for warning in slew_warnings)
-        st.warning(
-            "Enable *Auto-insert transition slews* in the sidebar or add explicit slews:\n" + warn_lines,
+        slew_warning_slot.warning(
+            "Enable *Auto-insert transition slews* above or add explicit slews:\n" + warn_lines,
             title="Missing transition slews detected",
             icon=":material/warning:",
         )
 
-    with st.form("schedule_and_components_form"):
-        st.subheader("1. Mission activity schedule", icon=":material/calendar_month:")
-        st.caption(
-            "Add, edit, or delete scheduled activities, then apply changes below to re-simulate."
-        )
-        edited_events_df = st.data_editor(
-            st.session_state.events_df,
-            num_rows="dynamic",
-            hide_index=True,
-            key="schedule_editor",
-            column_order=("orbit", "start_min", "duration_min", "activity", "label"),
-            column_config=_schedule_column_config(active_spacecraft),
-            alt="Editable mission activity schedule by orbit, start time, duration, and activity",
-        )
-        st.subheader("2. Component power draw table (watts)", icon=":material/electrical_services:")
-        edited_components_df = st.data_editor(
-            st.session_state.comp_df,
-            num_rows="fixed",
-            hide_index=True,
-            key="component_editor",
-            disabled=["component", "mode", "is_default", "notes"],
-            column_config=_component_column_config(),
-            alt="Editable spacecraft component power draw in watts by operating mode",
-        )
-        if st.form_submit_button(
-            "Apply schedule and component edits",
-            type="primary",
-            icon=":material/check:",
-        ):
-            st.session_state.events_df = edited_events_df
-            st.session_state.comp_df = edited_components_df
-            st.rerun()
-
-    with st.container(horizontal=True, horizontal_alignment="right"):
-        st.download_button(
-            "Export modified scenario as YAML",
-            data=lambda: scenario_to_yaml_string(active_scenario).encode("utf-8"),
-            file_name=f"{cfg.selected_preset}_custom.yaml",
-            mime="text/yaml",
-            on_click="ignore",
-            icon=":material/download:",
-            key="download_scenario_yaml",
-        )
+    with yaml_export_slot.container():
+        with st.container(horizontal=True, horizontal_alignment="right"):
+            st.download_button(
+                "Export modified scenario as YAML",
+                data=lambda: scenario_to_yaml_string(active_scenario).encode("utf-8"),
+                file_name=f"{cfg.selected_preset}_custom.yaml",
+                mime="text/yaml",
+                on_click="ignore",
+                icon=":material/download:",
+                key="download_scenario_yaml",
+            )
 
 
 def _load_all_starter_scenarios(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
@@ -244,6 +255,7 @@ def _render_compare_results() -> None:
         "Displayed runs",
         options=all_labels,
         default=all_labels,
+        filter_mode=None,
         key="compare_displayed_runs",
     )
     compare_x_mode = str(
@@ -300,7 +312,7 @@ def render_compare_tab(
 
     if not st.session_state.pinned_runs:
         st.info(
-            "Click **Save run to comparison** above, or use one of the quick-compare buttons "
+            "Click **Save run to comparison** in the sidebar, or use one of the quick-compare buttons "
             "(**Load all 4 starter scenarios** or **Compare all 3 solar models**).",
             title="No runs pinned yet",
             icon=":material/bookmarks:",

@@ -13,6 +13,23 @@ from .constants import REQ_EARTH_KM
 from .simulation import SimulationResult
 from .telemetry_utils import ACTIVITY_COLORS, display_activity_series
 
+_DARK_GRID = "rgba(148, 163, 184, 0.16)"
+_DARK_ZERO = "rgba(148, 163, 184, 0.28)"
+_DARK_LINE = "#334155"
+_DARK_TEXT = "#cbd5e1"
+
+
+def _style_dark_axis(fig: go.Figure, *, row: int, col: int) -> None:
+    axis_style = {
+        "gridcolor": _DARK_GRID,
+        "zerolinecolor": _DARK_ZERO,
+        "linecolor": _DARK_LINE,
+        "tickfont": {"color": _DARK_TEXT},
+        "title_font": {"color": _DARK_TEXT},
+    }
+    fig.update_xaxes(**axis_style, row=row, col=col)
+    fig.update_yaxes(**axis_style, row=row, col=col)
+
 
 def _add_ecliptic_plane_panel(
     fig: go.Figure,
@@ -31,7 +48,7 @@ def _add_ecliptic_plane_panel(
         x1=0.0,
         y0=-earth_radius_km,
         y1=earth_radius_km,
-        fillcolor="rgba(71, 85, 105, 0.25)",
+        fillcolor="rgba(148, 163, 184, 0.12)",
         line={"width": 0},
         layer="below",
         row=1,
@@ -43,8 +60,8 @@ def _add_ecliptic_plane_panel(
             x=earth_radius_km * np.cos(angles_rad),
             y=earth_radius_km * np.sin(angles_rad),
             fill="toself",
-            fillcolor="rgba(56, 189, 248, 0.28)",
-            line={"color": "#0284c7", "width": 2},
+            fillcolor="rgba(56, 189, 248, 0.24)",
+            line={"color": "#38bdf8", "width": 2},
             name="Earth",
             showlegend=False,
             hoverinfo="skip",
@@ -70,7 +87,7 @@ def _add_ecliptic_plane_panel(
             x=[float(r_km[clamped_idx, 0])],
             y=[float(r_km[clamped_idx, 1])],
             mode="markers",
-            marker={"size": 12, "color": "#facc15", "line": {"color": "#0f172a", "width": 2}},
+            marker={"size": 12, "color": "#facc15", "line": {"color": "#060b19", "width": 2}},
             name="Spacecraft Now",
             showlegend=False,
         ),
@@ -86,6 +103,7 @@ def _add_ecliptic_plane_panel(
         col=1,
     )
     fig.update_yaxes(title_text="Y (km)", range=[-axis_limit_km, axis_limit_km], row=1, col=1)
+    _style_dark_axis(fig, row=1, col=1)
 
 
 def _add_ground_track_panel(
@@ -106,7 +124,7 @@ def _add_ground_track_panel(
             x1=night_end_lon,
             y0=-95.0,
             y1=95.0,
-            fillcolor="rgba(100, 116, 139, 0.18)",
+            fillcolor="rgba(148, 163, 184, 0.12)",
             line={"width": 0},
             layer="below",
             row=1,
@@ -131,7 +149,7 @@ def _add_ground_track_panel(
             x=[float(lon_deg[clamped_idx])],
             y=[float(lat_deg[clamped_idx])],
             mode="markers",
-            marker={"size": 12, "color": "#facc15", "line": {"color": "#0f172a", "width": 2}},
+            marker={"size": 12, "color": "#facc15", "line": {"color": "#060b19", "width": 2}},
             name="Sub-Sat Point",
             showlegend=False,
         ),
@@ -146,6 +164,7 @@ def _add_ground_track_panel(
         col=2,
     )
     fig.update_yaxes(title_text="Latitude (°)", range=[-95, 95], tickvals=[-60, -30, 0, 30, 60], row=1, col=2)
+    _style_dark_axis(fig, row=1, col=2)
 
 
 def build_2d_ground_track_figure(result: SimulationResult, step_idx: int = 0) -> go.Figure:
@@ -171,11 +190,13 @@ def build_2d_ground_track_figure(result: SimulationResult, step_idx: int = 0) ->
     _add_ecliptic_plane_panel(fig, r_km, background_idx, background_colors, clamped_idx)
     _add_ground_track_panel(fig, r_km, background_idx, background_colors, clamped_idx)
 
+    fig.update_annotations(font={"color": "#e2e8f0", "size": 13})
     fig.update_layout(
-        height=400,
+        height=340,
         uirevision="ground_track_2d",
-        font={"size": 13},
-        margin={"l": 50, "r": 30, "t": 45, "b": 45},
-        template="plotly_white",
+        font={"size": 12, "color": "#e2e8f0"},
+        margin={"l": 50, "r": 24, "t": 40, "b": 42},
+        paper_bgcolor="#0b1220",
+        plot_bgcolor="#060b19",
     )
     return fig

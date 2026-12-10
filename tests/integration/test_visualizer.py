@@ -277,6 +277,8 @@ def test_realtime_visualizer_performance_optimizations(
 
     fig_2d = build_2d_ground_track_figure(res_5orb, step_idx=0)
     assert len(fig_2d.data) == 5
+    assert fig_2d.layout.paper_bgcolor == "#0b1220"
+    assert fig_2d.layout.plot_bgcolor == "#060b19"
     # Static orbit & ground-track background traces are decimated instead of 5,600+ DOM nodes
     assert len(fig_2d.data[1].x) <= 600
     assert len(fig_2d.data[3].x) <= 600
@@ -286,6 +288,9 @@ def test_realtime_visualizer_performance_optimizations(
     assert "sampleFrameAtTime" in html_doc
     assert "lastStyleKey" in html_doc
     assert "pendingIdx" in html_doc
+    assert "cockpit-main" in html_doc
+    assert "btnToggle2d" in html_doc
+    assert 'id="wrap2d"' in html_doc
 
 
 def test_realtime_visualizer_placeholder_safety_and_trace_names(

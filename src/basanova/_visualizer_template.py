@@ -38,26 +38,44 @@ __PLOTLY_SCRIPT__
     background: #060b19;
     border: 1px solid #1e293b;
     border-radius: 12px;
-    padding: 14px;
+    padding: 12px;
+  }
+  .cockpit-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.85fr) minmax(240px, 1fr);
+    gap: 12px;
+    align-items: stretch;
+    margin-bottom: 12px;
+  }
+  .stage-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .hud-col {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
   }
   .controls {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     background: #0f172a;
     border: 1px solid #334155;
     border-radius: 10px;
-    padding: 10px 14px;
-    margin-bottom: 12px;
+    padding: 9px 12px;
   }
   button.ctrl-btn {
     border: 1px solid #38bdf8;
     background: #0284c7;
     color: #ffffff;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
-    padding: 7px 14px;
+    padding: 6px 12px;
     border-radius: 7px;
     cursor: pointer;
     white-space: nowrap;
@@ -73,42 +91,44 @@ __PLOTLY_SCRIPT__
     color: #f8fafc;
     border: 1px solid #475569;
     border-radius: 7px;
-    padding: 7px 10px;
-    font-size: 14px;
+    padding: 6px 9px;
+    font-size: 13px;
   }
   input.scrubber {
-    flex: 1 1 260px;
+    flex: 1 1 180px;
     accent-color: #38bdf8;
     cursor: pointer;
     height: 8px;
+    min-width: 100px;
   }
   .time-readout {
     font-family: Consolas, monospace;
-    font-size: 14px;
+    font-size: 13px;
     color: #cbd5e1;
     white-space: nowrap;
   }
   .hud-grid {
     display: grid;
-    grid-template-columns: repeat(6, minmax(120px, 1fr));
-    gap: 10px;
-    margin-bottom: 12px;
-  }
-  @media (max-width: 900px) {
-    .hud-grid { grid-template-columns: repeat(3, minmax(120px, 1fr)); }
+    grid-template-columns: 1fr;
+    gap: 8px;
+    height: 100%;
   }
   .hud-card {
     background: #0f172a;
     border: 1px solid #334155;
+    border-left: 3px solid #38bdf8;
     border-radius: 9px;
     padding: 9px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
   }
   .hud-label {
-    font-size: 12px;
+    font-size: 11px;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.06em;
     color: #94a3b8;
-    margin-bottom: 4px;
+    margin-bottom: 3px;
   }
   .hud-val {
     font-size: 17px;
@@ -117,7 +137,7 @@ __PLOTLY_SCRIPT__
     font-family: Consolas, monospace;
   }
   .hud-sub {
-    font-size: 13px;
+    font-size: 12px;
     color: #cbd5e1;
     margin-top: 2px;
   }
@@ -125,60 +145,87 @@ __PLOTLY_SCRIPT__
     border: 1px solid #1e293b;
     border-radius: 10px;
     overflow: hidden;
-    margin-bottom: 12px;
+    background: #060b19;
+  }
+  .plot-wrap.stage-3d {
+    flex: 1 1 auto;
+  }
+  .plot-wrap.map-2d {
+    background: #0b1220;
+  }
+  @media (max-width: 960px) {
+    .cockpit-main {
+      grid-template-columns: 1fr;
+    }
+    .hud-grid {
+      grid-template-columns: repeat(3, minmax(120px, 1fr));
+      height: auto;
+    }
+  }
+  @media (max-width: 600px) {
+    .hud-grid {
+      grid-template-columns: repeat(2, minmax(120px, 1fr));
+    }
   }
 </style>
 </head>
 <body>
 <div class="viz-shell">
-  <div class="controls">
-    <button id="btnPlay" class="ctrl-btn" type="button">Play</button>
-    <button id="btnReset" class="ctrl-btn secondary" type="button">Reset</button>
-    <select id="selSpeed" class="ctrl-select" aria-label="Playback Speed">
-      <option value="3">3 min/s</option>
-      <option value="6" selected>6 min/s</option>
-      <option value="15">15 min/s</option>
-      <option value="30">30 min/s</option>
-    </select>
-    <input id="scrubber" class="scrubber" type="range" min="0" max="0" step="1" value="0" />
-    <span id="timeCounter" class="time-readout">t = 0.0 / 0.0 min</span>
+  <div class="cockpit-main">
+    <div class="stage-col">
+      <div class="plot-wrap stage-3d"><div id="plot3d"></div></div>
+      <div class="controls">
+        <button id="btnPlay" class="ctrl-btn" type="button">Play</button>
+        <button id="btnReset" class="ctrl-btn secondary" type="button">Reset</button>
+        <select id="selSpeed" class="ctrl-select" aria-label="Playback Speed">
+          <option value="3">3 min/s</option>
+          <option value="6" selected>6 min/s</option>
+          <option value="15">15 min/s</option>
+          <option value="30">30 min/s</option>
+        </select>
+        <input id="scrubber" class="scrubber" type="range" min="0" max="0" step="1" value="0" aria-label="Simulation timeline" />
+        <span id="timeCounter" class="time-readout">t = 0.0 / 0.0 min</span>
+        <button id="btnToggle2d" class="ctrl-btn secondary" type="button" aria-expanded="true">Hide 2D map</button>
+      </div>
+    </div>
+
+    <div class="hud-col">
+      <div class="hud-grid">
+        <div class="hud-card">
+          <div class="hud-label">Time / Orbit</div>
+          <div id="hudTime" class="hud-val">-</div>
+          <div id="hudOrb" class="hud-sub">-</div>
+        </div>
+        <div class="hud-card">
+          <div class="hud-label">Illumination</div>
+          <div id="hudEcl" class="hud-val">-</div>
+          <div id="hudEclSub" class="hud-sub">Earth Shadow Check</div>
+        </div>
+        <div class="hud-card">
+          <div class="hud-label">Activity</div>
+          <div id="hudAct" class="hud-val">-</div>
+          <div id="hudActSub" class="hud-sub">Active Mode</div>
+        </div>
+        <div class="hud-card">
+          <div class="hud-label">Array Sun-Tilt</div>
+          <div id="hudTilt" class="hud-val">-</div>
+          <div id="hudCos" class="hud-sub">-</div>
+        </div>
+        <div class="hud-card">
+          <div class="hud-label">Power Balance</div>
+          <div id="hudPower" class="hud-val">-</div>
+          <div id="hudNet" class="hud-sub">-</div>
+        </div>
+        <div class="hud-card">
+          <div class="hud-label">Battery SoC</div>
+          <div id="hudSoc" class="hud-val">-</div>
+          <div id="hudWh" class="hud-sub">-</div>
+        </div>
+      </div>
+    </div>
   </div>
 
-  <div class="hud-grid">
-    <div class="hud-card">
-      <div class="hud-label">Time / Orbit</div>
-      <div id="hudTime" class="hud-val">-</div>
-      <div id="hudOrb" class="hud-sub">-</div>
-    </div>
-    <div class="hud-card">
-      <div class="hud-label">Illumination</div>
-      <div id="hudEcl" class="hud-val">-</div>
-      <div id="hudEclSub" class="hud-sub">Earth Shadow Check</div>
-    </div>
-    <div class="hud-card">
-      <div class="hud-label">Activity</div>
-      <div id="hudAct" class="hud-val">-</div>
-      <div id="hudActSub" class="hud-sub">Active Mode</div>
-    </div>
-    <div class="hud-card">
-      <div class="hud-label">Array Sun-Tilt</div>
-      <div id="hudTilt" class="hud-val">-</div>
-      <div id="hudCos" class="hud-sub">-</div>
-    </div>
-    <div class="hud-card">
-      <div class="hud-label">Power Balance</div>
-      <div id="hudPower" class="hud-val">-</div>
-      <div id="hudNet" class="hud-sub">-</div>
-    </div>
-    <div class="hud-card">
-      <div class="hud-label">Battery SoC</div>
-      <div id="hudSoc" class="hud-val">-</div>
-      <div id="hudWh" class="hud-sub">-</div>
-    </div>
-  </div>
-
-  <div class="plot-wrap"><div id="plot3d"></div></div>
-  <div class="plot-wrap" style="background:#ffffff;"><div id="plot2d"></div></div>
+  <div id="wrap2d" class="plot-wrap map-2d"><div id="plot2d"></div></div>
 </div>
 
 <script>
@@ -190,6 +237,8 @@ __PLOTLY_SCRIPT__
 
   const btnPlay = document.getElementById("btnPlay");
   const btnReset = document.getElementById("btnReset");
+  const btnToggle2d = document.getElementById("btnToggle2d");
+  const wrap2d = document.getElementById("wrap2d");
   const selSpeed = document.getElementById("selSpeed");
   const scrubber = document.getElementById("scrubber");
   const timeCounter = document.getElementById("timeCounter");
@@ -211,6 +260,7 @@ __PLOTLY_SCRIPT__
   let currentIdx = 0;
   let simTimeMin = FRAMES.length > 0 ? FRAMES[0].t : 0.0;
   let playing = false;
+  let show2d = true;
   let lastTs = null;
   let last2dTs = -1e9;
   let lastStyleKey = "";
@@ -341,7 +391,7 @@ __PLOTLY_SCRIPT__
     }
 
     const tsNow = typeof nowTs === "number" ? nowTs : performance.now();
-    if (force2d || (tsNow - last2dTs >= 90.0)) {
+    if (show2d && (force2d || (tsNow - last2dTs >= 90.0))) {
       last2dTs = tsNow;
       jobs.push(
         Plotly.restyle("plot2d", {
@@ -408,6 +458,17 @@ __PLOTLY_SCRIPT__
     setPlaying(false);
     simTimeMin = 0.0;
     applyFrame(0, true);
+  });
+
+  btnToggle2d.addEventListener("click", function() {
+    show2d = !show2d;
+    wrap2d.style.display = show2d ? "block" : "none";
+    btnToggle2d.textContent = show2d ? "Hide 2D map" : "Show 2D map";
+    btnToggle2d.setAttribute("aria-expanded", show2d ? "true" : "false");
+    if (show2d) {
+      Plotly.Plots.resize("plot2d");
+      applyFrame(currentIdx, true);
+    }
   });
 
   function flushPendingScrub() {

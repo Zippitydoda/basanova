@@ -48,22 +48,21 @@ This editable install also registers the `basanova` CLI command (and `python -m 
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Inside the browser app (http://localhost:8501) you get a persistent sidebar (scenario presets, Reset Preset / Quiet Orbit, orbit geometry, solar model, auto eclipse heaters, `halt_on_breach` shutdown, `auto_slew` insertion, and solar array / battery sizing) and 6 interactive tabs:
+Inside the browser app (http://localhost:8501) you get a slim **Mission controls** sidebar (auto-update/apply toggle, scenario preset selector, Reset Preset / Quiet Orbit, **Save run to comparison**, and live orbital summary) paired with a top-to-bottom workflow on the main page (inputs → Mission Verdict & KPIs → visuals → collapsible analysis):
 
-1. **3D Orbit & Attitude Visualizer**:
-   - Solar-illuminated 3D Earth globe (+X sunlit dayside, -X nightside), translucent 3D Earth umbra shadow cylinder, incoming sunbeams, activity-colored orbital trajectory, ground-target & ground-station surface pins, live Solar Array Normal vector, and Target / Downlink Beam (or Nadir Sub-Sat Line).
-   - Real-time Play / Pause and Reset controls, playback speed selector (3, 6, 15, 30 min/s), timeline scrubber, 6-card live telemetry HUD, companion 2D Ecliptic & Ground-Track map, and Orbit Plane Presets (Equatorial i=0°, Mid-Inclination ISS i=51.6°, Polar Noon-Midnight i=90°, Omega=0°, Sun-Sync Dawn-Dusk i=97.4°, Omega=90° which clears Earth's shadow completely, and Custom Inclination / RAAN).
-   - One-click Prepare Standalone 3D Visualizer (.html) download and native Generate Basilisk Vizard Binary (.bin) export.
-2. **Telemetry & Power Plots**:
-   - Interactive 4-panel Plotly telemetry (Minutes or Orbit Number X-axis), Component Energy Consumption Breakdown table, and Download Telemetry CSV.
-3. **Edit Schedule & Components**:
-   - Live schedule and component-wattage data editors, missing-slew warning banner, and Export Modified Scenario as YAML.
-4. **Compare Runs**:
-   - Pin up to 12 simulation runs side-by-side, or use one-click Load All 4 Starter Scenarios and Compare All 3 Solar Models (Current Setup).
-5. **Capacity Sweep**:
-   - Sweep 0..N Imaging + Processing + Downlink cycles per orbit to answer whether a quiet orbit recovers, max sustainable passes/orbit, and the first fatal workload.
-6. **Hand-Calc Verification**:
-   - Interactive 1-orbit constant-load closed-form orbital mechanics benchmark with adjustable constant bus load and initial SoC.
+1. **Solar array & battery sizing**:
+   - Peak solar power, battery capacity, initial/minimum safe SoC sliders, off-sun solar array model (`cosine_3d`, `fixed_fraction`, `zero_off_sun`), and `halt_on_breach` bus protection toggle.
+2. **Orbit & geometry**:
+   - Altitude, Orbit Plane Presets (Equatorial i=0°, Mid-Inclination ISS i=51.6°, Polar Noon-Midnight i=90°, Omega=0°, Sun-Sync Dawn-Dusk i=97.4°, Omega=90° which clears Earth's shadow completely, and Custom Inclination / RAAN), number of orbits, start phase, step size, and live derived orbital period / sunlit / eclipse metrics.
+3. **Schedule & components**:
+   - Auto eclipse heaters and `auto_slew` toggles, missing-slew warning banner, live schedule and component-wattage data editors, and Export Modified Scenario as YAML.
+4. **3D orbit visualizer** *(after the Mission Verdict & KPI summary)*:
+   - Compact cockpit with the solar-illuminated 3D Earth globe, umbra shadow cylinder, sunbeams, activity-colored trajectory, surface pins, Solar Array Normal vector, and Target / Downlink Beam alongside a 6-card live telemetry HUD column, docked playback bar (Play/Pause, Reset, 3/6/15/30 min/s speed, scrubber, and **Hide/Show 2D map** toggle), and dark-themed companion 2D Ecliptic & Ground-Track map.
+   - One-click Standalone HTML (.html) and native Basilisk Vizard Binary (.bin) exports.
+5. **Telemetry & power**:
+   - Interactive 4-panel Plotly telemetry (Minutes or Orbit Number X-axis), Component Energy Consumption Breakdown table, and Export CSV.
+6. **Analysis & verification** *(collapsible drawer at the bottom)*:
+   - Switch between **Compare runs** (pin up to 12 runs, Load All 4 Starter Scenarios, Compare All 3 Solar Models), **Capacity sweep** (0..N Imaging + Processing + Downlink cycles/orbit), and **Hand-calc verification** (1-orbit constant-load closed-form benchmark).
 
 ### 3. Verify Against Closed-Form Hand Calculations (CLI)
 
