@@ -1,31 +1,26 @@
-"""Real-time HTML/JS animation payload serializer and standalone HTML exporter."""
+"""Real-time HTML5 Canvas animation payload serializer and standalone HTML exporter."""
 
 from __future__ import annotations
 
 import html
 import json
 import math
-from collections.abc import Sequence
-from functools import lru_cache
 from pathlib import Path
-from typing import cast
 
 import numpy as np
-from plotly.basedatatypes import BaseTraceType
-from plotly.offline import get_plotlyjs
 from plotly.utils import PlotlyJSONEncoder
 
-from ._viz_2d import build_2d_ground_track_figure
-from ._viz_3d import build_3d_orbit_visualizer, is_dead_at
+from ._viz_3d import build_3d_orbit_visualizer, decimate_segment_indices
 from ._visualizer_template import RealtimeHtmlContext, render_realtime_html
 from .constants import REQ_EARTH_KM
 from .simulation import SimulationResult
-from .telemetry_utils import ACTIVITY_COLORS, dead_mask_for_result, display_activity_label
-
-
-@lru_cache(maxsize=1)
-def _get_plotlyjs_bundle() -> str:
-    return get_plotlyjs()
+from .telemetry_utils import (
+    ACTIVITY_COLORS,
+    dead_mask_for_result,
+    display_activity_series,
+    display_activity_label,
+    iter_activity_segments,
+)
 
 
 def _safe_json_for_script(obj: object) -> str:
@@ -38,22 +33,76 @@ def _safe_json_for_script(obj: object) -> str:
     )
 
 
-def _resolve_trace_indices(
-    traces: tuple[BaseTraceType, ...],
-    selectors: Sequence[set[str]],
-    fig_label: str,
-) -> list[int]:
-    indices: list[int] = []
-    for allowed_names in selectors:
-        matched = next(
-            (idx for idx, tr in enumerate(traces) if getattr(tr, "name", None) in allowed_names),
-            None,
-        )
-        if matched is None:
-            names_desc = " / ".join(sorted(allowed_names))
-            raise RuntimeError(f"Missing expected dynamic trace '{names_desc}' in {fig_label} figure.")
-        indices.append(matched)
-    return indices
+def _build_orbit_segments_payload(result: SimulationResult) -> tuple[list[dict[str, object]], list[list[str]]]:
+    r_km = result.r_BN_N_m / 1000.0
+    n_total = len(r_km)
+    if n_total < 2:
+        return [], []
+
+    stride = max(1, n_total // 550)
+    segments: list[dict[str, object]] = []
+    legend_seen: dict[str, str] = {}
+    for seg_start, seg_end, act in iter_activity_segments(display_activity_series(result)):
+        end_i = min(seg_end + 1, n_total)
+        idx_arr = decimate_segment_indices(seg_start, end_i, stride)
+        if len(idx_arr) < 2:
+            continue
+        color = ACTIVITY_COLORS.get(act, "#94a3b8")
+        legend_seen.setdefault(act, color)
+        pts = [
+            [round(float(r_km[i, 0]), 1), round(float(r_km[i, 1]), 1), round(float(r_km[i, 2]), 1)]
+            for i in idx_arr
+        ]
+        segments.append({"act": act, "col": color, "pts": pts})
+    legend = [[act, col] for act, col in legend_seen.items()]
+    return segments, legend
+
+
+def _build_track2d_payload(result: SimulationResult) -> list[list[object]]:
+    r_km = result.r_BN_N_m / 1000.0
+    n_total = len(r_km)
+    if n_total == 0:
+        return []
+
+    idx_arr = decimate_segment_indices(0, n_total, max(1, n_total // 420))
+    pts = r_km[idx_arr]
+    norms = np.maximum(1e-6, np.linalg.norm(pts, axis=1))
+    lons = np.degrees(np.arctan2(pts[:, 1], pts[:, 0]))
+    lats = np.degrees(np.arcsin(np.clip(pts[:, 2] / norms, -1.0, 1.0)))
+    activities = display_activity_series(result)
+    return [
+        [
+            round(float(pts[k, 0]), 1),
+            round(float(pts[k, 1]), 1),
+            round(float(lons[k]), 1),
+            round(float(lats[k]), 1),
+            ACTIVITY_COLORS.get(activities[int(idx)], "#64748b"),
+        ]
+        for k, idx in enumerate(idx_arr)
+    ]
+
+
+def _build_surface_pins_payload(result: SimulationResult) -> tuple[list[list[float]], list[list[float]]]:
+    imaging_pts: list[np.ndarray] = []
+    station_pts: list[np.ndarray] = []
+    for event in result.resolved_events:
+        if event.target_pos_N is None:
+            continue
+        point_km = event.target_pos_N / 1000.0
+        if event.activity == "downlinking":
+            if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in station_pts):
+                station_pts.append(point_km)
+        elif event.activity == "imaging":
+            if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in imaging_pts):
+                imaging_pts.append(point_km)
+
+    def _serialize(pts: list[np.ndarray]) -> list[list[float]]:
+        return [
+            [round(float(p[0] * 1.008), 1), round(float(p[1] * 1.008), 1), round(float(p[2] * 1.008), 1)]
+            for p in pts
+        ]
+
+    return _serialize(imaging_pts), _serialize(station_pts)
 
 
 def _build_realtime_frame_entry(
@@ -79,7 +128,7 @@ def _build_realtime_frame_entry(
         beam_target = 0
         beam_color = "rgba(148, 163, 184, 0.55)"
 
-    # Compact JSON keys minimize 1,200-frame payload size for the browser player:
+    # Compact JSON keys minimize payload size for the Canvas browser player:
     # t=time_min, orb=1-based orbit, ecl=eclipse flag, dead=breach flag, act=activity,
     # col=fill color, rim=border color, tilt=sun tilt deg, cos=cosine factor,
     # sol=solar W, load=bus load W, soc=SoC %, wh=energy Wh,
@@ -124,43 +173,26 @@ def _build_realtime_frames_payload(
 def build_realtime_visualizer_html(
     result: SimulationResult,
     *,
-    max_points: int = 1200,
-    include_plotlyjs: bool = True,
-    plotly_script_src: str | None = None,
+    max_points: int = 600,
+    include_plotlyjs: bool = False,  # pylint: disable=unused-argument
+    plotly_script_src: str | None = None,  # pylint: disable=unused-argument
 ) -> str:
-    """Build a self-contained HTML/JS real-time player using Plotly.restyle + requestAnimationFrame."""
+    """Build a lightweight self-contained HTML5 Canvas 3D/2D real-time orbit player."""
     req_km = REQ_EARTH_KM
+    r_view_km = max(9600.0, (req_km + result.altitude_km) * 1.42)
     vec_len_km = max(1800.0, (req_km + result.altitude_km) * 0.28)
 
-    fig_3d = build_3d_orbit_visualizer(result, step_idx=0, animate=False)
-    fig_3d.update_layout(annotations=[], height=560, margin={"l": 0, "r": 0, "t": 12, "b": 8})
-    dyn3d_indices = _resolve_trace_indices(
-        cast(tuple[BaseTraceType, ...], fig_3d.data),
-        [
-            {"Spacecraft"},
-            {"Solar Array Normal"},
-            {"Target / Downlink Beam", "Nadir Sub-Sat Line"},
-        ],
-        "3D",
-    )
-    if len(result.activity_series) > 0:
-        init_act = display_activity_label(
-            str(result.activity_series[0]),
-            bool(result.in_eclipse[0]),
-            is_dead=is_dead_at(result, 0),
-        )
-        fig_3d.update_traces(
-            text=[f"<b>  {html.escape(init_act.upper())}</b>"],
-            selector={"name": "Spacecraft"},
-        )
-
-    fig_2d = build_2d_ground_track_figure(result, step_idx=0)
-    fig_2d.update_layout(height=300, margin={"l": 48, "r": 22, "t": 36, "b": 40})
-    dyn2d_indices = _resolve_trace_indices(
-        cast(tuple[BaseTraceType, ...], fig_2d.data),
-        [{"Spacecraft Now"}, {"Sub-Sat Point"}],
-        "2D",
-    )
+    orbit_segments, legend = _build_orbit_segments_payload(result)
+    imaging_pins, station_pins = _build_surface_pins_payload(result)
+    scene_payload = {
+        "reqKm": round(req_km, 3),
+        "rViewKm": round(r_view_km, 1),
+        "orbitSegments": orbit_segments,
+        "legend": legend,
+        "track2d": _build_track2d_payload(result),
+        "imagingPins": imaging_pins,
+        "stationPins": station_pins,
+    }
 
     n_total = len(result.time_sec)
     if n_total <= 0:
@@ -176,23 +208,13 @@ def build_realtime_visualizer_html(
         "minSocLimit": float(result.summary.min_soc_limit_pct),
         "scName": str(result.spacecraft.name),
         "maxTimeMin": round(float(result.time_min[-1]) if n_total > 0 else 1.0, 2),
-        "dyn3d": dyn3d_indices,
-        "dyn2d": dyn2d_indices,
+        "renderer": "canvas2d",
     }
-
-    if plotly_script_src:
-        script_tag = f'<script src="{html.escape(plotly_script_src, quote=True)}"></script>'
-    elif include_plotlyjs:
-        script_tag = f"<script>{_get_plotlyjs_bundle()}</script>"
-    else:
-        script_tag = ""
 
     return render_realtime_html(
         RealtimeHtmlContext(
             escaped_title=html.escape(result.spacecraft.name),
-            plotly_script_tag=script_tag,
-            fig3d_json=_safe_json_for_script(fig_3d.to_plotly_json()),
-            fig2d_json=_safe_json_for_script(fig_2d.to_plotly_json()),
+            scene_json=_safe_json_for_script(scene_payload),
             frames_json=_safe_json_for_script(_build_realtime_frames_payload(result, indices, vec_len_km, req_km)),
             meta_json=_safe_json_for_script(meta_payload),
         )
@@ -209,7 +231,7 @@ def save_3d_visualizer_html(
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     if animate and include_plotlyjs is True:
-        out.write_text(build_realtime_visualizer_html(result, include_plotlyjs=True), encoding="utf-8")
+        out.write_text(build_realtime_visualizer_html(result), encoding="utf-8")
         return out
     fig = build_3d_orbit_visualizer(result, step_idx=0, animate=animate)
     fig.write_html(str(out), include_plotlyjs=include_plotlyjs)

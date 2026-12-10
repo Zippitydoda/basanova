@@ -56,12 +56,11 @@ Inside the browser app (http://localhost:8501) you get a slim **Mission controls
    - Altitude, Orbit Plane Presets (Equatorial i=0°, Mid-Inclination ISS i=51.6°, Polar Noon-Midnight i=90°, Omega=0°, Sun-Sync Dawn-Dusk i=97.4°, Omega=90° which clears Earth's shadow completely, and Custom Inclination / RAAN), number of orbits, start phase, step size, and live derived orbital period / sunlit / eclipse metrics.
 3. **Schedule & components**:
    - Auto eclipse heaters and `auto_slew` toggles, missing-slew warning banner, live schedule and component-wattage data editors, and Export Modified Scenario as YAML.
-4. **3D orbit visualizer** *(after the Mission Verdict & KPI summary)*:
-   - Compact cockpit with the solar-illuminated 3D Earth globe, umbra shadow cylinder, sunbeams, activity-colored trajectory, surface pins, Solar Array Normal vector, and Target / Downlink Beam alongside a 6-card live telemetry HUD column, docked playback bar (Play/Pause, Reset, 3/6/15/30 min/s speed, scrubber, and **Hide/Show 2D map** toggle), and dark-themed companion 2D Ecliptic & Ground-Track map.
-   - One-click Standalone HTML (.html) and native Basilisk Vizard Binary (.bin) exports.
-5. **Telemetry & power**:
-   - Interactive 4-panel Plotly telemetry (Minutes or Orbit Number X-axis), Component Energy Consumption Breakdown table, and Export CSV.
-6. **Analysis & verification** *(collapsible drawer at the bottom)*:
+4. **3D orbit visualizer / Telemetry & power switcher** *(after the Mission Verdict & KPI summary)*:
+   - Toggle between **3D orbit visualizer** and **Telemetry & power** via a segmented switch so only one visual workspace is mounted at a time.
+   - **3D orbit visualizer**: Lightweight HTML5 `<canvas>` cockpit with the solar-illuminated Earth globe, umbra shadow cylinder, sunbeams, activity-colored trajectory, surface pins, Solar Array Normal vector, Target / Downlink Beam, drag-to-rotate + `Ctrl+scroll` / corner zoom controls, 6-card live telemetry HUD, docked playback bar (Play/Pause, Reset, 3/6/15/30 min/s speed, scrubber, and **Hide/Show 2D map** toggle), and dark-themed companion 2D Ecliptic & Ground-Track map. Includes one-click Standalone HTML (.html) and native Basilisk Vizard Binary (.bin) exports.
+   - **Telemetry & power**: Interactive 4-panel Plotly telemetry (Minutes or Orbit Number X-axis), Component Energy Consumption Breakdown table, and Export CSV.
+5. **Analysis & verification** *(collapsible drawer at the bottom)*:
    - Switch between **Compare runs** (pin up to 12 runs, Load All 4 Starter Scenarios, Compare All 3 Solar Models), **Capacity sweep** (0..N Imaging + Processing + Downlink cycles/orbit), and **Hand-calc verification** (1-orbit constant-load closed-form benchmark).
 
 ### 3. Verify Against Closed-Form Hand Calculations (CLI)

@@ -185,14 +185,10 @@ def cached_realtime_viz_html(
     _result: SimulationResult,
     sim_key: str,  # pylint: disable=unused-argument
     *,
-    plotly_script_src: str | None = None,
+    plotly_script_src: str | None = None,  # pylint: disable=unused-argument
 ) -> str:
-    """Build and cache real-time visualizer HTML keyed by serialized config ``sim_key``."""
-    return build_realtime_visualizer_html(
-        _result,
-        include_plotlyjs=plotly_script_src is None,
-        plotly_script_src=plotly_script_src,
-    )
+    """Build and cache real-time Canvas visualizer HTML keyed by serialized config ``sim_key``."""
+    return build_realtime_visualizer_html(_result)
 
 
 def build_standalone_viz_html_bytes(result: SimulationResult) -> bytes:

@@ -117,7 +117,8 @@ def test_cli_exports_viz_html_and_vizard_bin(spacecraft_yaml: Path, scenarios_di
     assert html_out.exists() and html_out.stat().st_size > 20_000
     html_text = html_out.read_text(encoding="utf-8")
     assert "<!DOCTYPE html>" in html_text
-    assert "Plotly.restyle" in html_text
+    assert "canvas3d" in html_text
+    assert "requestAnimationFrame" in html_text
     assert bin_out.exists() and bin_out.stat().st_size > 10_000
 
 

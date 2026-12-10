@@ -242,7 +242,8 @@ def test_realtime_visualizer_xss_escaping_and_self_contained_html(
         include_plotlyjs=False,
         plotly_script_src='/static/plotly.js" onload="alert(1)',
     )
-    assert "Plotly.restyle" in html_no_js
+    assert "canvas3d" in html_no_js
+    assert "canvas2d" in html_no_js
     assert "requestAnimationFrame" in html_no_js
     assert ".textContent" in html_no_js
     assert ".innerHTML" not in html_no_js
@@ -254,13 +255,13 @@ def test_realtime_visualizer_xss_escaping_and_self_contained_html(
     assert script_match is not None
     assert "\u2028" not in script_match.group(1)
     assert "\u2029" not in script_match.group(1)
-    # Script src quotes must be HTML-attribute escaped so onload injection cannot break out of src="..."
+    # Injected attribute payload must never appear in the Canvas HTML
     assert 'onload="alert(1)' not in html_no_js
 
-    # Offline export must inline plotly.js instead of pulling from external CDNs
+    # Offline export is completely self-contained (zero CDN links) and compact (< 600 KB)
     html_doc = build_realtime_visualizer_html(res_evil, include_plotlyjs=True)
     assert 'src="https://cdn.plot.ly' not in html_doc
-    assert len(html_doc) > 1_000_000
+    assert 10_000 < len(html_doc) < 600_000
 
     static_html = save_3d_visualizer_html(res_evil, tmp_path / "offline_3d.html", animate=False)
     static_text = static_html.read_text(encoding="utf-8")
@@ -272,7 +273,7 @@ def test_realtime_visualizer_performance_optimizations(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Verify 2D marker decimation and batched/interpolated realtime JS loop hooks are present."""
+    """Verify 2D marker decimation, Canvas cockpit controls, and decimated Plotly telemetry traces."""
     res_5orb = run_simulation(spacecraft_cfg, load_preset("easy"), num_orbits=5.0)
 
     fig_2d = build_2d_ground_track_figure(res_5orb, step_idx=0)
@@ -283,38 +284,51 @@ def test_realtime_visualizer_performance_optimizations(
     assert len(fig_2d.data[1].x) <= 600
     assert len(fig_2d.data[3].x) <= 600
 
-    html_doc = build_realtime_visualizer_html(res_5orb, include_plotlyjs=False)
-    assert "META.dyn3d" in html_doc
+    html_doc = build_realtime_visualizer_html(res_5orb)
+    assert "canvas3d" in html_doc
+    assert "canvas2d" in html_doc
     assert "sampleFrameAtTime" in html_doc
-    assert "lastStyleKey" in html_doc
     assert "pendingIdx" in html_doc
     assert "cockpit-main" in html_doc
     assert "btnToggle2d" in html_doc
+    assert "btnZoomIn" in html_doc
+    assert "btnZoomOut" in html_doc
+    assert "btnResetView" in html_doc
     assert 'id="wrap2d"' in html_doc
+    assert "e.ctrlKey" in html_doc
+
+    easy_scen = load_preset("easy")
+    long_scen = dataclasses.replace(
+        easy_scen,
+        orbit=dataclasses.replace(easy_scen.orbit, num_orbits=2.0, time_step_sec=2.0),
+    )
+    res_long = run_simulation(spacecraft_cfg, long_scen)
+    assert len(res_long.time_sec) > 2500
+    fig_tel = build_telemetry_figure(res_long, x_mode="minutes")
+    assert len(fig_tel.data[0].x) <= 1700
+    assert abs(float(np.min(fig_tel.data[0].y)) - res_long.summary.min_soc_pct) < 1e-6
 
 
 def test_realtime_visualizer_placeholder_safety_and_trace_names(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Verify single-pass template substitution prevents double-expansion and resolves dynamic trace names."""
-    tricky_sc = dataclasses.replace(spacecraft_cfg, name="Sat __FIG3D_JSON__ <!--test-->")
+    """Verify single-pass template substitution prevents double-expansion and emits valid Canvas scene payloads."""
+    tricky_sc = dataclasses.replace(spacecraft_cfg, name="Sat __SCENE_JSON__ <!--test-->")
     html_doc = build_realtime_visualizer_html(
         run_simulation(tricky_sc, load_preset("basic")),
-        include_plotlyjs=False,
     )
-    assert "<title>Sat __FIG3D_JSON__ &lt;!--test--&gt; — 3D Orbit &amp; Attitude Visualizer</title>" in html_doc
+    assert "<title>Sat __SCENE_JSON__ &lt;!--test--&gt; — 3D Orbit &amp; Attitude Visualizer</title>" in html_doc
     assert "<\\!--test-->" in html_doc
 
-    fig3d_obj = _extract_embedded_json(html_doc, "FIG3D")
-    fig2d_obj = _extract_embedded_json(html_doc, "FIG2D")
+    scene_obj = _extract_embedded_json(html_doc, "SCENE")
+    frames_obj = _extract_embedded_json(html_doc, "FRAMES")
     meta_obj = _extract_embedded_json(html_doc, "META")
 
-    dyn3d_names = [fig3d_obj["data"][idx]["name"] for idx in meta_obj["dyn3d"]]
-    assert dyn3d_names[0] == "Spacecraft"
-    assert dyn3d_names[1] == "Solar Array Normal"
-    assert dyn3d_names[2] in {"Target / Downlink Beam", "Nadir Sub-Sat Line"}
-    assert [fig2d_obj["data"][idx]["name"] for idx in meta_obj["dyn2d"]] == ["Spacecraft Now", "Sub-Sat Point"]
+    assert meta_obj["renderer"] == "canvas2d"
+    assert len(scene_obj["orbitSegments"]) >= 1
+    assert len(scene_obj["track2d"]) >= 1
+    assert len(frames_obj) >= 2
 
 
 def test_realtime_visualizer_js_syntax_with_node(

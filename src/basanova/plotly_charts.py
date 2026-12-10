@@ -22,15 +22,52 @@ if TYPE_CHECKING:
     from .capacity import CapacitySweepResult
 
 
+def _decimate_plot_indices(result: SimulationResult, max_points: int = 1500) -> np.ndarray:
+    """Return sorted indices capped near ``max_points`` while keeping extrema and state transitions."""
+    n = len(result.time_sec)
+    if n <= max_points:
+        return np.arange(n, dtype=int)
+
+    base = np.linspace(0, n - 1, max_points, dtype=int)
+    critical = [
+        0,
+        n - 1,
+        int(np.argmin(result.battery_soc_pct)),
+        int(np.argmax(result.battery_soc_pct)),
+        int(np.argmax(result.total_load_w)),
+    ]
+    if result.summary.first_breach_time_min is not None:
+        breach_idx = int(np.searchsorted(result.time_min, result.summary.first_breach_time_min))
+        critical.append(min(breach_idx, n - 1))
+
+    ecl_changes = np.flatnonzero(result.in_eclipse[1:] != result.in_eclipse[:-1])
+    act_arr = np.asarray(result.activity_series)
+    act_changes = np.flatnonzero(act_arr[1:] != act_arr[:-1])
+    return np.unique(
+        np.concatenate(
+            [
+                base,
+                np.asarray(critical, dtype=int),
+                ecl_changes,
+                ecl_changes + 1,
+                act_changes,
+                act_changes + 1,
+            ]
+        )
+    )
+
+
 def _add_soc_and_power_traces(
     fig: go.Figure,
     result: SimulationResult,
     x: np.ndarray,
+    plot_idx: np.ndarray,
     x_mode: str,
-    x_unit: str,
 ) -> None:
     summary = result.summary
     limit_pct = summary.min_soc_limit_pct
+    x_unit = "orbits" if x_mode == "orbits" else "min"
+    x_plot = x[plot_idx]
     fig.add_hrect(
         y0=0.0,
         y1=limit_pct,
@@ -53,11 +90,12 @@ def _add_soc_and_power_traces(
     )
 
     display_activities = display_activity_series(result)
+    plot_activities = [display_activities[int(i)] for i in plot_idx]
     fig.add_trace(
         go.Scatter(
-            x=x,
-            y=result.battery_soc_pct,
-            customdata=np.column_stack((result.battery_energy_wh, display_activities)),
+            x=x_plot,
+            y=result.battery_soc_pct[plot_idx],
+            customdata=np.column_stack((result.battery_energy_wh[plot_idx], plot_activities)),
             mode="lines",
             name="Battery SoC (%)",
             line={"color": "#0f172a", "width": 2.6},
@@ -93,8 +131,8 @@ def _add_soc_and_power_traces(
 
     fig.add_trace(
         go.Scatter(
-            x=x,
-            y=result.solar_power_w,
+            x=x_plot,
+            y=result.solar_power_w[plot_idx],
             mode="lines",
             name="Solar Array (W)",
             fill="tozeroy",
@@ -107,8 +145,8 @@ def _add_soc_and_power_traces(
     )
     fig.add_trace(
         go.Scatter(
-            x=x,
-            y=result.total_load_w,
+            x=x_plot,
+            y=result.total_load_w[plot_idx],
             mode="lines",
             name="Total Bus Load (W)",
             line={"color": "#1d4ed8", "width": 2.0},
@@ -119,8 +157,8 @@ def _add_soc_and_power_traces(
     )
     fig.add_trace(
         go.Scatter(
-            x=x,
-            y=result.net_power_w,
+            x=x_plot,
+            y=result.net_power_w[plot_idx],
             mode="lines",
             name="Net Battery Power (W)",
             line={"color": "#059669", "width": 1.5, "dash": "dot"},
@@ -131,14 +169,47 @@ def _add_soc_and_power_traces(
     )
 
 
-def _add_component_and_activity_traces(fig: go.Figure, result: SimulationResult, x: np.ndarray) -> None:
+def _add_activity_ribbon_traces(fig: go.Figure, result: SimulationResult, x: np.ndarray) -> None:
+    if len(x) <= 1:
+        return
+    seen_activities: set[str] = set()
+    for seg_start, seg_end, activity in iter_activity_segments(display_activity_series(result)):
+        x0 = float(x[seg_start])
+        x1 = float(x[min(seg_end, len(x) - 1)])
+        show_legend = activity not in seen_activities
+        seen_activities.add(activity)
+        fig.add_trace(
+            go.Scatter(
+                x=[x0, x1, x1, x0],
+                y=[100.0, 100.0, 118.0, 118.0],
+                fill="toself",
+                fillcolor=ACTIVITY_COLORS.get(activity, "#64748b"),
+                line={"width": 0},
+                mode="lines",
+                name=f"Act: {activity}",
+                legendgroup=f"act_{activity}",
+                showlegend=show_legend,
+                hoverinfo="skip",
+            ),
+            row=4,
+            col=1,
+        )
+
+
+def _add_component_and_activity_traces(
+    fig: go.Figure,
+    result: SimulationResult,
+    x: np.ndarray,
+    plot_idx: np.ndarray,
+) -> None:
+    x_plot = x[plot_idx]
     for idx, (component_name, watts) in enumerate(result.component_power_w.items()):
         color = COMPONENT_PALETTE[idx % len(COMPONENT_PALETTE)]
         display_name = component_name.replace("_", " ").title()
         fig.add_trace(
             go.Scatter(
-                x=x,
-                y=watts,
+                x=x_plot,
+                y=watts[plot_idx],
                 mode="lines",
                 name=display_name,
                 stackgroup="components",
@@ -151,8 +222,8 @@ def _add_component_and_activity_traces(fig: go.Figure, result: SimulationResult,
 
     fig.add_trace(
         go.Scatter(
-            x=x,
-            y=result.panel_sun_angle_deg,
+            x=x_plot,
+            y=result.panel_sun_angle_deg[plot_idx],
             mode="lines",
             name="Sun-Tilt Angle (°)",
             line={"color": "#334155", "width": 1.8},
@@ -161,30 +232,7 @@ def _add_component_and_activity_traces(fig: go.Figure, result: SimulationResult,
         row=4,
         col=1,
     )
-
-    seen_activities: set[str] = set()
-    if len(x) > 1:
-        for seg_start, seg_end, activity in iter_activity_segments(display_activity_series(result)):
-            x0 = float(x[seg_start])
-            x1 = float(x[min(seg_end, len(x) - 1)])
-            show_legend = activity not in seen_activities
-            seen_activities.add(activity)
-            fig.add_trace(
-                go.Scatter(
-                    x=[x0, x1, x1, x0],
-                    y=[100.0, 100.0, 118.0, 118.0],
-                    fill="toself",
-                    fillcolor=ACTIVITY_COLORS.get(activity, "#64748b"),
-                    line={"width": 0},
-                    mode="lines",
-                    name=f"Act: {activity}",
-                    legendgroup=f"act_{activity}",
-                    showlegend=show_legend,
-                    hoverinfo="skip",
-                ),
-                row=4,
-                col=1,
-            )
+    _add_activity_ribbon_traces(fig, result, x)
 
 
 def build_telemetry_figure(
@@ -194,7 +242,6 @@ def build_telemetry_figure(
     """Create a 4-panel interactive Plotly figure with synced x-axes and unified hover."""
     x = result.orbit_number if x_mode == "orbits" else result.time_min
     x_label = "Orbit Number" if x_mode == "orbits" else "Mission Elapsed Time (minutes)"
-    x_unit = "orbits" if x_mode == "orbits" else "min"
 
     fig = make_subplots(
         rows=4,
@@ -213,8 +260,9 @@ def build_telemetry_figure(
     for x0, x1 in find_true_spans(x, result.in_eclipse):
         fig.add_vrect(x0=x0, x1=x1, fillcolor="rgba(148, 163, 184, 0.22)", line_width=0, layer="below")
 
-    _add_soc_and_power_traces(fig, result, x, x_mode, x_unit)
-    _add_component_and_activity_traces(fig, result, x)
+    plot_idx = _decimate_plot_indices(result, max_points=1500)
+    _add_soc_and_power_traces(fig, result, x, plot_idx, x_mode)
+    _add_component_and_activity_traces(fig, result, x, plot_idx)
 
     fig.update_yaxes(title_text="SoC (%)", range=[0, 105], row=1, col=1)
     fig.update_yaxes(title_text="Power (W)", row=2, col=1)
@@ -285,11 +333,13 @@ def build_comparison_figure(
     for idx, (label, result) in enumerate(named_runs):
         color = COMPARISON_PALETTE[idx % len(COMPARISON_PALETTE)]
         x = result.orbit_number if x_mode == "orbits" else result.time_min
+        plot_idx = _decimate_plot_indices(result, max_points=1200)
+        x_plot = x[plot_idx]
 
         fig.add_trace(
             go.Scatter(
-                x=x,
-                y=result.battery_soc_pct,
+                x=x_plot,
+                y=result.battery_soc_pct[plot_idx],
                 mode="lines",
                 name=f"{label} (min {result.summary.min_soc_pct:.1f}%)",
                 legendgroup=label,
@@ -301,8 +351,8 @@ def build_comparison_figure(
         )
         fig.add_trace(
             go.Scatter(
-                x=x,
-                y=result.solar_power_w,
+                x=x_plot,
+                y=result.solar_power_w[plot_idx],
                 mode="lines",
                 name=label,
                 legendgroup=label,
@@ -315,8 +365,8 @@ def build_comparison_figure(
         )
         fig.add_trace(
             go.Scatter(
-                x=x,
-                y=result.total_load_w,
+                x=x_plot,
+                y=result.total_load_w[plot_idx],
                 mode="lines",
                 name=label,
                 legendgroup=label,

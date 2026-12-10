@@ -16,7 +16,6 @@ from .state import (
     cached_component_breakdown,
     cached_realtime_viz_html,
     cached_telemetry_figure,
-    ensure_static_plotlyjs,
     generate_vizard_binary_bytes,
 )
 
@@ -36,9 +35,8 @@ def render_viz_tab(
     active_scenario: ScenarioConfig,
     cfg: SidebarConfig,
 ) -> None:
-    """Render the isolated HTML 3D/2D visualizer and deferred standalone HTML/Vizard exports."""
+    """Render the isolated HTML5 Canvas 3D/2D visualizer and deferred standalone HTML/Vizard exports."""
     sim_key = config_cache_key(active_spacecraft, active_scenario)
-    plotly_src = ensure_static_plotlyjs()
 
     with st.container(border=True):
         controls = _card_header(
@@ -69,11 +67,11 @@ def render_viz_tab(
             key="download_vizard_bin",
         )
 
-        with st.skeleton(height=980):
-            viz_html = cached_realtime_viz_html(result, sim_key, plotly_script_src=plotly_src)
+        with st.skeleton(height=940):
+            viz_html = cached_realtime_viz_html(result, sim_key)
             st.iframe(
                 viz_html,
-                height=980,
+                height=940,
                 alt=(
                     f"Interactive 3D spacecraft orbit and attitude visualization for "
                     f"{active_scenario.name} at {cfg.orbit.altitude_km:.0f} km altitude"
@@ -88,7 +86,7 @@ def render_telemetry_tab(result: SimulationResult, cfg: SidebarConfig) -> None:
 
     with st.container(border=True):
         controls = _card_header(
-            "5. Telemetry & power",
+            "4. Telemetry & power",
             "Battery SoC, solar generation, bus loads, and orbital eclipse intervals",
         )
         x_mode = str(

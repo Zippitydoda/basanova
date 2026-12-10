@@ -37,9 +37,13 @@ __all__ = [
     "ANALYSIS_CAPACITY",
     "ANALYSIS_COMPARE",
     "ANALYSIS_VERIFY",
+    "VISUAL_TELEMETRY",
+    "VISUAL_VIZ",
     "run_dashboard",
 ]
 
+VISUAL_VIZ = ":material/public: 3D orbit visualizer"
+VISUAL_TELEMETRY = ":material/show_chart: Telemetry & power"
 ANALYSIS_COMPARE = ":material/compare: Compare runs"
 ANALYSIS_CAPACITY = ":material/speed: Capacity sweep"
 ANALYSIS_VERIFY = ":material/verified: Hand-calc verification"
@@ -310,6 +314,20 @@ def run_dashboard() -> None:
     )
     render_sidebar_footer(result, cfg, orbit_info)
 
-    render_viz_tab(result, active_spacecraft, active_scenario, cfg)
-    render_telemetry_tab(result, cfg)
+    visual_view = str(
+        st.segmented_control(
+            "Visual workspace",
+            options=[VISUAL_VIZ, VISUAL_TELEMETRY],
+            default=VISUAL_VIZ,
+            required=True,
+            label_visibility="collapsed",
+            key="active_visual_view",
+        )
+        or VISUAL_VIZ
+    )
+    if visual_view == VISUAL_VIZ:
+        render_viz_tab(result, active_spacecraft, active_scenario, cfg)
+    else:
+        render_telemetry_tab(result, cfg)
+
     _render_analysis_drawer(base_spacecraft, active_spacecraft, active_scenario, presets, cfg)

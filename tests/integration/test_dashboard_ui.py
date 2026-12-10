@@ -11,6 +11,7 @@ from basanova.dashboard import (
     ANALYSIS_CAPACITY,
     ANALYSIS_COMPARE,
     ANALYSIS_VERIFY,
+    VISUAL_TELEMETRY,
 )
 from basanova.dashboard.state import (
     _detect_orbit_type,
@@ -163,7 +164,8 @@ def test_deferred_export_generators_slider_reactivity_and_sidebar_callbacks(proj
     res = cached_run_simulation(base_sc, scen)
 
     viz_html = cached_realtime_viz_html(res, config_cache_key(base_sc, scen))
-    assert "Plotly.restyle" in viz_html
+    assert "canvas3d" in viz_html
+    assert "requestAnimationFrame" in viz_html
 
     vizard_bytes = generate_vizard_binary_bytes(base_sc, scen, first_key)
     assert len(vizard_bytes) > 10_000
@@ -233,7 +235,8 @@ def test_vertical_sections_and_analysis_drawer_interactions(project_root: Path) 
     at.run()
     assert not at.exception
 
-    # 1. Telemetry section: open the component breakdown expander and confirm DataFrame renders
+    # 1. Telemetry section: switch workspace to Telemetry & power and open the component breakdown expander
+    at.session_state["active_visual_view"] = VISUAL_TELEMETRY
     at.session_state["telemetry_breakdown_exp"] = True
     at.run()
     assert not at.exception

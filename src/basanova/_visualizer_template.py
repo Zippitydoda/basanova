@@ -1,9 +1,11 @@
-"""Self-contained HTML/CSS/JS template for the real-time 3D/2D orbit visualizer."""
+"""Self-contained HTML5 Canvas CSS/JS template for the real-time 3D/2D orbit visualizer."""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+
+from ._visualizer_script import CANVAS_PLAYER_SCRIPT
 
 
 @dataclass(frozen=True)
@@ -11,20 +13,17 @@ class RealtimeHtmlContext:
     """Serialized payloads inserted into the real-time visualizer HTML template."""
 
     escaped_title: str
-    plotly_script_tag: str
-    fig3d_json: str
-    fig2d_json: str
+    scene_json: str
     frames_json: str
     meta_json: str
 
 
-REALTIME_PLAYER_TEMPLATE = """<!DOCTYPE html>
+_TEMPLATE_PREFIX = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>__TITLE__ — 3D Orbit &amp; Attitude Visualizer</title>
-__PLOTLY_SCRIPT__
 <style>
   * { box-sizing: border-box; }
   body {
@@ -58,6 +57,92 @@ __PLOTLY_SCRIPT__
     flex-direction: column;
     gap: 8px;
     min-width: 0;
+  }
+  .plot-wrap {
+    position: relative;
+    border: 1px solid #1e293b;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #060b19;
+  }
+  .plot-wrap.stage-3d {
+    height: 540px;
+  }
+  .plot-wrap.map-2d {
+    height: 290px;
+    background: #0b1220;
+  }
+  canvas.viz-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #canvas3d {
+    cursor: grab;
+    touch-action: none;
+  }
+  #canvas3d.dragging {
+    cursor: grabbing;
+  }
+  .stage-legend {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background: rgba(15, 23, 42, 0.86);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: 8px;
+    padding: 7px 10px;
+    pointer-events: none;
+    max-width: 210px;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: #e2e8f0;
+    line-height: 1.2;
+  }
+  .legend-swatch {
+    width: 10px;
+    height: 3px;
+    border-radius: 2px;
+    flex: 0 0 auto;
+  }
+  .stage-cam-bar {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    display: flex;
+    gap: 6px;
+  }
+  button.cam-btn {
+    background: rgba(15, 23, 42, 0.88);
+    color: #e2e8f0;
+    border: 1px solid #475569;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 9px;
+    cursor: pointer;
+  }
+  button.cam-btn:hover {
+    border-color: #38bdf8;
+    color: #ffffff;
+  }
+  .stage-hint {
+    position: absolute;
+    bottom: 8px;
+    left: 10px;
+    font-size: 11px;
+    color: #94a3b8;
+    background: rgba(6, 11, 25, 0.72);
+    padding: 3px 7px;
+    border-radius: 5px;
+    pointer-events: none;
   }
   .controls {
     display: flex;
@@ -141,21 +226,12 @@ __PLOTLY_SCRIPT__
     color: #cbd5e1;
     margin-top: 2px;
   }
-  .plot-wrap {
-    border: 1px solid #1e293b;
-    border-radius: 10px;
-    overflow: hidden;
-    background: #060b19;
-  }
-  .plot-wrap.stage-3d {
-    flex: 1 1 auto;
-  }
-  .plot-wrap.map-2d {
-    background: #0b1220;
-  }
   @media (max-width: 960px) {
     .cockpit-main {
       grid-template-columns: 1fr;
+    }
+    .plot-wrap.stage-3d {
+      height: 440px;
     }
     .hud-grid {
       grid-template-columns: repeat(3, minmax(120px, 1fr));
@@ -173,7 +249,16 @@ __PLOTLY_SCRIPT__
 <div class="viz-shell">
   <div class="cockpit-main">
     <div class="stage-col">
-      <div class="plot-wrap stage-3d"><div id="plot3d"></div></div>
+      <div class="plot-wrap stage-3d">
+        <canvas id="canvas3d" class="viz-canvas" aria-label="Interactive 3D spacecraft orbit and attitude"></canvas>
+        <div id="legend3d" class="stage-legend"></div>
+        <div class="stage-cam-bar">
+          <button id="btnZoomIn" class="cam-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+          <button id="btnZoomOut" class="cam-btn" type="button" title="Zoom out" aria-label="Zoom out">-</button>
+          <button id="btnResetView" class="cam-btn" type="button">Reset view</button>
+        </div>
+        <div class="stage-hint">Drag to rotate · Ctrl+scroll to zoom</div>
+      </div>
       <div class="controls">
         <button id="btnPlay" class="ctrl-btn" type="button">Play</button>
         <button id="btnReset" class="ctrl-btn secondary" type="button">Reset</button>
@@ -225,302 +310,32 @@ __PLOTLY_SCRIPT__
     </div>
   </div>
 
-  <div id="wrap2d" class="plot-wrap map-2d"><div id="plot2d"></div></div>
+  <div id="wrap2d" class="plot-wrap map-2d">
+    <canvas id="canvas2d" class="viz-canvas" aria-label="2D ecliptic projection and sub-satellite ground track"></canvas>
+  </div>
 </div>
 
 <script>
-(function() {
-  const FIG3D = __FIG3D_JSON__;
-  const FIG2D = __FIG2D_JSON__;
-  const FRAMES = __FRAMES_JSON__;
-  const META = __META_JSON__;
+"""
 
-  const btnPlay = document.getElementById("btnPlay");
-  const btnReset = document.getElementById("btnReset");
-  const btnToggle2d = document.getElementById("btnToggle2d");
-  const wrap2d = document.getElementById("wrap2d");
-  const selSpeed = document.getElementById("selSpeed");
-  const scrubber = document.getElementById("scrubber");
-  const timeCounter = document.getElementById("timeCounter");
-
-  const hudTime = document.getElementById("hudTime");
-  const hudOrb = document.getElementById("hudOrb");
-  const hudEcl = document.getElementById("hudEcl");
-  const hudAct = document.getElementById("hudAct");
-  const hudActSub = document.getElementById("hudActSub");
-  const hudTilt = document.getElementById("hudTilt");
-  const hudCos = document.getElementById("hudCos");
-  const hudPower = document.getElementById("hudPower");
-  const hudNet = document.getElementById("hudNet");
-  const hudSoc = document.getElementById("hudSoc");
-  const hudWh = document.getElementById("hudWh");
-
-  scrubber.max = String(Math.max(0, FRAMES.length - 1));
-
-  let currentIdx = 0;
-  let simTimeMin = FRAMES.length > 0 ? FRAMES[0].t : 0.0;
-  let playing = false;
-  let show2d = true;
-  let lastTs = null;
-  let last2dTs = -1e9;
-  let lastStyleKey = "";
-  let inFlight = false;
-  let pendingIdx = null;
-  let rafId = null;
-
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
-  function updateHud(f) {
-    timeCounter.textContent = "t = " + f.t.toFixed(1) + " / " + META.maxTimeMin.toFixed(1) + " min";
-    hudTime.textContent = f.t.toFixed(1) + " min";
-    hudOrb.textContent = "Orbit #" + f.orb.toFixed(2);
-    hudEcl.textContent = f.ecl ? "ECLIPSE" : "SUNLIGHT";
-    hudEcl.style.color = f.ecl ? "#94a3b8" : "#fde047";
-    hudAct.textContent = f.act.toUpperCase();
-    hudAct.style.color = f.dead ? "#f87171" : f.col;
-    hudActSub.textContent = f.dead ? "Survival Limit Breached!" : "Active Mode";
-    hudTilt.textContent = f.tilt.toFixed(1) + "°";
-    hudCos.textContent = "cos = " + f.cos.toFixed(2);
-    hudPower.textContent = "+" + f.sol.toFixed(0) + "W / -" + f.load.toFixed(0) + "W";
-    const net = f.sol - f.load;
-    hudNet.textContent = "Net " + (net >= 0 ? "+" : "") + net.toFixed(0) + " W";
-    hudSoc.textContent = f.soc.toFixed(2) + "%";
-    hudSoc.style.color = f.soc < META.minSocLimit ? "#f87171" : "#4ade80";
-    hudWh.textContent = f.wh.toFixed(1) + " Wh";
-  }
-
-  function lerp(a, b, alpha) {
-    return a + (b - a) * alpha;
-  }
-
-  function lerpVec3(v0, v1, alpha) {
-    return [lerp(v0[0], v1[0], alpha), lerp(v0[1], v1[1], alpha), lerp(v0[2], v1[2], alpha)];
-  }
-
-  function findIndexForTime(targetMin) {
-    let lo = 0;
-    let hi = FRAMES.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (FRAMES[mid].t < targetMin) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  }
-
-  function sampleFrameAtTime(targetMin) {
-    if (FRAMES.length === 0) return null;
-    const hiIdx = findIndexForTime(targetMin);
-    const loIdx = Math.max(0, hiIdx - 1);
-    const f0 = FRAMES[loIdx];
-    const f1 = FRAMES[hiIdx];
-    const span = f1.t - f0.t;
-    const alpha = span > 1e-6 ? Math.max(0.0, Math.min(1.0, (targetMin - f0.t) / span)) : 0.0;
-    const base = alpha >= 0.5 ? f1 : f0;
-    const sameBeam = f0.bt === f1.bt;
-    const wrapLon = Math.abs(f1.lon - f0.lon) >= 180.0;
-
-    return {
-      idx: alpha >= 0.5 ? hiIdx : loIdx,
-      sample: {
-        t: lerp(f0.t, f1.t, alpha),
-        orb: lerp(f0.orb, f1.orb, alpha),
-        ecl: base.ecl,
-        dead: base.dead,
-        act: base.act,
-        col: base.col,
-        rim: base.rim,
-        tilt: base.tilt,
-        cos: base.cos,
-        sol: base.sol,
-        load: base.load,
-        soc: lerp(f0.soc, f1.soc, alpha),
-        wh: lerp(f0.wh, f1.wh, alpha),
-        r: lerpVec3(f0.r, f1.r, alpha),
-        p: lerpVec3(f0.p, f1.p, alpha),
-        b: sameBeam ? lerpVec3(f0.b, f1.b, alpha) : base.b,
-        bt: base.bt,
-        bc: base.bc,
-        lon: wrapLon ? base.lon : lerp(f0.lon, f1.lon, alpha),
-        lat: lerp(f0.lat, f1.lat, alpha)
-      }
-    };
-  }
-
-  function applySample(f, idx, force2d, nowTs) {
-    if (!f) return Promise.resolve();
-    currentIdx = idx;
-    scrubber.value = String(idx);
-    updateHud(f);
-
-    const iMarker = META.dyn3d[0];
-    const iBeam = META.dyn3d[2];
-    const styleKey = f.act + "|" + f.dead + "|" + f.ecl + "|" + f.bt + "|" + f.bc;
-
-    const jobs = [
-      Plotly.restyle("plot3d", {
-        x: [[f.r[0]], [f.r[0], f.p[0]], [f.r[0], f.b[0]]],
-        y: [[f.r[1]], [f.r[1], f.p[1]], [f.r[1], f.b[1]]],
-        z: [[f.r[2]], [f.r[2], f.p[2]], [f.r[2], f.b[2]]]
-      }, META.dyn3d)
-    ];
-
-    if (styleKey !== lastStyleKey) {
-      lastStyleKey = styleKey;
-      jobs.push(
-        Plotly.restyle("plot3d", {
-          text: [["<b>  " + escapeHtml(f.act.toUpperCase()) + "</b>"]],
-          "marker.color": [f.col],
-          "marker.line.color": [f.rim]
-        }, [iMarker]),
-        Plotly.restyle("plot3d", {
-          mode: [f.bt ? "lines+markers" : "lines"],
-          "line.color": [f.bc],
-          "line.width": [f.bt ? 6 : 3],
-          "line.dash": [f.bt ? "solid" : "dot"],
-          "marker.color": [f.bc]
-        }, [iBeam])
-      );
-    }
-
-    const tsNow = typeof nowTs === "number" ? nowTs : performance.now();
-    if (show2d && (force2d || (tsNow - last2dTs >= 90.0))) {
-      last2dTs = tsNow;
-      jobs.push(
-        Plotly.restyle("plot2d", {
-          x: [[f.r[0]], [f.lon]],
-          y: [[f.r[1]], [f.lat]]
-        }, META.dyn2d)
-      );
-    }
-
-    return Promise.all(jobs);
-  }
-
-  function applyFrame(idx, force2d) {
-    if (FRAMES.length === 0) return Promise.resolve();
-    const clamped = Math.max(0, Math.min(FRAMES.length - 1, idx));
-    return applySample(FRAMES[clamped], clamped, force2d !== false, performance.now());
-  }
-
-  function loop(ts) {
-    if (!playing) return;
-    if (lastTs === null) lastTs = ts;
-    const dtSec = Math.min(0.25, Math.max(0.0, (ts - lastTs) / 1000.0));
-    lastTs = ts;
-
-    const speed = parseFloat(selSpeed.value) || 6.0;
-    simTimeMin += dtSec * speed;
-    if (simTimeMin > META.maxTimeMin) {
-      simTimeMin = 0.0;
-    }
-
-    if (!inFlight) {
-      const sampled = sampleFrameAtTime(simTimeMin);
-      if (sampled) {
-        inFlight = true;
-        applySample(sampled.sample, sampled.idx, false, ts).finally(function() {
-          inFlight = false;
-        });
-      }
-    }
-    rafId = window.requestAnimationFrame(loop);
-  }
-
-  function setPlaying(state) {
-    playing = state;
-    btnPlay.textContent = playing ? "Pause" : "Play";
-    lastTs = null;
-    if (playing) {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      rafId = window.requestAnimationFrame(loop);
-    } else if (rafId !== null) {
-      window.cancelAnimationFrame(rafId);
-      rafId = null;
-      const paused = sampleFrameAtTime(simTimeMin);
-      const fallback = FRAMES[currentIdx];
-      applySample(paused ? paused.sample : fallback, currentIdx, true, performance.now());
-    }
-  }
-
-  btnPlay.addEventListener("click", function() {
-    setPlaying(!playing);
-  });
-
-  btnReset.addEventListener("click", function() {
-    setPlaying(false);
-    simTimeMin = 0.0;
-    applyFrame(0, true);
-  });
-
-  btnToggle2d.addEventListener("click", function() {
-    show2d = !show2d;
-    wrap2d.style.display = show2d ? "block" : "none";
-    btnToggle2d.textContent = show2d ? "Hide 2D map" : "Show 2D map";
-    btnToggle2d.setAttribute("aria-expanded", show2d ? "true" : "false");
-    if (show2d) {
-      Plotly.Plots.resize("plot2d");
-      applyFrame(currentIdx, true);
-    }
-  });
-
-  function flushPendingScrub() {
-    if (pendingIdx === null || inFlight) return;
-    const nextIdx = pendingIdx;
-    pendingIdx = null;
-    inFlight = true;
-    applyFrame(nextIdx, true).finally(function() {
-      inFlight = false;
-      flushPendingScrub();
-    });
-  }
-
-  scrubber.addEventListener("input", function() {
-    setPlaying(false);
-    const idx = parseInt(scrubber.value, 10) || 0;
-    if (FRAMES[idx]) simTimeMin = FRAMES[idx].t;
-    pendingIdx = idx;
-    flushPendingScrub();
-  });
-
-  const plotConfig = { responsive: true, displaylogo: false };
-  if (typeof Plotly === "undefined") {
-    timeCounter.textContent = "Error: Plotly library failed to load.";
-    return;
-  }
-  Promise.all([
-    Plotly.newPlot("plot3d", FIG3D.data, FIG3D.layout, plotConfig),
-    Plotly.newPlot("plot2d", FIG2D.data, FIG2D.layout, plotConfig)
-  ]).then(function() {
-    applyFrame(0, true);
-  }).catch(function(err) {
-    timeCounter.textContent = "Visualizer error: " + (err && err.message ? err.message : String(err));
-  });
-})();
+_TEMPLATE_SUFFIX = """
 </script>
 </body>
 </html>
 """
 
+REALTIME_PLAYER_TEMPLATE = _TEMPLATE_PREFIX + CANVAS_PLAYER_SCRIPT + _TEMPLATE_SUFFIX
+
 _PLACEHOLDER_RE = re.compile(
-    r"__(?:TITLE|PLOTLY_SCRIPT|FIG3D_JSON|FIG2D_JSON|FRAMES_JSON|META_JSON)__"
+    r"__(?:TITLE|SCENE_JSON|FRAMES_JSON|META_JSON)__"
 )
 
 
 def render_realtime_html(ctx: RealtimeHtmlContext) -> str:
-    """Substitute serialized figure and frame JSON payloads in a single pass."""
+    """Substitute serialized scene and frame JSON payloads in a single pass."""
     replacements = {
         "__TITLE__": ctx.escaped_title,
-        "__PLOTLY_SCRIPT__": ctx.plotly_script_tag,
-        "__FIG3D_JSON__": ctx.fig3d_json,
-        "__FIG2D_JSON__": ctx.fig2d_json,
+        "__SCENE_JSON__": ctx.scene_json,
         "__FRAMES_JSON__": ctx.frames_json,
         "__META_JSON__": ctx.meta_json,
     }
