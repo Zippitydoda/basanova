@@ -11,6 +11,7 @@ from Basilisk.architecture import messaging, sysModel
 from Basilisk.simulation import simplePowerSink
 from Basilisk.utilities import macros
 
+from .constants import ECLIPSE_SHADOW_THRESHOLD
 from .kinematics import dcm_to_mrp, normalize, slerp_dcm_to_mrp
 from .models import ActivityTemplate, ScenarioConfig, SpacecraftConfig
 from .schedule import (
@@ -235,6 +236,7 @@ class MissionActivityController(sysModel.SysModel):
 
     def _write_attitude_message(self, sc_in: Any, mrp: list[float], sim_nanos: int) -> None:
         att_payload = messaging.SCStatesMsgPayload()
+        # Zero r_BN_N so SimpleSolarPanel sits at the Sun message's exact 1 AU distance when normalized
         att_payload.r_BN_N = [0.0, 0.0, 0.0] if self._cfg.scenario_cfg.normalize_solar_distance else sc_in.r_BN_N
         att_payload.v_BN_N = sc_in.v_BN_N
         att_payload.sigma_BN = mrp
@@ -283,6 +285,6 @@ class MissionActivityController(sysModel.SysModel):
         cmd = self._compute_attitude_and_modes(CurrentSimNanos * macros.NANO2SEC, r_BN_N)
 
         self._write_attitude_message(sc_in, cmd.mrp, CurrentSimNanos)
-        self._command_component_sinks(cmd, float(ecl_in.shadowFactor) < 0.5)
+        self._command_component_sinks(cmd, float(ecl_in.shadowFactor) < ECLIPSE_SHADOW_THRESHOLD)
         if not self._runtime.state.in_reset:
             self._record_step(cmd, panel_B)

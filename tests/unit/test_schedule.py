@@ -96,7 +96,7 @@ def test_expand_events_explicit_slew_boundaries_and_direction(
     resolved = expand_events(spacecraft_cfg, slew_scen, params)
     assert [ev.activity for ev in resolved] == ["slew_slow", "imaging", "slew_slow"]
 
-    entry_slew, imaging_ev, exit_slew = resolved
+    entry_slew, imaging_ev, exit_slew = resolved[0], resolved[1], resolved[2]
     assert (entry_slew.start_sec, entry_slew.end_sec) == (540.0, 600.0)
     assert (exit_slew.start_sec, exit_slew.end_sec) == (900.0, 960.0)
     assert entry_slew.slew_dcm_from is not None and entry_slew.slew_dcm_to is not None
@@ -124,8 +124,6 @@ def test_compute_pointing_dcm_and_explicit_ground_target(
 ) -> None:
     """Verify compute_pointing_dcm for sun, off_sun, nadir, and ground_target with cosine 3D geometry."""
     panel_B = np.asarray(spacecraft_cfg.solar_array.panel_normal_B, dtype=float)
-    camera_B = np.asarray(spacecraft_cfg.geometry.camera_boresight_B, dtype=float)
-    antenna_B = np.asarray(spacecraft_cfg.geometry.antenna_boresight_B, dtype=float)
     sun_N = np.array([1.0, 0.0, 0.0])
     r_sc = np.array([0.0, 6_878_136.6, 0.0])
     tgt_N = ground_point_N(6_378_136.6, math.radians(80.0), math.radians(15.0))
@@ -142,25 +140,31 @@ def test_compute_pointing_dcm_and_explicit_ground_target(
         spacecraft_cfg,
         PointingRequest("off_sun", "camera", 0.5, 60.0, r_sc, sun_N, None),
     )
-    cos_off = float(np.dot(dcm_off.T @ panel_B, sun_N))
-    assert abs(cos_off - math.cos(math.radians(60.0))) < 1e-6
+    assert abs(float(np.dot(dcm_off.T @ panel_B, sun_N)) - math.cos(math.radians(60.0))) < 1e-6
 
     # Nadir aligns camera boresight to -r_hat
     dcm_nadir = compute_pointing_dcm(
         spacecraft_cfg,
         PointingRequest("nadir", "camera", 0.5, 0.0, r_sc, sun_N, None),
     )
-    assert np.allclose(dcm_nadir.T @ camera_B, -normalize(r_sc), atol=1e-9)
+    assert np.allclose(
+        dcm_nadir.T @ np.asarray(spacecraft_cfg.geometry.camera_boresight_B, dtype=float),
+        -normalize(r_sc),
+        atol=1e-9,
+    )
 
     # ground_target with antenna boresight aligns antenna to (tgt_N - r_sc)
     dcm_gt = compute_pointing_dcm(
         spacecraft_cfg,
         PointingRequest("ground_target", "antenna", 0.4, 0.0, r_sc, sun_N, tgt_N),
     )
-    assert np.allclose(dcm_gt.T @ antenna_B, normalize(tgt_N - r_sc), atol=1e-9)
+    assert np.allclose(
+        dcm_gt.T @ np.asarray(spacecraft_cfg.geometry.antenna_boresight_B, dtype=float),
+        normalize(tgt_N - r_sc),
+        atol=1e-9,
+    )
 
     # Explicit target_lon_deg/target_lat_deg in expand_events must resolve to ground_point_N
-    params = _sample_orbit_params()
     scen = dataclasses.replace(
         load_preset("basic"),
         events=[
@@ -174,6 +178,6 @@ def test_compute_pointing_dcm_and_explicit_ground_target(
             )
         ],
     )
-    expanded = expand_events(spacecraft_cfg, scen, params)
+    expanded = expand_events(spacecraft_cfg, scen, _sample_orbit_params())
     assert expanded[0].target_pos_N is not None
     assert np.allclose(expanded[0].target_pos_N, tgt_N, atol=1e-3)

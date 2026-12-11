@@ -9,7 +9,8 @@ from pathlib import Path
 from .capacity import CapacitySweepConfig, format_capacity_sweep_report, run_pass_capacity_sweep
 from .models import OrbitSpec, SpacecraftConfig, load_scenario, load_spacecraft
 from .paths import default_spacecraft_path, scenarios_dir
-from .simulation import SimulationResult, run_simulation
+from .results import SimulationResult
+from .simulation import run_simulation
 from .verification import format_verification_report, verify_constant_load_single_orbit
 
 

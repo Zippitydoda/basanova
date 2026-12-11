@@ -23,7 +23,7 @@ from Basilisk.utilities import (
     simIncludeGravBody,
 )
 
-from .constants import compute_orbit_parameters
+from .constants import ECLIPSE_SHADOW_THRESHOLD, compute_orbit_parameters
 from .controller import ControllerConfig, ControllerMessages, MissionActivityController
 from .models import ScenarioConfig, SpacecraftConfig
 from .results import (
@@ -399,7 +399,7 @@ def _extract_telemetry(ctx: _SceneContext, scene: _SceneHandles) -> SimulationRe
         target_pos_N_m=np.asarray(logs.target_pos_N_log[:n_steps], dtype=float),
         sun_hat_N=ctx.params.sun_hat_N,
         shadow_factor=shadow_factor,
-        in_eclipse=shadow_factor < 0.5,
+        in_eclipse=shadow_factor < ECLIPSE_SHADOW_THRESHOLD,
         panel_sun_angle_deg=np.asarray(logs.panel_angle_deg_log[:n_steps], dtype=float),
         cosine_factor=np.asarray(logs.cosine_factor_log[:n_steps], dtype=float),
         solar_power_w=solar_power_w,

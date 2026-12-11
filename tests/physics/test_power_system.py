@@ -7,7 +7,6 @@ import dataclasses
 import math
 
 import numpy as np
-import pytest
 
 from basanova.kinematics import ground_point_N, normalize
 from basanova.models import (

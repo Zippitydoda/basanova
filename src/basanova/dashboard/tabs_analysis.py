@@ -30,7 +30,7 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
         st.subheader("Per-orbit pass capacity", icon=":material/speed:")
         st.caption(
             "Sweeps 0 to N full Imaging + Processing + Downlink cycles per orbit using your "
-            "current sidebar spacecraft sizing, orbit geometry, solar model, and initial SoC."
+            "current sidebar spacecraft sizing, orbit geometry, and initial SoC."
         )
 
         with st.form("capacity_sweep_form", border=False):
@@ -97,6 +97,7 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
                     orbit=cfg.orbit.to_orbit_spec(start_at="dawn", time_step_sec=10.0),
                     initial_soc_pct=cfg.bus.initial_soc,
                     max_passes=max_passes,
+                    timing=timing,
                 ),
             )
             sweep = DASHBOARD_STATE.capacity_sweep_state(sweep_cache_key, result=new_sweep)
@@ -223,6 +224,16 @@ def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -
             persist_state="page",
         )
 
+    load_comp = (
+        "flight_computer"
+        if "flight_computer" in active_spacecraft.components
+        else next(iter(active_spacecraft.components))
+    )
+    load_mode = (
+        "high"
+        if "high" in active_spacecraft.components[load_comp].modes
+        else active_spacecraft.components[load_comp].default_mode
+    )
     verify_scenario = ScenarioConfig(
         name="Interactive Hand-Calculation Benchmark",
         description="Single-orbit constant-load equatorial verification benchmark.",
@@ -236,7 +247,7 @@ def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -
         ),
         default_activity="charging",
         default_component_modes={
-            name: ("high" if name == "flight_computer" else next(iter(component.modes.keys())))
+            name: (load_mode if name == load_comp else next(iter(component.modes.keys())))
             for name, component in active_spacecraft.components.items()
         },
         initial_soc_pct=float(test_init_soc),
@@ -245,8 +256,8 @@ def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -
         events=[],
     )
     watt_overrides = {
-        (name, "high" if name == "flight_computer" else next(iter(component.modes.keys()))): (
-            float(test_load_w) if name == "flight_computer" else 0.0
+        (name, load_mode if name == load_comp else next(iter(component.modes.keys()))): (
+            float(test_load_w) if name == load_comp else 0.0
         )
         for name, component in active_spacecraft.components.items()
     }

@@ -47,70 +47,56 @@ def _click_button_by_label(at: AppTest, label: str) -> None:
     raise AssertionError(f"Button with label {label!r} not found in {[b.label for b in at.button]}")
 
 
+def _audit_ast_call(py_path: Path, node: ast.Call, counts: dict[str, int]) -> None:
+    """Validate Streamlit widget kwargs and increment architecture counters for one AST Call."""
+    kw_names = {kw.arg for kw in node.keywords if kw.arg is not None}
+    assert "unsafe_allow_html" not in kw_names, f"unsafe_allow_html used in {py_path.name}:{node.lineno}"
+    assert "use_container_width" not in kw_names, f"use_container_width used in {py_path.name}:{node.lineno}"
+
+    if not isinstance(node.func, ast.Attribute):
+        return
+    attr = node.func.attr
+    if attr in {"html", "iframe"} and isinstance(node.func.value, ast.Attribute):
+        assert node.func.value.attr != "v1", f"Deprecated components.v1 used in {py_path.name}"
+    if attr == "iframe":
+        counts["iframe"] += 1
+    if attr == "expander":
+        on_change_kw = next((kw for kw in node.keywords if kw.arg == "on_change"), None)
+        if on_change_kw and isinstance(on_change_kw.value, ast.Constant) and on_change_kw.value.value == "rerun":
+            counts["lazy_expander"] += 1
+    if attr in {"plotly_chart", "dataframe", "data_editor", "iframe"}:
+        counts["alt"] += 1
+        assert "alt" in kw_names, f"Missing alt= on st.{attr} in {py_path.name}:{node.lineno}"
+    if attr in {"selectbox", "multiselect"}:
+        counts["select"] += 1
+        filter_kw = next((kw for kw in node.keywords if kw.arg == "filter_mode"), None)
+        assert (
+            filter_kw is not None
+            and isinstance(filter_kw.value, ast.Constant)
+            and filter_kw.value.value is None
+        ), f"Expected filter_mode=None on {attr} in {py_path.name}:{node.lineno}"
+
+
 def test_modern_streamlit_architecture_and_accessibility_guards(project_root: Path) -> None:
-    """AST-verify every dashboard chart/table/iframe supplies alt=, uses dynamic tabs, and avoids deprecated APIs.
-
-    Inspects Python AST nodes across app.py and src/basanova/dashboard/*.py rather than flat substring
-    matching so missing alt= on any individual widget or deprecated keyword args cannot slip past.
-    """
+    """AST-verify every dashboard chart/table/iframe supplies alt=, uses dynamic tabs, and avoids deprecated APIs."""
     source_files = [project_root / "app.py", *sorted((project_root / "src" / "basanova" / "dashboard").glob("*.py"))]
-    alt_required_cmds = {"plotly_chart", "dataframe", "data_editor", "iframe"}
-
-    found_iframe = False
-    found_fragment = False
-    found_lazy_expander = False
-    checked_alt_calls = 0
-    checked_select_calls = 0
+    counts = {"iframe": 0, "fragment": 0, "lazy_expander": 0, "alt": 0, "select": 0}
 
     for py_path in source_files:
         tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
         for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef):
-                for dec in node.decorator_list:
-                    if isinstance(dec, ast.Attribute) and dec.attr == "fragment":
-                        found_fragment = True
-            if not isinstance(node, ast.Call):
-                continue
+            if isinstance(node, ast.FunctionDef) and any(
+                isinstance(dec, ast.Attribute) and dec.attr == "fragment" for dec in node.decorator_list
+            ):
+                counts["fragment"] += 1
+            elif isinstance(node, ast.Call):
+                _audit_ast_call(py_path, node, counts)
 
-            kw_names = {kw.arg for kw in node.keywords if kw.arg is not None}
-            # Disallow deprecated/unsafe keyword arguments anywhere in the dashboard package
-            assert "unsafe_allow_html" not in kw_names, f"unsafe_allow_html used in {py_path.name}:{node.lineno}"
-            assert "use_container_width" not in kw_names, f"use_container_width used in {py_path.name}:{node.lineno}"
-
-            if isinstance(node.func, ast.Attribute):
-                attr = node.func.attr
-                # Disallow deprecated st.components.v1 embeds
-                if attr in {"html", "iframe"} and isinstance(node.func.value, ast.Attribute):
-                    assert node.func.value.attr != "v1", f"Deprecated components.v1 used in {py_path.name}"
-                if attr == "iframe":
-                    found_iframe = True
-                if attr == "expander":
-                    on_change_kw = next((kw for kw in node.keywords if kw.arg == "on_change"), None)
-                    if (
-                        on_change_kw is not None
-                        and isinstance(on_change_kw.value, ast.Constant)
-                        and on_change_kw.value.value == "rerun"
-                    ):
-                        found_lazy_expander = True
-                # Every author-content display call must specify a keyword-only alt= description
-                if attr in alt_required_cmds:
-                    checked_alt_calls += 1
-                    assert "alt" in kw_names, f"Missing alt= on st.{attr} in {py_path.name}:{node.lineno}"
-                # Disallow free-text typing in dropdown menus
-                if attr in {"selectbox", "multiselect"}:
-                    checked_select_calls += 1
-                    filter_kw = next((kw for kw in node.keywords if kw.arg == "filter_mode"), None)
-                    assert (
-                        filter_kw is not None
-                        and isinstance(filter_kw.value, ast.Constant)
-                        and filter_kw.value.value is None
-                    ), f"Expected filter_mode=None on {attr} in {py_path.name}:{node.lineno}"
-
-    assert found_iframe, "Expected isolated st.iframe usage in dashboard"
-    assert found_fragment, "Expected @st.fragment isolation in dashboard"
-    assert found_lazy_expander, "Expected st.expander(..., on_change='rerun') lazy expanders in dashboard"
-    assert checked_alt_calls >= 6
-    assert checked_select_calls >= 3
+    assert counts["iframe"] >= 1, "Expected isolated st.iframe usage in dashboard"
+    assert counts["fragment"] >= 1, "Expected @st.fragment isolation in dashboard"
+    assert counts["lazy_expander"] >= 1, "Expected st.expander(..., on_change='rerun') lazy expanders in dashboard"
+    assert counts["alt"] >= 6
+    assert counts["select"] >= 3
 
 
 def test_streamlit_app_renders_and_compares_runs(project_root: Path) -> None:
@@ -226,7 +212,7 @@ def test_vertical_sections_and_analysis_drawer_interactions(project_root: Path) 
     _click_button_by_label(at, "Apply schedule and component edits")
     assert not at.exception
 
-    # 3. Open Analysis & verification -> Capacity sweep: shrink max_passes to 2 for speed and run sweep
+    # 3. Open Analysis & verification -> Capacity sweep: run sweep and confirm pass-timing inputs take effect
     at.session_state["analysis_verify_exp"] = True
     at.session_state["analysis_view"] = ANALYSIS_CAPACITY
     at.run()
@@ -235,8 +221,15 @@ def test_vertical_sections_and_analysis_drawer_interactions(project_root: Path) 
     _click_button_by_label(at, "Run pass capacity sweep")
     assert not at.exception
     assert "capacity_sweep_result" in at.session_state
+    base_margin = at.session_state["capacity_sweep_result"].points[1].margin_wh_per_orbit
     assert len(at.dataframe) >= 1
     assert any(m.label == "1. Quiet orbit recovers?" for m in at.metric)
+
+    at.number_input(key="cap_imaging_min").set_value(12.0)
+    _click_button_by_label(at, "Run pass capacity sweep")
+    assert not at.exception
+    longer_margin = at.session_state["capacity_sweep_result"].points[1].margin_wh_per_orbit
+    assert longer_margin < base_margin - 2.0
 
     # 4. Analysis & verification -> Hand-calc verification: verify PASS banner and 4-row table
     at.session_state["analysis_view"] = ANALYSIS_VERIFY

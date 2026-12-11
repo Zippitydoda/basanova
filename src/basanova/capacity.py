@@ -183,6 +183,16 @@ def run_pass_capacity_sweep(
 ) -> CapacitySweepResult:
     """Sweep 0..max_passes imaging+processing+downlink cycles per orbit and summarize feasibility."""
     sweep_cfg = config or CapacitySweepConfig()
+    required_acts = ["charging", "imaging", "processing", "downlinking"]
+    if sweep_cfg.timing.slew_min > 0.0:
+        required_acts.append("slew_slow")
+    missing_acts = [act for act in required_acts if act not in spacecraft_cfg.activities]
+    if missing_acts:
+        raise ValueError(
+            "Capacity sweep requires spacecraft activity templates that are missing: "
+            + ", ".join(missing_acts)
+        )
+
     _, _, _, period_sec, _ = compute_orbit_parameters(
         altitude_km=sweep_cfg.orbit.altitude_km,
         inclination_deg=sweep_cfg.orbit.inclination_deg,

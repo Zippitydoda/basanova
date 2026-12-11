@@ -25,7 +25,7 @@ jobs:
 
       - name: Run Pylint
         run: |
-          PYTHONPATH=src pylint --generated-members="(cv2.*)" src/basanova tests app.py run_power_sim.py
+          PYTHONPATH=src pylint src/basanova tests app.py run_power_sim.py
 
       - name: Run Mypy
         run: |

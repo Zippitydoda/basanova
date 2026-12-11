@@ -78,7 +78,7 @@ class SimulationSummary:  # pylint: disable=too-many-instance-attributes
     healthy: bool
 
 
-@dataclass
+@dataclass(frozen=True)
 class SimulationResult:  # pylint: disable=too-many-instance-attributes
     """Complete time-series telemetry and mission summary from an orbital EPS run."""
 
