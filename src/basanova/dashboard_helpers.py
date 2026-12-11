@@ -9,7 +9,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import yaml
 
 from .models import (
     ComponentSpec,
@@ -279,17 +278,13 @@ def dataframe_to_component_overrides(df: pd.DataFrame) -> dict[tuple[str, str], 
 
 
 @dataclass(frozen=True)
-class ScenarioUpdate:  # pylint: disable=too-many-instance-attributes
-    """Bundled orbit, simulation mode, and schedule edits applied to a ScenarioConfig."""
+class ScenarioUpdate:
+    """Bundled orbit, initial SoC, and schedule edits applied to a ScenarioConfig."""
 
     orbit: OrbitSpec
     initial_soc_pct: float
-    solar_mode: str
     auto_eclipse_heaters: bool
     events: list[ScheduledEvent]
-    halt_on_breach: bool | None = None
-    auto_slew: bool | None = None
-    auto_slew_duration_sec: float | None = None
     name: str | None = None
 
 
@@ -303,130 +298,9 @@ def build_updated_scenario(
         name=update.name if update.name is not None else base_scenario.name,
         orbit=update.orbit,
         initial_soc_pct=float(update.initial_soc_pct),
-        solar_mode=str(update.solar_mode),
         auto_eclipse_heaters=bool(update.auto_eclipse_heaters),
-        halt_on_breach=(
-            bool(update.halt_on_breach)
-            if update.halt_on_breach is not None
-            else base_scenario.halt_on_breach
-        ),
-        auto_slew=(
-            bool(update.auto_slew)
-            if update.auto_slew is not None
-            else base_scenario.auto_slew
-        ),
-        auto_slew_duration_sec=(
-            float(update.auto_slew_duration_sec)
-            if update.auto_slew_duration_sec is not None
-            else base_scenario.auto_slew_duration_sec
-        ),
         events=update.events,
     )
-
-
-def _serialize_activity_template(template: Any) -> dict[str, Any]:
-    activity_dict: dict[str, Any] = {
-        "pointing": template.pointing,
-        "boresight": template.boresight,
-        "solar_fraction": template.solar_fraction,
-    }
-    if abs(template.off_sun_deg) > 1e-9:
-        activity_dict["off_sun_deg"] = template.off_sun_deg
-    if template.description:
-        activity_dict["description"] = template.description
-    if template.component_modes:
-        activity_dict["component_modes"] = dict(template.component_modes)
-    return activity_dict
-
-
-def _serialize_scheduled_event(event: ScheduledEvent) -> dict[str, Any]:
-    event_dict: dict[str, Any] = {
-        "orbit": event.orbit,
-        "start_min": round(event.start_sec / 60.0, 3),
-        "duration_min": round(event.duration_sec / 60.0, 3),
-        "activity": event.activity,
-        "label": event.label or event.activity,
-    }
-    for attr in ("pointing", "boresight", "off_sun_deg", "solar_fraction"):
-        value = getattr(event, attr)
-        if value is not None:
-            event_dict[attr] = value
-    if event.target_lon_deg is not None:
-        event_dict["target_lon_deg"] = event.target_lon_deg
-        event_dict["target_lat_deg"] = event.target_lat_deg
-    elif event.target_lat_deg != 0.0:
-        event_dict["target_lat_deg"] = event.target_lat_deg
-    if event.component_modes:
-        event_dict["component_modes"] = dict(event.component_modes)
-    return event_dict
-
-
-def scenario_to_yaml_string(scenario_cfg: ScenarioConfig) -> str:
-    """Serialize a ScenarioConfig to clean YAML so users can save custom dashboard scenarios."""
-    orbit_payload: dict[str, Any] = {
-        "altitude_km": scenario_cfg.orbit.altitude_km,
-        "inclination_deg": scenario_cfg.orbit.inclination_deg,
-        "raan_deg": scenario_cfg.orbit.raan_deg,
-        "num_orbits": scenario_cfg.orbit.num_orbits,
-        "start_at": scenario_cfg.orbit.start_at,
-        "time_step_sec": scenario_cfg.orbit.time_step_sec,
-    }
-    if scenario_cfg.orbit.start_at == "angle" or abs(scenario_cfg.orbit.initial_true_anomaly_deg) > 1e-9:
-        orbit_payload["initial_true_anomaly_deg"] = scenario_cfg.orbit.initial_true_anomaly_deg
-    payload: dict[str, Any] = {
-        "name": scenario_cfg.name,
-        "description": scenario_cfg.description or "Custom scenario exported from interactive dashboard.",
-        "orbit": orbit_payload,
-        "initial_soc_pct": scenario_cfg.initial_soc_pct,
-        "solar_mode": scenario_cfg.solar_mode,
-        "normalize_solar_distance": scenario_cfg.normalize_solar_distance,
-        "auto_eclipse_heaters": scenario_cfg.auto_eclipse_heaters,
-        "default_activity": scenario_cfg.default_activity,
-    }
-    if scenario_cfg.halt_on_breach:
-        payload["halt_on_breach"] = True
-    if scenario_cfg.auto_slew:
-        payload["auto_slew"] = True
-        payload["auto_slew_duration_min"] = round(scenario_cfg.auto_slew_duration_sec / 60.0, 3)
-    if scenario_cfg.default_component_modes:
-        payload["default_component_modes"] = dict(scenario_cfg.default_component_modes)
-    if scenario_cfg.activities:
-        payload["activities"] = {
-            name: _serialize_activity_template(template) for name, template in scenario_cfg.activities.items()
-        }
-    payload["events"] = [_serialize_scheduled_event(event) for event in scenario_cfg.events]
-    return yaml.safe_dump(payload, sort_keys=False)
-
-
-def component_energy_breakdown_df(result: SimulationResult) -> pd.DataFrame:
-    """Compute energy (Wh), time-weighted average draw (W), peak draw (W), and load share (%) per component."""
-    if len(result.time_sec) > 1:
-        dt = np.diff(result.time_sec)
-        total_sec = max(1e-9, float(result.time_sec[-1] - result.time_sec[0]))
-    else:
-        dt = np.array([1.0])
-        total_sec = 1.0
-
-    total_wh = max(1e-9, result.summary.total_energy_consumed_wh)
-    rows = []
-    for component_name, watts in result.component_power_w.items():
-        if len(watts) > 1:
-            energy_wh = float(np.sum(watts[1:] * dt) / 3600.0)
-            avg_power_w = energy_wh * 3600.0 / total_sec
-        else:
-            energy_wh = 0.0
-            avg_power_w = float(watts[0]) if len(watts) else 0.0
-        rows.append(
-            {
-                "Component": component_name.replace("_", " ").title(),
-                "Energy Used (Wh)": round(energy_wh, 2),
-                "Avg Power (W)": round(avg_power_w, 2),
-                "Peak Power (W)": round(float(np.max(watts)), 1),
-                "Share of Total Load (%)": round(100.0 * energy_wh / total_wh, 1),
-            }
-        )
-    df = pd.DataFrame(rows)
-    return df.sort_values("Energy Used (Wh)", ascending=False).reset_index(drop=True)
 
 
 def comparison_summary_df(named_runs: list[tuple[str, SimulationResult]]) -> pd.DataFrame:
@@ -442,7 +316,6 @@ def comparison_summary_df(named_runs: list[tuple[str, SimulationResult]]) -> pd.
                 "Alt (km)": round(summary.altitude_km, 0),
                 "Incl (°)": round(result.scenario.orbit.inclination_deg, 1),
                 "Orbits": summary.num_orbits,
-                "Solar Mode": summary.solar_mode,
                 "Array (W)": round(result.spacecraft.solar_array.max_power_w, 0),
                 "Battery (Wh)": round(result.spacecraft.battery.capacity_wh, 0),
                 "Init SoC (%)": round(summary.initial_soc_pct, 1),

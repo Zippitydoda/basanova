@@ -238,7 +238,8 @@ def _orbit_activity_traces(result: SimulationResult) -> list[go.Scatter3d]:
     ]
 
 
-def _ground_target_pins_trace(result: SimulationResult) -> list[go.Scatter3d]:
+def collect_surface_target_points_km(result: SimulationResult) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Collect deduplicated surface target and ground-station coordinates (km) from resolved events."""
     imaging_target_pts: list[np.ndarray] = []
     ground_station_pts: list[np.ndarray] = []
 
@@ -252,6 +253,11 @@ def _ground_target_pins_trace(result: SimulationResult) -> list[go.Scatter3d]:
         elif event.activity == "imaging":
             if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in imaging_target_pts):
                 imaging_target_pts.append(point_km)
+    return imaging_target_pts, ground_station_pts
+
+
+def _ground_target_pins_trace(result: SimulationResult) -> list[go.Scatter3d]:
+    imaging_target_pts, ground_station_pts = collect_surface_target_points_km(result)
 
     traces: list[go.Scatter3d] = []
     if imaging_target_pts:

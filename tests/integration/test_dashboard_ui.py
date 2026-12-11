@@ -20,7 +20,6 @@ from basanova.dashboard.state import (
     cached_realtime_viz_html,
     cached_run_simulation,
     discover_presets,
-    generate_vizard_binary_bytes,
 )
 from basanova.dashboard_helpers import config_cache_key
 from basanova.paths import default_spacecraft_path
@@ -111,11 +110,11 @@ def test_modern_streamlit_architecture_and_accessibility_guards(project_root: Pa
     assert found_fragment, "Expected @st.fragment isolation in dashboard"
     assert found_lazy_expander, "Expected st.expander(..., on_change='rerun') lazy expanders in dashboard"
     assert checked_alt_calls >= 6
-    assert checked_select_calls >= 4
+    assert checked_select_calls >= 3
 
 
 def test_streamlit_app_renders_and_compares_runs(project_root: Path) -> None:
-    """Verify initial HEALTHY render, duplicate-label pinning, clearing, solar-model compare, and 4-preset load."""
+    """Verify initial HEALTHY render, duplicate-label pinning, clearing, and empty info banner."""
     at = AppTest.from_file(str(project_root / "app.py"), default_timeout=30)
     at.run()
     assert not at.exception
@@ -131,7 +130,7 @@ def test_streamlit_app_renders_and_compares_runs(project_root: Path) -> None:
     assert len(at.session_state["pinned_runs"]) == 2
     assert at.session_state["pinned_runs"][1][0].endswith("(2)")
 
-    # Open Analysis & verification drawer -> Compare runs and exercise Clear -> empty info banner -> Compare 3 -> Load 4
+    # Open Analysis & verification drawer -> Compare runs and exercise Clear -> empty info banner
     at.session_state["analysis_verify_exp"] = True
     at.session_state["analysis_view"] = ANALYSIS_COMPARE
     at.run()
@@ -142,17 +141,9 @@ def test_streamlit_app_renders_and_compares_runs(project_root: Path) -> None:
     assert len(at.session_state["pinned_runs"]) == 0
     assert any("Save run to comparison" in info.value for info in at.info)
 
-    at.button(key="compare_solar_models_btn").click().run()
-    assert not at.exception
-    assert len(at.session_state["pinned_runs"]) == 3
 
-    at.button(key="load_starter_scenarios_btn").click().run()
-    assert not at.exception
-    assert len(at.session_state["pinned_runs"]) == 4
-
-
-def test_deferred_export_generators_slider_reactivity_and_sidebar_callbacks(project_root: Path) -> None:
-    """Verify export helpers, true slider-to-KPI reactivity (auto & batch mode), and sidebar preset/orbit callbacks.
+def test_slider_reactivity_and_sidebar_callbacks(project_root: Path) -> None:
+    """Verify Canvas HTML cache helper, live slider-to-KPI reactivity, and sidebar preset/orbit callbacks.
 
     Confirms changing max_solar_w actually changes simulated Solar generated (Wh) rather than only checking
     that Streamlit stored the slider value in session_state.
@@ -167,34 +158,24 @@ def test_deferred_export_generators_slider_reactivity_and_sidebar_callbacks(proj
     assert "canvas3d" in viz_html
     assert "requestAnimationFrame" in viz_html
 
-    vizard_bytes = generate_vizard_binary_bytes(base_sc, scen, first_key)
-    assert len(vizard_bytes) > 10_000
-
     at = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
     at.run()
     assert not at.exception
     baseline_solar_wh = _parse_wh_metric(_metric_value_by_label(at, "Solar generated"))
 
-    # Auto-update mode: increasing max_solar_w from 200 W to 300 W must strictly increase Solar generated (Wh)
+    # Increasing max_solar_w from 200 W to 300 W must strictly increase Solar generated (Wh)
     at.slider(key="max_solar_w").set_value(300.0).run()
     assert not at.exception
     assert at.session_state["max_solar_w"] == 300.0
     boosted_solar_wh = _parse_wh_metric(_metric_value_by_label(at, "Solar generated"))
     assert boosted_solar_wh > baseline_solar_wh * 1.35
 
-    # Batch mode: turn off auto-update, stage higher solar + battery, then apply via button
-    at.toggle(key="auto_update_sim").set_value(False).run()
-    assert not at.exception
-    at.slider(key="max_solar_w").set_value(450.0)
-    at.slider(key="battery_wh").set_value(750.0)
-    at.button(key="apply_sidebar_btn").click().run()
+    # Updating battery_wh slider persists in session_state and simulates cleanly
+    at.slider(key="battery_wh").set_value(750.0).run()
     assert not at.exception
     assert at.session_state["battery_wh"] == 750.0
-    batch_solar_wh = _parse_wh_metric(_metric_value_by_label(at, "Solar generated"))
-    assert batch_solar_wh > boosted_solar_wh * 1.35
 
     # Exercise sidebar callbacks: switch preset to 'too_much' (DEAD verdict), Quiet orbit (HEALTHY), Reset, Orbit plane
-    at.toggle(key="auto_update_sim").set_value(True).run()
     at.selectbox(key="preset_selector").select("too_much").run()
     assert not at.exception
     assert _metric_value_by_label(at, "Mission verdict") == "DEAD"
@@ -235,12 +216,11 @@ def test_vertical_sections_and_analysis_drawer_interactions(project_root: Path) 
     at.run()
     assert not at.exception
 
-    # 1. Telemetry section: switch workspace to Telemetry & power and open the component breakdown expander
+    # 1. Telemetry section: switch workspace to Telemetry & power and verify Plotly telemetry chart renders
     at.session_state["active_visual_view"] = VISUAL_TELEMETRY
-    at.session_state["telemetry_breakdown_exp"] = True
     at.run()
     assert not at.exception
-    assert len(at.dataframe) >= 1
+    assert len(at.get("plotly_chart")) >= 1
 
     # 2. Schedule & components section: submit the edit form cleanly on the main page
     _click_button_by_label(at, "Apply schedule and component edits")

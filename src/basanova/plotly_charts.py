@@ -12,7 +12,6 @@ from .simulation import SimulationResult
 from .telemetry_utils import (
     ACTIVITY_COLORS,
     COMPARISON_PALETTE,
-    COMPONENT_PALETTE,
     display_activity_series,
     find_true_spans,
     iter_activity_segments,
@@ -191,45 +190,27 @@ def _add_activity_ribbon_traces(fig: go.Figure, result: SimulationResult, x: np.
                 showlegend=show_legend,
                 hoverinfo="skip",
             ),
-            row=4,
+            row=3,
             col=1,
         )
 
 
-def _add_component_and_activity_traces(
+def _add_attitude_and_activity_traces(
     fig: go.Figure,
     result: SimulationResult,
     x: np.ndarray,
     plot_idx: np.ndarray,
 ) -> None:
-    x_plot = x[plot_idx]
-    for idx, (component_name, watts) in enumerate(result.component_power_w.items()):
-        color = COMPONENT_PALETTE[idx % len(COMPONENT_PALETTE)]
-        display_name = component_name.replace("_", " ").title()
-        fig.add_trace(
-            go.Scatter(
-                x=x_plot,
-                y=watts[plot_idx],
-                mode="lines",
-                name=display_name,
-                stackgroup="components",
-                line={"width": 0.6, "color": color},
-                hovertemplate=f"<b>{display_name}</b>: %{{y:.1f}} W<extra></extra>",
-            ),
-            row=3,
-            col=1,
-        )
-
     fig.add_trace(
         go.Scatter(
-            x=x_plot,
+            x=x[plot_idx],
             y=result.panel_sun_angle_deg[plot_idx],
             mode="lines",
             name="Sun-Tilt Angle (°)",
             line={"color": "#334155", "width": 1.8},
             hovertemplate="<b>Tilt Angle</b>: %{y:.1f}°<extra></extra>",
         ),
-        row=4,
+        row=3,
         col=1,
     )
     _add_activity_ribbon_traces(fig, result, x)
@@ -239,20 +220,19 @@ def build_telemetry_figure(
     result: SimulationResult,
     x_mode: str = "minutes",
 ) -> go.Figure:
-    """Create a 4-panel interactive Plotly figure with synced x-axes and unified hover."""
+    """Create a 3-panel interactive Plotly figure with synced x-axes and unified hover."""
     x = result.orbit_number if x_mode == "orbits" else result.time_min
     x_label = "Orbit Number" if x_mode == "orbits" else "Mission Elapsed Time (minutes)"
 
     fig = make_subplots(
-        rows=4,
+        rows=3,
         cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.055,
-        row_heights=[0.32, 0.26, 0.24, 0.18],
+        vertical_spacing=0.07,
+        row_heights=[0.40, 0.36, 0.24],
         subplot_titles=(
             "Battery State of Charge (%)",
             "Solar Generation, Total Bus Load & Net Power (W)",
-            "Component Power Draw Breakdown (W)",
             "Solar Array Sun-Tilt Angle (°) & Activity Ribbon",
         ),
     )
@@ -262,16 +242,15 @@ def build_telemetry_figure(
 
     plot_idx = _decimate_plot_indices(result, max_points=1500)
     _add_soc_and_power_traces(fig, result, x, plot_idx, x_mode)
-    _add_component_and_activity_traces(fig, result, x, plot_idx)
+    _add_attitude_and_activity_traces(fig, result, x, plot_idx)
 
     fig.update_yaxes(title_text="SoC (%)", range=[0, 105], row=1, col=1)
     fig.update_yaxes(title_text="Power (W)", row=2, col=1)
-    fig.update_yaxes(title_text="Load (W)", row=3, col=1)
-    fig.update_yaxes(title_text="Tilt (°)", range=[-5, 122], tickvals=[0, 30, 60, 90], row=4, col=1)
-    fig.update_xaxes(title_text=x_label, row=4, col=1)
+    fig.update_yaxes(title_text="Tilt (°)", range=[-5, 122], tickvals=[0, 30, 60, 90], row=3, col=1)
+    fig.update_xaxes(title_text=x_label, row=3, col=1)
 
     fig.update_layout(
-        height=880,
+        height=720,
         margin={"l": 60, "r": 30, "t": 50, "b": 50},
         hovermode="x unified",
         legend={

@@ -96,11 +96,8 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
                 active_spacecraft,
                 CapacitySweepConfig(
                     orbit=cfg.orbit.to_orbit_spec(start_at="dawn", time_step_sec=10.0),
-                    solar_mode=cfg.modes.solar_mode,
                     initial_soc_pct=cfg.bus.initial_soc,
                     max_passes=max_passes,
-                    auto_eclipse_heaters=cfg.modes.auto_heaters,
-                    timing=timing,
                 ),
             )
             st.session_state.capacity_sweep_key = sweep_cache_key
@@ -245,7 +242,6 @@ def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -
             for name, component in active_spacecraft.components.items()
         },
         initial_soc_pct=float(test_init_soc),
-        solar_mode="cosine_3d",
         normalize_solar_distance=True,
         auto_eclipse_heaters=False,
         events=[],

@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from basanova.capacity import CapacitySweepConfig, run_pass_capacity_sweep
-from basanova.dashboard_helpers import comparison_summary_df, component_energy_breakdown_df
+from basanova.dashboard_helpers import comparison_summary_df
 from basanova.models import OrbitSpec, ScenarioConfig, SpacecraftConfig
 from basanova.plotly_charts import (
     build_capacity_sweep_figure,
@@ -26,7 +26,6 @@ from basanova.visualizer import (
     build_2d_ground_track_figure,
     build_3d_orbit_visualizer,
     build_realtime_visualizer_html,
-    save_3d_visualizer_html,
 )
 
 
@@ -48,18 +47,14 @@ def test_plotly_telemetry_comparison_and_capacity_figures(
 
     # Telemetry figure in minutes and orbits, plus breached scenario vertical breach marker
     fig_tel_min = build_telemetry_figure(res_easy, x_mode="minutes")
-    assert len(fig_tel_min.data) >= 12
-    assert "minutes" in fig_tel_min.layout.xaxis4.title.text.lower()
+    assert len(fig_tel_min.data) >= 6
+    assert "minutes" in fig_tel_min.layout.xaxis3.title.text.lower()
 
     fig_tel_orb = build_telemetry_figure(res_too_much, x_mode="orbits")
-    assert len(fig_tel_orb.data) >= 12
-    assert "orbit" in fig_tel_orb.layout.xaxis4.title.text.lower()
+    assert len(fig_tel_orb.data) >= 6
+    assert "orbit" in fig_tel_orb.layout.xaxis3.title.text.lower()
     # Breached telemetry figure must include the dashed-dot vertical breach line shape
     assert any(getattr(shape.line, "dash", None) == "dashdot" for shape in fig_tel_orb.layout.shapes)
-
-    breakdown_df = component_energy_breakdown_df(res_easy)
-    assert len(breakdown_df) == len(spacecraft_cfg.components)
-    assert abs(float(breakdown_df["Share of Total Load (%)"].sum()) - 100.0) < 0.5
 
     # Multi-run comparison figure in both orbits and minutes X modes
     named = [("Easy", res_easy), ("Too Much", res_too_much)]
@@ -89,9 +84,8 @@ def test_plotly_telemetry_comparison_and_capacity_figures(
 def test_3d_orbit_visualizer_and_ground_track(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
-    tmp_path: Path,
 ) -> None:
-    """Verify static/animated 3D scenes, target pins, step clamping, 2D ground track, and HTML export."""
+    """Verify static/animated 3D scenes, target pins, step clamping, and 2D ground track."""
     res = run_simulation(spacecraft_cfg, load_preset("easy"), inclination_deg=51.6, num_orbits=1.0)
 
     r_km = res.r_BN_N_m / 1000.0
@@ -117,9 +111,6 @@ def test_3d_orbit_visualizer_and_ground_track(
 
     fig_2d = build_2d_ground_track_figure(res, step_idx=150)
     assert len(fig_2d.data) == 5
-
-    html_file = save_3d_visualizer_html(res, tmp_path / "orbit_3d.html", animate=True)
-    assert html_file.exists() and html_file.stat().st_size > 20_000
 
 
 def test_3d_visualizer_readability_hud_and_trace_consolidation(
@@ -197,7 +188,7 @@ def test_dead_visual_state_in_visualizer(
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
     """Verify 3D scene and realtime player mark post-breach steps as DEAD and drop active target beams."""
-    res_continue = run_simulation(spacecraft_cfg, load_preset("too_much"), halt_on_breach=False)
+    res_continue = run_simulation(spacecraft_cfg, load_preset("too_much"))
     assert res_continue.summary.first_breach_time_min is not None
     breach_t = res_continue.summary.first_breach_time_min
 
@@ -223,9 +214,8 @@ def test_dead_visual_state_in_visualizer(
 def test_realtime_visualizer_xss_escaping_and_self_contained_html(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
-    tmp_path: Path,
 ) -> None:
-    """Verify </script> breakout escaping, absence of raw payloads, attribute escaping, and offline plotly.js."""
+    """Verify </script> breakout escaping, absence of raw payloads, attribute escaping, and compact HTML."""
     basic = load_preset("basic")
     raw_xss = "</script><script>alert(1)</script>"
     evil_act = dataclasses.replace(spacecraft_cfg.activities["charging"], name=raw_xss)
@@ -258,15 +248,10 @@ def test_realtime_visualizer_xss_escaping_and_self_contained_html(
     # Injected attribute payload must never appear in the Canvas HTML
     assert 'onload="alert(1)' not in html_no_js
 
-    # Offline export is completely self-contained (zero CDN links) and compact (< 600 KB)
+    # Offline HTML payload is compact (< 600 KB) with zero CDN links
     html_doc = build_realtime_visualizer_html(res_evil, include_plotlyjs=True)
     assert 'src="https://cdn.plot.ly' not in html_doc
     assert 10_000 < len(html_doc) < 600_000
-
-    static_html = save_3d_visualizer_html(res_evil, tmp_path / "offline_3d.html", animate=False)
-    static_text = static_html.read_text(encoding="utf-8")
-    assert 'src="https://cdn.plot.ly' not in static_text
-    assert static_html.stat().st_size > 1_000_000
 
 
 def test_realtime_visualizer_performance_optimizations(

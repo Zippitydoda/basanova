@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 import streamlit as st
 
@@ -15,22 +13,17 @@ from .sections_setup import (
     render_orbit_metrics_into,
     render_solar_battery_section,
 )
-from .sidebar import OnChangeMode, render_sidebar, render_sidebar_footer
+from .sidebar import render_sidebar, render_sidebar_footer
 from .state import (
     OrbitSummaryInfo,
     SidebarConfig,
-    SimModeSettings,
     build_active_simulation,
     cached_load_spacecraft,
     discover_presets,
     init_session_state,
 )
 from .tabs_analysis import render_capacity_tab, render_verify_tab
-from .tabs_mission import (
-    populate_schedule_post_sim,
-    render_compare_tab,
-    render_schedule_section,
-)
+from .tabs_mission import render_compare_tab, render_schedule_section
 from .tabs_visuals import render_telemetry_tab, render_viz_tab
 
 __all__ = [
@@ -211,37 +204,7 @@ def _render_kpis(
         )
 
 
-def _render_setup_sections(
-    base_spacecraft: SpacecraftConfig,
-    selected_preset: str,
-    slider_mode: OnChangeMode,
-) -> tuple[SidebarConfig, object, object, object]:
-    bus_cfg, solar_mode, halt_on_breach = render_solar_battery_section(slider_mode)
-    orbit_cfg, orbit_metrics_slot = render_orbit_geometry_section(slider_mode)
-    auto_heaters, auto_slew, slew_warning_slot, yaml_export_slot = render_schedule_section(
-        base_spacecraft, slider_mode
-    )
-    cfg = SidebarConfig(
-        selected_preset=selected_preset,
-        orbit=orbit_cfg,
-        modes=SimModeSettings(
-            solar_mode=solar_mode,
-            auto_heaters=auto_heaters,
-            halt_on_breach=halt_on_breach,
-            auto_slew=auto_slew,
-        ),
-        bus=bus_cfg,
-    )
-    return cfg, orbit_metrics_slot, slew_warning_slot, yaml_export_slot
-
-
-def _render_analysis_drawer(
-    base_spacecraft: SpacecraftConfig,
-    active_spacecraft: SpacecraftConfig,
-    active_scenario: ScenarioConfig,
-    presets: dict[str, Path],
-    cfg: SidebarConfig,
-) -> None:
+def _render_analysis_drawer(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig) -> None:
     analysis_exp = st.expander(
         "Analysis & verification",
         icon=":material/analytics:",
@@ -263,7 +226,7 @@ def _render_analysis_drawer(
                 or ANALYSIS_COMPARE
             )
             if analysis_view == ANALYSIS_COMPARE:
-                render_compare_tab(base_spacecraft, active_spacecraft, active_scenario, presets)
+                render_compare_tab()
             elif analysis_view == ANALYSIS_CAPACITY:
                 render_capacity_tab(active_spacecraft, cfg)
             else:
@@ -282,7 +245,7 @@ def run_dashboard() -> None:
     presets = discover_presets()
     init_session_state(base_spacecraft, presets)
 
-    selected_preset, slider_mode = render_sidebar(base_spacecraft, presets)
+    selected_preset = render_sidebar(base_spacecraft, presets)
 
     st.title(
         "B.A.S.A. Nova — Mission Studio",
@@ -290,9 +253,10 @@ def run_dashboard() -> None:
         anchor=False,
     )
 
-    cfg, orbit_metrics_slot, slew_warning_slot, yaml_export_slot = _render_setup_sections(
-        base_spacecraft, selected_preset, slider_mode
-    )
+    bus_cfg = render_solar_battery_section()
+    orbit_cfg, orbit_metrics_slot = render_orbit_geometry_section()
+    render_schedule_section(base_spacecraft)
+    cfg = SidebarConfig(selected_preset=selected_preset, orbit=orbit_cfg, bus=bus_cfg)
 
     with st.skeleton(height=360):
         active_spacecraft, active_scenario, result = build_active_simulation(base_spacecraft, cfg)
@@ -305,13 +269,6 @@ def run_dashboard() -> None:
         _render_kpis(result, active_scenario, cfg, orbit_info)
 
     render_orbit_metrics_into(orbit_metrics_slot, cfg.orbit.altitude_km, orbit_info)
-    populate_schedule_post_sim(
-        slew_warning_slot,
-        yaml_export_slot,
-        active_spacecraft,
-        active_scenario,
-        cfg,
-    )
     render_sidebar_footer(result, cfg, orbit_info)
 
     visual_view = str(
@@ -328,6 +285,6 @@ def run_dashboard() -> None:
     if visual_view == VISUAL_VIZ:
         render_viz_tab(result, active_spacecraft, active_scenario, cfg)
     else:
-        render_telemetry_tab(result, cfg)
+        render_telemetry_tab(result)
 
-    _render_analysis_drawer(base_spacecraft, active_spacecraft, active_scenario, presets, cfg)
+    _render_analysis_drawer(active_spacecraft, cfg)

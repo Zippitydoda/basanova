@@ -1,9 +1,8 @@
-"""Sidebar controls for mission presets, batch/auto rerun mode, run pinning, and orbit summary."""
+"""Sidebar controls for mission presets, run comparison pinning, and orbit summary."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
 
 import streamlit as st
 
@@ -16,8 +15,6 @@ from .state import (
     SidebarConfig,
     load_preset_into_state,
 )
-
-OnChangeMode = Literal["rerun", "ignore"]
 
 
 def _on_preset_change(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
@@ -36,62 +33,43 @@ def _on_quiet_orbit() -> None:
     st.session_state.events_df = events_to_dataframe([])
 
 
-def _render_preset_controls(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> str:
+def render_sidebar(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> str:
+    """Render the slim mission-control sidebar and return the active scenario preset key."""
     preset_labels = {k: k.replace("_", " ").title() for k in presets}
-    selected_preset = str(
-        st.selectbox(
-            "Scenario preset",
-            options=list(presets.keys()),
-            format_func=lambda k: preset_labels[k],
-            filter_mode=None,
-            key="preset_selector",
-            on_change=_on_preset_change,
-            args=(base_spacecraft, presets),
-        )
-        or st.session_state.active_preset
-    )
-    with st.container(horizontal=True):
-        st.button(
-            "Reset preset",
-            icon=":material/restart_alt:",
-            width="stretch",
-            key="reset_preset_btn",
-            on_click=_on_reset_preset,
-            args=(base_spacecraft, presets),
-        )
-        st.button(
-            "Quiet orbit",
-            icon=":material/wb_sunny:",
-            width="stretch",
-            key="quiet_orbit_btn",
-            help="Clear all activities to test pure sun-pointing recovery",
-            on_click=_on_quiet_orbit,
-        )
-    return selected_preset
-
-
-def render_sidebar(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> tuple[str, OnChangeMode]:
-    """Render the slim mission-control sidebar and return the active preset and slider rerun mode."""
     with st.sidebar:
         st.header("Mission controls", icon=":material/tune:", anchor=False)
-        st.caption("Basilisk astrodynamics power simulator")
-        auto_update = st.toggle(
-            "Auto-update on slider change",
-            key="auto_update_sim",
-            help="Turn off to adjust multiple sliders without rerunning, then click Apply changes and simulate.",
-        )
-        if not auto_update:
-            st.button(
-                "Apply changes and simulate",
-                type="primary",
-                icon=":material/play_arrow:",
-                width="stretch",
-                key="apply_sidebar_btn",
+        st.caption("Spacecraft electrical power simulator")
+        selected_preset = str(
+            st.selectbox(
+                "Scenario preset",
+                options=list(presets.keys()),
+                format_func=lambda k: preset_labels[k],
+                filter_mode=None,
+                key="preset_selector",
+                on_change=_on_preset_change,
+                args=(base_spacecraft, presets),
             )
-        slider_mode: OnChangeMode = "rerun" if auto_update else "ignore"
-        selected_preset = _render_preset_controls(base_spacecraft, presets)
+            or st.session_state.active_preset
+        )
+        with st.container(horizontal=True):
+            st.button(
+                "Reset preset",
+                icon=":material/restart_alt:",
+                width="stretch",
+                key="reset_preset_btn",
+                on_click=_on_reset_preset,
+                args=(base_spacecraft, presets),
+            )
+            st.button(
+                "Quiet orbit",
+                icon=":material/wb_sunny:",
+                width="stretch",
+                key="quiet_orbit_btn",
+                help="Clear all activities to test pure sun-pointing recovery",
+                on_click=_on_quiet_orbit,
+            )
 
-    return selected_preset, slider_mode
+    return selected_preset
 
 
 def render_sidebar_footer(
@@ -103,7 +81,7 @@ def render_sidebar_footer(
     default_pin_label = (
         f"{cfg.selected_preset.replace('_', ' ').title()} | "
         f"{cfg.orbit.altitude_km:.0f}km i={cfg.orbit.inclination_deg:.0f}° | "
-        f"{cfg.bus.max_solar_w:.0f}W/{cfg.bus.battery_wh:.0f}Wh | {cfg.modes.solar_mode}"
+        f"{cfg.bus.max_solar_w:.0f}W/{cfg.bus.battery_wh:.0f}Wh"
     )
     if st.session_state.get("pin_label_source") != default_pin_label:
         st.session_state.pin_label_source = default_pin_label

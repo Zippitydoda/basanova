@@ -23,7 +23,6 @@ from .simulation import (
     SimulationOverrides,
     SimulationResult,
     SimulationSummary,
-    find_missing_slew_warnings,
     run_simulation,
 )
 from .verification import HandCalcBenchmark, verify_constant_load_single_orbit
@@ -45,7 +44,6 @@ __all__ = [
     "SimulationSummary",
     "SolarArraySpec",
     "SpacecraftConfig",
-    "find_missing_slew_warnings",
     "load_scenario",
     "load_spacecraft",
     "run_pass_capacity_sweep",

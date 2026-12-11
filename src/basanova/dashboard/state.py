@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from plotly.offline import get_plotlyjs
 
 from ..capacity import CapacitySweepConfig, CapacitySweepResult, run_pass_capacity_sweep
 from ..dashboard_helpers import (
     ScenarioUpdate,
     apply_bus_overrides,
     build_updated_scenario,
-    component_energy_breakdown_df,
     components_to_dataframe,
     config_cache_key,
     dataframe_to_component_overrides,
@@ -47,47 +43,35 @@ ORBIT_TYPE_PRESETS: dict[str, tuple[float, float]] = {
 
 @dataclass(frozen=True)
 class OrbitSidebarSettings:
-    """Orbit parameters selected in the dashboard sidebar."""
+    """Orbit parameters selected in the dashboard."""
 
     altitude_km: float
     inclination_deg: float
     raan_deg: float
     num_orbits: float
-    start_at: str
-    time_step_sec: float
 
     def to_orbit_spec(
         self,
         *,
-        start_at: str | None = None,
+        start_at: str = "dawn",
         initial_true_anomaly_deg: float = 0.0,
-        time_step_sec: float | None = None,
+        time_step_sec: float = 5.0,
     ) -> OrbitSpec:
-        """Convert sidebar orbit settings into an immutable OrbitSpec."""
+        """Convert dashboard orbit settings into an immutable OrbitSpec."""
         return OrbitSpec(
             altitude_km=self.altitude_km,
             inclination_deg=self.inclination_deg,
             raan_deg=self.raan_deg,
             num_orbits=self.num_orbits,
-            start_at=start_at if start_at is not None else self.start_at,
+            start_at=start_at,
             initial_true_anomaly_deg=initial_true_anomaly_deg,
-            time_step_sec=time_step_sec if time_step_sec is not None else self.time_step_sec,
+            time_step_sec=time_step_sec,
         )
 
 
 @dataclass(frozen=True)
-class SimModeSettings:
-    """Solar, thermal, slew, and fault-handling modes selected in the sidebar."""
-
-    solar_mode: str
-    auto_heaters: bool
-    halt_on_breach: bool
-    auto_slew: bool
-
-
-@dataclass(frozen=True)
 class BusSizingSettings:
-    """Solar array and battery sizing parameters selected in the sidebar."""
+    """Solar array and battery sizing parameters selected in the dashboard."""
 
     max_solar_w: float
     battery_wh: float
@@ -97,11 +81,10 @@ class BusSizingSettings:
 
 @dataclass(frozen=True)
 class SidebarConfig:
-    """Grouped sidebar selections for the active simulation."""
+    """Grouped dashboard selections for the active simulation."""
 
     selected_preset: str
     orbit: OrbitSidebarSettings
-    modes: SimModeSettings
     bus: BusSizingSettings
 
 
@@ -112,21 +95,6 @@ class OrbitSummaryInfo:
     period_min: float
     sun_min: float
     ecl_min: float
-
-
-@st.cache_resource(show_spinner=False)
-def ensure_static_plotlyjs() -> str | None:
-    """Materialize plotly.min.js once under static/ so live iframes reuse a browser-cached bundle."""
-    repo_root = Path(__file__).resolve().parents[3]
-    base_dir = repo_root if (repo_root / "app.py").exists() else Path.cwd()
-    target = base_dir / "static" / "plotly.min.js"
-    try:
-        if not target.exists() or target.stat().st_size == 0:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(get_plotlyjs(), encoding="utf-8")
-    except OSError:
-        return None
-    return "/app/static/plotly.min.js"
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
@@ -184,16 +152,9 @@ def cached_pass_capacity_sweep(
 def cached_realtime_viz_html(
     _result: SimulationResult,
     sim_key: str,  # pylint: disable=unused-argument
-    *,
-    plotly_script_src: str | None = None,  # pylint: disable=unused-argument
 ) -> str:
     """Build and cache real-time Canvas visualizer HTML keyed by serialized config ``sim_key``."""
     return build_realtime_visualizer_html(_result)
-
-
-def build_standalone_viz_html_bytes(result: SimulationResult) -> bytes:
-    """Build a self-contained offline 3D visualizer HTML payload with embedded Plotly.js."""
-    return build_realtime_visualizer_html(result, include_plotlyjs=True).encode("utf-8")
 
 
 @st.cache_data(show_spinner=False, max_entries=32)
@@ -202,17 +163,8 @@ def cached_telemetry_figure(
     sim_key: str,  # pylint: disable=unused-argument
     x_mode: str,
 ) -> go.Figure:
-    """Build and cache the 4-panel telemetry Plotly figure keyed by simulation config and X-axis mode."""
+    """Build and cache the 3-panel telemetry Plotly figure keyed by simulation config and X-axis mode."""
     return build_telemetry_figure(_result, x_mode=x_mode)
-
-
-@st.cache_data(show_spinner=False, max_entries=32)
-def cached_component_breakdown(
-    _result: SimulationResult,
-    sim_key: str,  # pylint: disable=unused-argument
-) -> pd.DataFrame:
-    """Compute and cache per-component energy breakdown keyed by simulation config."""
-    return component_energy_breakdown_df(_result)
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
@@ -233,18 +185,6 @@ def cached_capacity_sweep_figure(
 ) -> go.Figure:
     """Build and cache the pass-capacity sweep chart keyed by sweep parameters."""
     return build_capacity_sweep_figure(_sweep, min_soc_limit_pct=min_soc_limit_pct)
-
-
-def generate_vizard_binary_bytes(
-    spacecraft_cfg: SpacecraftConfig,
-    scenario_cfg: ScenarioConfig,
-    preset_name: str,
-) -> bytes:
-    """Run a simulation into a temporary Basilisk Vizard binary and return its bytes."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        bin_path = Path(tmpdir) / f"{preset_name}_vizard.bin"
-        run_simulation(spacecraft_cfg, scenario_cfg, vizard_save_path=bin_path)
-        return bin_path.read_bytes()
 
 
 @st.cache_data(show_spinner=False, ttl="5m", max_entries=1)
@@ -288,14 +228,6 @@ def load_preset_into_state(preset_key: str, path: Path, base_spacecraft: Spacecr
         float(scenario.orbit.raan_deg),
     )
     st.session_state.num_orbits = float(scenario.orbit.num_orbits)
-    st.session_state.start_at = (
-        scenario.orbit.start_at if scenario.orbit.start_at in {"dawn", "noon"} else "dawn"
-    )
-    st.session_state.time_step_sec = float(scenario.orbit.time_step_sec)
-    st.session_state.solar_mode = scenario.solar_mode
-    st.session_state.auto_heaters = bool(scenario.auto_eclipse_heaters)
-    st.session_state.halt_on_breach = bool(scenario.halt_on_breach)
-    st.session_state.auto_slew = bool(scenario.auto_slew)
     st.session_state.initial_soc = (
         float(scenario.initial_soc_pct)
         if scenario.initial_soc_pct is not None
@@ -311,7 +243,6 @@ def load_preset_into_state(preset_key: str, path: Path, base_spacecraft: Spacecr
 def init_session_state(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
     """Initialize required Streamlit session_state entries on first render."""
     st.session_state.setdefault("pinned_runs", [])  # list[tuple[str, SimulationResult]]
-    st.session_state.setdefault("auto_update_sim", True)
     if "active_preset" not in st.session_state:
         first_key = next(iter(presets.keys()))
         load_preset_into_state(first_key, presets[first_key], base_spacecraft)
@@ -325,7 +256,7 @@ def build_active_simulation(
     base_spacecraft: SpacecraftConfig,
     cfg: SidebarConfig,
 ) -> tuple[SpacecraftConfig, ScenarioConfig, SimulationResult]:
-    """Assemble active configs from sidebar/editor state and execute the cached simulation."""
+    """Assemble active configs from dashboard/editor state and execute the cached simulation."""
     base_scenario = st.session_state.base_scenario
     try:
         active_spacecraft = apply_bus_overrides(
@@ -343,13 +274,12 @@ def build_active_simulation(
             base_scenario,
             ScenarioUpdate(
                 orbit=cfg.orbit.to_orbit_spec(
+                    start_at=base_scenario.orbit.start_at,
                     initial_true_anomaly_deg=base_scenario.orbit.initial_true_anomaly_deg,
+                    time_step_sec=base_scenario.orbit.time_step_sec,
                 ),
                 initial_soc_pct=cfg.bus.initial_soc,
-                solar_mode=cfg.modes.solar_mode,
-                auto_eclipse_heaters=cfg.modes.auto_heaters,
-                halt_on_breach=cfg.modes.halt_on_breach,
-                auto_slew=cfg.modes.auto_slew,
+                auto_eclipse_heaters=base_scenario.auto_eclipse_heaters,
                 events=active_events,
             ),
         )

@@ -5,12 +5,11 @@ from __future__ import annotations
 import html
 import json
 import math
-from pathlib import Path
 
 import numpy as np
 from plotly.utils import PlotlyJSONEncoder
 
-from ._viz_3d import build_3d_orbit_visualizer, decimate_segment_indices
+from ._viz_3d import collect_surface_target_points_km, decimate_segment_indices
 from ._visualizer_template import RealtimeHtmlContext, render_realtime_html
 from .constants import REQ_EARTH_KM
 from .simulation import SimulationResult
@@ -83,18 +82,7 @@ def _build_track2d_payload(result: SimulationResult) -> list[list[object]]:
 
 
 def _build_surface_pins_payload(result: SimulationResult) -> tuple[list[list[float]], list[list[float]]]:
-    imaging_pts: list[np.ndarray] = []
-    station_pts: list[np.ndarray] = []
-    for event in result.resolved_events:
-        if event.target_pos_N is None:
-            continue
-        point_km = event.target_pos_N / 1000.0
-        if event.activity == "downlinking":
-            if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in station_pts):
-                station_pts.append(point_km)
-        elif event.activity == "imaging":
-            if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in imaging_pts):
-                imaging_pts.append(point_km)
+    imaging_pts, station_pts = collect_surface_target_points_km(result)
 
     def _serialize(pts: list[np.ndarray]) -> list[list[float]]:
         return [
@@ -219,20 +207,3 @@ def build_realtime_visualizer_html(
             meta_json=_safe_json_for_script(meta_payload),
         )
     )
-
-
-def save_3d_visualizer_html(
-    result: SimulationResult,
-    output_path: str | Path,
-    animate: bool = True,
-    include_plotlyjs: bool | str = True,
-) -> Path:
-    """Export a standalone interactive HTML file of the 3D orbit visualizer."""
-    out = Path(output_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    if animate and include_plotlyjs is True:
-        out.write_text(build_realtime_visualizer_html(result), encoding="utf-8")
-        return out
-    fig = build_3d_orbit_visualizer(result, step_idx=0, animate=animate)
-    fig.write_html(str(out), include_plotlyjs=include_plotlyjs)
-    return out

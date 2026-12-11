@@ -12,7 +12,6 @@ orbit:
   time_step_sec: 5.0
 
 initial_soc_pct: 80.0
-solar_mode: cosine_3d
 auto_eclipse_heaters: true
 default_activity: charging
 

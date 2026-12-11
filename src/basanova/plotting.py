@@ -217,8 +217,7 @@ def plot_simulation_result(
 
     fig.suptitle(
         f"{summary.spacecraft_name} — {summary.scenario_name}\n"
-        f"Alt: {summary.altitude_km:.0f} km | Period: {summary.orbital_period_min:.1f} min | "
-        f"Solar Mode: {summary.solar_mode} | Status: {status_tag}",
+        f"Alt: {summary.altitude_km:.0f} km | Period: {summary.orbital_period_min:.1f} min | Status: {status_tag}",
         fontsize=12.5,
         fontweight="bold",
         color="#0f172a",

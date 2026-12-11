@@ -1,9 +1,8 @@
-"""Pure-Python unit tests for telemetry span/segment helpers, labels, and CWE-1236 CSV sanitization."""
+"""Pure-Python unit tests for telemetry span/segment helpers and activity display labels."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 
 import numpy as np
 
@@ -12,52 +11,9 @@ from basanova.telemetry_utils import (
     dead_mask_for_result,
     display_activity_label,
     display_activity_series,
-    export_timeseries_csv,
     find_true_spans,
     iter_activity_segments,
-    result_to_csv_bytes,
-    result_to_dataframe,
-    sanitize_csv_cell,
 )
-
-
-def test_csv_formula_sanitization_all_prefixes_and_exports(
-    make_stub_result: Callable[..., SimulationResult],
-    tmp_path: Path,
-) -> None:
-    """Verify all CWE-1236 formula triggers (=, +, -, @, tab, CR) are neutralized while numbers stay numeric."""
-    # Every spreadsheet formula trigger prefix must receive a leading single quote
-    assert sanitize_csv_cell("=CMD|'/C calc'!A0") == "'=CMD|'/C calc'!A0"
-    assert sanitize_csv_cell("+1+1") == "'+1+1"
-    assert sanitize_csv_cell("-1+1") == "'-1+1"
-    assert sanitize_csv_cell("@SUM(A1)") == "'@SUM(A1)"
-    assert sanitize_csv_cell("\t=1+1") == "'\t=1+1"
-    assert sanitize_csv_cell("\r=1+1") == "'\r=1+1"
-
-    # Benign strings, None, and numeric values must pass through untouched
-    assert sanitize_csv_cell("charging") == "charging"
-    assert sanitize_csv_cell(None) is None
-    assert sanitize_csv_cell(-50.0) == -50.0
-    assert sanitize_csv_cell(42) == 42
-
-    # End-to-end DataFrame, bytes, and file CSV export without running Basilisk
-    res = make_stub_result(
-        time_sec=np.array([0.0, 60.0]),
-        activities=["=1+1", "charging"],
-        in_eclipse=[False, True],
-    )
-    raw_df = result_to_dataframe(res, sanitize_strings=False)
-    safe_df = result_to_dataframe(res, sanitize_strings=True)
-    assert raw_df.loc[0, "activity"] == "=1+1"
-    assert safe_df.loc[0, "activity"] == "'=1+1"
-
-    csv_bytes = result_to_csv_bytes(res)
-    assert b"'=1+1" in csv_bytes
-    assert b",-50.0," in csv_bytes  # Negative numeric net_power_w during eclipse stays unquoted
-
-    csv_path = export_timeseries_csv(res, tmp_path / "safe.csv")
-    csv_text = csv_path.read_text(encoding="utf-8")
-    assert csv_text.splitlines() == csv_bytes.decode("utf-8").splitlines()
 
 
 def test_display_activity_label_and_series_states(
