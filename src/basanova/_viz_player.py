@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import html
 import json
 import math
@@ -18,7 +19,6 @@ from .telemetry_utils import (
     decimate_segment_indices,
     display_activity_label,
     display_activity_series,
-    iter_activity_segments,
 )
 
 
@@ -40,32 +40,72 @@ def _safe_json_for_script(obj: object) -> str:
     )
 
 
-def _build_orbit_segments_payload(result: SimulationResult) -> tuple[list[dict[str, object]], list[list[str]]]:
+def _orbit_indices(result: SimulationResult) -> tuple[np.ndarray, int]:
+    if len(result.orbit_number) == 0:
+        return np.empty(0, dtype=int), 1
+    max_orbit = max(1, int(math.ceil(float(result.orbit_number[-1]) - 1e-9)))
+    orb_arr = np.clip(np.floor(result.orbit_number + 1e-9).astype(int) + 1, 1, max_orbit)
+    return orb_arr, max_orbit
+
+
+def _iter_orbit_activity_segments(
+    orbit_indices: np.ndarray,
+    activities: Sequence[str],
+) -> list[tuple[int, int, int, str]]:
+    n = min(len(orbit_indices), len(activities))
+    if n == 0:
+        return []
+
+    segments: list[tuple[int, int, int, str]] = []
+    seg_start = 0
+    for idx in range(1, n + 1):
+        at_end = idx == n
+        if (
+            at_end
+            or int(orbit_indices[idx]) != int(orbit_indices[seg_start])
+            or activities[idx] != activities[seg_start]
+        ):
+            segments.append((seg_start, idx, int(orbit_indices[seg_start]), activities[seg_start]))
+            seg_start = idx
+    return segments
+
+
+def _build_orbit_segments_payload(
+    result: SimulationResult,
+    orb_indices: np.ndarray,
+    max_orbit: int,
+) -> tuple[list[dict[str, object]], list[list[str]]]:
     r_km = result.r_BN_N_m / 1000.0
     n_total = len(r_km)
     if n_total < 2:
         return [], []
 
-    stride = max(1, n_total // 550)
+    stride = max(1, (n_total // max(1, max_orbit)) // 180)
     segments: list[dict[str, object]] = []
     legend_seen: dict[str, str] = {}
-    for seg_start, seg_end, act in iter_activity_segments(display_activity_series(result)):
-        end_i = min(seg_end + 1, n_total)
-        idx_arr = decimate_segment_indices(seg_start, end_i, stride)
+    for seg_start, seg_end, orb_num, act in _iter_orbit_activity_segments(
+        orb_indices, display_activity_series(result)
+    ):
+        idx_arr = decimate_segment_indices(seg_start, min(seg_end + 1, n_total), stride)
         if len(idx_arr) < 2:
             continue
         color = ACTIVITY_COLORS.get(act, "#94a3b8")
         legend_seen.setdefault(act, color)
-        pts = [
-            [round(float(r_km[i, 0]), 1), round(float(r_km[i, 1]), 1), round(float(r_km[i, 2]), 1)]
-            for i in idx_arr
-        ]
-        segments.append({"act": act, "col": color, "pts": pts})
-    legend = [[act, col] for act, col in legend_seen.items()]
-    return segments, legend
+        segments.append(
+            {
+                "orb": int(orb_num),
+                "act": act,
+                "col": color,
+                "pts": [
+                    [round(float(r_km[i, 0]), 1), round(float(r_km[i, 1]), 1), round(float(r_km[i, 2]), 1)]
+                    for i in idx_arr
+                ],
+            }
+        )
+    return segments, [[act, col] for act, col in legend_seen.items()]
 
 
-def _build_track2d_payload(result: SimulationResult) -> list[list[object]]:
+def _build_track2d_payload(result: SimulationResult, orb_indices: np.ndarray) -> list[list[object]]:
     r_km = result.r_BN_N_m / 1000.0
     n_total = len(r_km)
     if n_total == 0:
@@ -84,6 +124,7 @@ def _build_track2d_payload(result: SimulationResult) -> list[list[object]]:
             round(float(lons[k]), 1),
             round(float(lats[k]), 1),
             ACTIVITY_COLORS.get(activities[int(idx)], "#64748b"),
+            int(orb_indices[int(idx)]),
         ]
         for k, idx in enumerate(idx_arr)
     ]
@@ -176,14 +217,15 @@ def build_realtime_visualizer_html(
     r_view_km = max(9600.0, (req_km + result.altitude_km) * 1.42)
     vec_len_km = max(1800.0, (req_km + result.altitude_km) * 0.28)
 
-    orbit_segments, legend = _build_orbit_segments_payload(result)
+    orb_indices, max_orbit = _orbit_indices(result)
+    orbit_segments, legend = _build_orbit_segments_payload(result, orb_indices, max_orbit)
     imaging_pins, station_pins = _build_surface_pins_payload(result)
     scene_payload = {
         "reqKm": round(req_km, 3),
         "rViewKm": round(r_view_km, 1),
         "orbitSegments": orbit_segments,
         "legend": legend,
-        "track2d": _build_track2d_payload(result),
+        "track2d": _build_track2d_payload(result, orb_indices),
         "imagingPins": imaging_pins,
         "stationPins": station_pins,
     }
@@ -202,6 +244,7 @@ def build_realtime_visualizer_html(
         "minSocLimit": float(result.summary.min_soc_limit_pct),
         "scName": str(result.spacecraft.name),
         "maxTimeMin": round(float(result.time_min[-1]) if n_total > 0 else 1.0, 2),
+        "maxOrbit": int(max_orbit),
         "renderer": "canvas2d",
     }
 

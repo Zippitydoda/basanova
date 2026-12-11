@@ -9,6 +9,7 @@
     const reqKm = SCENE.reqKm || 6378.137;
     const rView = SCENE.rViewKm || 10000.0;
     const track = SCENE.track2d || [];
+    const activeOrb = activeOrbitForFrame(f);
 
     const padTop = 34;
     const padBot = 34;
@@ -60,6 +61,7 @@
     ctx2d.stroke();
 
     for (let i = 0; i < track.length; i++) {
+      if (track[i][5] !== undefined && track[i][5] !== activeOrb) continue;
       ctx2d.fillStyle = track[i][4];
       ctx2d.fillRect(cxL + track[i][0] * scL - 1.5, cyL - track[i][1] * scL - 1.5, 3, 3);
     }
@@ -117,6 +119,7 @@
     }
 
     for (let i = 0; i < track.length; i++) {
+      if (track[i][5] !== undefined && track[i][5] !== activeOrb) continue;
       ctx2d.fillStyle = track[i][4];
       ctx2d.fillRect(mapLon(track[i][2]) - 1.5, mapLat(track[i][3]) - 1.5, 3, 3);
     }

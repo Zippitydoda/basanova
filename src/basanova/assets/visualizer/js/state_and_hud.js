@@ -105,6 +105,12 @@
     hudWh.textContent = f.wh.toFixed(1) + " Wh";
   }
 
+  function activeOrbitForFrame(f) {
+    if (!f) return 1;
+    const maxOrb = META.maxOrbit || 1;
+    return Math.max(1, Math.min(maxOrb, Math.floor(f.orb + 1e-6)));
+  }
+
   function lerp(a, b, alpha) {
     return a + (b - a) * alpha;
   }

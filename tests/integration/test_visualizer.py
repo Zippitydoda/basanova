@@ -15,7 +15,7 @@ import pytest
 
 from basanova.capacity import CapacitySweepConfig, run_pass_capacity_sweep
 from basanova.dashboard_helpers import comparison_summary_df
-from basanova.models import OrbitSpec, ScenarioConfig, SpacecraftConfig
+from basanova.models import OrbitSpec, ScenarioConfig, ScheduledEvent, SpacecraftConfig
 from basanova.plotly_charts import (
     build_capacity_sweep_figure,
     build_comparison_figure,
@@ -96,6 +96,36 @@ def test_canvas_orbit_visualizer_inclination_pins_and_hud_payloads(
     assert len(scene_obj["stationPins"]) >= 1
     assert 1 <= len(scene_obj["orbitSegments"]) <= 25
     assert "soc" in frames[0] and "act" in frames[0] and "bt" in frames[0]
+
+
+def test_canvas_visualizer_separates_orbit_colors_per_orbit(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+) -> None:
+    """Verify multi-orbit Canvas payloads tag segments and 2D points per 1-based orbit number."""
+    base = load_preset("basic")
+    scen = dataclasses.replace(
+        base,
+        orbit=dataclasses.replace(base.orbit, num_orbits=3.0),
+        events=[
+            ScheduledEvent(activity="imaging", start_sec=300.0, duration_sec=300.0, orbit=1),
+            ScheduledEvent(activity="downlinking", start_sec=300.0, duration_sec=300.0, orbit=3),
+        ],
+    )
+    res = run_simulation(spacecraft_cfg, scen)
+    html_doc = build_realtime_visualizer_html(res)
+    scene_obj = _extract_embedded_json(html_doc, "SCENE")
+    meta_obj = _extract_embedded_json(html_doc, "META")
+
+    assert meta_obj["maxOrbit"] == 3
+    by_orb = {
+        orb: {seg["act"] for seg in scene_obj["orbitSegments"] if seg["orb"] == orb}
+        for orb in (1, 2, 3)
+    }
+    assert "imaging" in by_orb[1] and "downlinking" not in by_orb[1]
+    assert "imaging" not in by_orb[2] and "downlinking" not in by_orb[2]
+    assert "downlinking" in by_orb[3] and "imaging" not in by_orb[3]
+    assert {pt[5] for pt in scene_obj["track2d"]} == {1, 2, 3}
 
 
 def test_eclipse_standby_label_in_visualizer_and_charts(

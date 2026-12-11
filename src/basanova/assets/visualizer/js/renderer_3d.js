@@ -74,13 +74,14 @@
     ctx.restore();
   }
 
-  function drawOrbitSegments(ctx, proj, earthR, backHalf) {
+  function drawOrbitSegments(ctx, proj, earthR, backHalf, activeOrb) {
     const segments = SCENE.orbitSegments || [];
     ctx.save();
     ctx.lineWidth = backHalf ? 2.0 : 2.8;
     ctx.globalAlpha = backHalf ? 0.35 : 0.95;
     for (let s = 0; s < segments.length; s++) {
       const seg = segments[s];
+      if (seg.orb !== undefined && seg.orb !== activeOrb) continue;
       const pts = seg.pts;
       if (pts.length < 2) continue;
       ctx.strokeStyle = seg.col;
@@ -354,17 +355,18 @@
     const proj = makeProjector(w, h);
     const earthR = reqKm * proj.baseScale;
     const shadowAfterEarth = proj.toCam[0] < 0;
+    const activeOrb = activeOrbitForFrame(f);
 
     drawSunAndAxes(ctx3d, proj, rView, reqKm);
     if (!shadowAfterEarth) {
       drawShadowCylinder(ctx3d, proj, reqKm, rView * 0.98);
     }
-    drawOrbitSegments(ctx3d, proj, earthR, true);
+    drawOrbitSegments(ctx3d, proj, earthR, true, activeOrb);
     drawEarthGlobe(ctx3d, proj, reqKm, earthR);
     if (shadowAfterEarth) {
       drawShadowCylinder(ctx3d, proj, reqKm, rView * 0.98);
     }
     drawSurfacePins(ctx3d, proj);
-    drawOrbitSegments(ctx3d, proj, earthR, false);
+    drawOrbitSegments(ctx3d, proj, earthR, false, activeOrb);
     drawSpacecraft(ctx3d, proj, f);
   }
