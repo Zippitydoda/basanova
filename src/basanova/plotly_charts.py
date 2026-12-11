@@ -8,7 +8,7 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from .simulation import SimulationResult
+from .results import SimulationResult
 from .telemetry_utils import (
     ACTIVITY_COLORS,
     COMPARISON_PALETTE,

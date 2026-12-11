@@ -9,6 +9,8 @@ import streamlit as st
 from ..dashboard_helpers import comparison_summary_df, config_cache_key
 from ..models import SpacecraftConfig
 from .state import (
+    DASHBOARD_STATE,
+    StateKeys,
     cached_comparison_figure,
 )
 
@@ -67,20 +69,20 @@ def render_schedule_section(base_spacecraft: SpacecraftConfig) -> None:
         with st.form("schedule_and_components_form", border=False):
             st.markdown("**Mission activity schedule**")
             edited_events_df = st.data_editor(
-                st.session_state.events_df,
+                DASHBOARD_STATE.events_df,
                 num_rows="dynamic",
                 hide_index=True,
-                key="schedule_editor",
+                key=StateKeys.SCHEDULE_EDITOR,
                 column_order=("orbit", "start_min", "duration_min", "activity", "label"),
                 column_config=_schedule_column_config(base_spacecraft),
                 alt="Editable mission activity schedule by orbit, start time, duration, and activity",
             )
             st.markdown("**Component power draw table (watts)**")
             edited_components_df = st.data_editor(
-                st.session_state.comp_df,
+                DASHBOARD_STATE.comp_df,
                 num_rows="fixed",
                 hide_index=True,
-                key="component_editor",
+                key=StateKeys.COMPONENT_EDITOR,
                 disabled=["component", "mode", "is_default", "notes"],
                 column_config=_component_column_config(),
                 alt="Editable spacecraft component power draw in watts by operating mode",
@@ -90,35 +92,33 @@ def render_schedule_section(base_spacecraft: SpacecraftConfig) -> None:
                 type="primary",
                 icon=":material/check:",
             ):
-                st.session_state.events_df = edited_events_df
-                st.session_state.comp_df = edited_components_df
-                st.rerun()
-
-
-def _clear_pinned_runs() -> None:
-    st.session_state.pinned_runs = []
-    st.session_state.pop("compare_displayed_runs", None)
+                DASHBOARD_STATE.update_schedule(
+                    edited_events_df,
+                    edited_components_df,
+                    rerun=True,
+                )
 
 
 def _render_compare_results() -> None:
-    all_labels = [label for label, _ in st.session_state.pinned_runs]
+    pinned_runs = DASHBOARD_STATE.pinned_runs
+    all_labels = [label for label, _ in pinned_runs]
     filter_cols = st.columns([4, 1], vertical_alignment="bottom")
     chosen_labels = filter_cols[0].multiselect(
         "Displayed runs",
         options=all_labels,
         default=all_labels,
         filter_mode=None,
-        key="compare_displayed_runs",
+        key=StateKeys.COMPARE_DISPLAYED_RUNS,
     )
     filter_cols[1].button(
         "Clear all pinned runs",
         icon=":material/delete_sweep:",
         width="stretch",
-        key="clear_pinned_runs_btn",
-        on_click=_clear_pinned_runs,
+        key=StateKeys.CLEAR_PINNED_RUNS_BTN,
+        on_click=DASHBOARD_STATE.clear_pinned_runs,
     )
 
-    filtered_runs = [(label, result) for label, result in st.session_state.pinned_runs if label in chosen_labels]
+    filtered_runs = [(label, result) for label, result in pinned_runs if label in chosen_labels]
     if filtered_runs:
         compare_key = "|".join(
             f"{label}:{config_cache_key(result.spacecraft, result.scenario)}" for label, result in filtered_runs
@@ -151,7 +151,7 @@ def _render_compare_results() -> None:
 @st.fragment
 def render_compare_tab() -> None:
     """Render pinned-runs summary table and overlaid multi-run comparison plots."""
-    if not st.session_state.pinned_runs:
+    if not DASHBOARD_STATE.pinned_runs:
         st.info(
             "Adjust parameters and click **Save run to comparison** in the sidebar to compare "
             "multiple runs side by side.",

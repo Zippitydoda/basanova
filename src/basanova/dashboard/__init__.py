@@ -7,7 +7,7 @@ import streamlit as st
 
 from ..models import ScenarioConfig, SpacecraftConfig
 from ..paths import default_spacecraft_path
-from ..simulation import SimulationResult
+from ..results import SimulationResult
 from .sections_setup import (
     render_orbit_geometry_section,
     render_orbit_metrics_into,
@@ -17,6 +17,7 @@ from .sidebar import render_sidebar, render_sidebar_footer
 from .state import (
     OrbitSummaryInfo,
     SidebarConfig,
+    StateKeys,
     build_active_simulation,
     cached_load_spacecraft,
     discover_presets,
@@ -210,7 +211,7 @@ def _render_analysis_drawer(active_spacecraft: SpacecraftConfig, cfg: SidebarCon
         icon=":material/analytics:",
         expanded=False,
         on_change="rerun",
-        key="analysis_verify_exp",
+        key=StateKeys.ANALYSIS_VERIFY_EXP,
     )
     if analysis_exp.open:
         with analysis_exp:
@@ -221,7 +222,7 @@ def _render_analysis_drawer(active_spacecraft: SpacecraftConfig, cfg: SidebarCon
                     default=ANALYSIS_COMPARE,
                     required=True,
                     label_visibility="collapsed",
-                    key="analysis_view",
+                    key=StateKeys.ANALYSIS_VIEW,
                 )
                 or ANALYSIS_COMPARE
             )
@@ -278,7 +279,7 @@ def run_dashboard() -> None:
             default=VISUAL_VIZ,
             required=True,
             label_visibility="collapsed",
-            key="active_visual_view",
+            key=StateKeys.ACTIVE_VISUAL_VIEW,
         )
         or VISUAL_VIZ
     )

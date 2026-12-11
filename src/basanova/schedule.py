@@ -10,25 +10,7 @@ import numpy as np
 from .constants import iter_event_intervals
 from .kinematics import circular_position_N, ground_point_N, normalize, off_sun_dcm_BN, triad_dcm_BN
 from .models import ActivityTemplate, ScenarioConfig, ScheduledEvent, SpacecraftConfig
-
-
-@dataclass
-class ResolvedEvent:  # pylint: disable=too-many-instance-attributes
-    """Expanded, time-ordered mission activity window with resolved pointing and power modes."""
-
-    activity: str
-    label: str
-    start_sec: float
-    end_sec: float
-    pointing: str
-    boresight: str
-    solar_fraction: float
-    off_sun_deg: float
-    component_modes: dict[str, str]
-    explicit_components: set[str]
-    target_pos_N: np.ndarray | None = None
-    slew_dcm_from: np.ndarray | None = None
-    slew_dcm_to: np.ndarray | None = None
+from .results import ResolvedEvent
 
 
 @dataclass(frozen=True)

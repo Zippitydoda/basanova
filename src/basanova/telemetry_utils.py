@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Sequence
 import numpy as np
 
 if TYPE_CHECKING:
-    from .simulation import SimulationResult
+    from .results import SimulationResult
 
 ACTIVITY_COLORS: dict[str, str] = {
     "charging": "#22c55e",
@@ -102,3 +102,32 @@ def display_activity_series(result: SimulationResult) -> list[str]:
         display_activity_label(activity, bool(in_eclipse), bool(is_dead))
         for activity, in_eclipse, is_dead in zip(result.activity_series, result.in_eclipse, dead_mask)
     ]
+
+
+def decimate_segment_indices(seg_start: int, end_i: int, stride: int) -> np.ndarray:
+    """Return decimated indices in [seg_start, end_i) preserving both endpoints."""
+    if end_i <= seg_start:
+        return np.empty(0, dtype=int)
+    step = max(1, int(stride))
+    pts = np.arange(seg_start, end_i, step, dtype=int)
+    if pts[-1] != end_i - 1:
+        pts = np.append(pts, end_i - 1)
+    return pts
+
+
+def collect_surface_target_points_km(result: SimulationResult) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Collect deduplicated surface target and ground-station coordinates (km) from resolved events."""
+    imaging_target_pts: list[np.ndarray] = []
+    ground_station_pts: list[np.ndarray] = []
+
+    for event in result.resolved_events:
+        if event.target_pos_N is None:
+            continue
+        point_km = event.target_pos_N / 1000.0
+        if event.activity == "downlinking":
+            if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in ground_station_pts):
+                ground_station_pts.append(point_km)
+        elif event.activity == "imaging":
+            if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in imaging_target_pts):
+                imaging_target_pts.append(point_km)
+    return imaging_target_pts, ground_station_pts

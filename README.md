@@ -136,17 +136,17 @@ Both YAML and JSON configuration files are supported:
   - `__init__.py` — Headless public library API (`load_spacecraft`, `load_scenario`, `run_simulation`, `verify_constant_load_single_orbit`, `run_pass_capacity_sweep`).
   - `constants.py` — Shared physical Earth/solar constants, circular orbital parameters, and orbit interval expansion.
   - `paths.py` — Wheel-safe resolution for `configs/` (`BASANOVA_CONFIG_DIR` env override, CWD, or repo root).
-  - `models.py` — Dataclasses, validation, and YAML/JSON loaders.
-  - `kinematics.py` — TRIAD pointing, off-Sun tilt DCMs, and cubic smoothstep quaternion SLERP.
+  - `models.py`, `results.py` — Pure-Python config dataclasses/loaders and simulation result schemas.
+  - `kinematics.py` — Pure-NumPy TRIAD pointing, off-Sun tilt DCMs, quaternion/MRP transforms, and SLERP.
   - `schedule.py` — Pure-Python timeline expansion and boundary pointing DCM resolution.
   - `controller.py` — `MissionActivityController` Basilisk `SysModel` driving pointing MRPs and component sinks.
   - `simulation.py` — Basilisk orbital, eclipse, solar array, and battery simulation assembly.
   - `verification.py` — Closed-form cylindrical-shadow analytical benchmark vs. Basilisk.
   - `capacity.py` — Per-orbit pass-capacity sweep runner and report formatter.
   - `cli.py` — Argument parser and CLI workflow (with lazy `[ui]` imports for plotting).
-  - `dashboard/` — Modular Streamlit UI package (`__init__.py`, `state.py`, `sidebar.py`, `tabs_visuals.py`, `tabs_mission.py`, `tabs_analysis.py`) and `dashboard_helpers.py` for pure-Python table transforms.
-  - `plotly_charts.py`, `plotting.py`, `telemetry_utils.py` — Interactive Plotly telemetry/comparison charts, Matplotlib exports, and segment helpers.
-  - `visualizer.py`, `_viz_3d.py`, `_viz_2d.py`, `_viz_player.py`, `_visualizer_template.py` — 3D/2D orbit & attitude visualizer and Canvas cockpit player.
+  - `dashboard/` — Modular Streamlit UI package (`__init__.py`, `state.py`, `sidebar.py`, `sections_setup.py`, `tabs_visuals.py`, `tabs_mission.py`, `tabs_analysis.py`) and `dashboard_helpers.py` for pure-Python table transforms.
+  - `plotly_charts.py`, `plotting.py`, `telemetry_utils.py` — Interactive Plotly telemetry/comparison charts, Matplotlib exports, and segment/decimation helpers.
+  - `visualizer.py`, `_viz_player.py`, `_visualizer_template.py`, `assets/visualizer/` — Decoupled HTML5 Canvas 3D/2D cockpit serializer and static HTML/CSS/JS assets.
 - `.github/workflows/ci.yml` — Automated GitHub Actions CI running Pylint and `pytest`.
 - `tests/` — `conftest.py` plus `unit/`, `physics/`, and `integration/` pytest suites.
 

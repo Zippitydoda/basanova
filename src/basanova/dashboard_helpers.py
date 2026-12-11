@@ -17,7 +17,7 @@ from .models import (
     ScheduledEvent,
     SpacecraftConfig,
 )
-from .simulation import SimulationResult
+from .results import SimulationResult
 
 
 def config_cache_key(*configs: object) -> str:

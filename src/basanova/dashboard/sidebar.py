@@ -8,29 +8,26 @@ import streamlit as st
 
 from ..dashboard_helpers import events_to_dataframe
 from ..models import SpacecraftConfig
-from ..simulation import SimulationResult
+from ..results import SimulationResult
 from .state import (
+    DASHBOARD_STATE,
     MAX_PINNED_RUNS,
     OrbitSummaryInfo,
     SidebarConfig,
-    load_preset_into_state,
+    StateKeys,
 )
 
 
 def _on_preset_change(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
-    chosen = str(st.session_state.preset_selector)
-    if chosen in presets:
-        load_preset_into_state(chosen, presets[chosen], base_spacecraft)
+    DASHBOARD_STATE.select_preset(base_spacecraft, presets, use_selector=True)
 
 
 def _on_reset_preset(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
-    current = str(st.session_state.active_preset)
-    if current in presets:
-        load_preset_into_state(current, presets[current], base_spacecraft)
+    DASHBOARD_STATE.select_preset(base_spacecraft, presets, use_selector=False)
 
 
 def _on_quiet_orbit() -> None:
-    st.session_state.events_df = events_to_dataframe([])
+    DASHBOARD_STATE.update_schedule(events_to_dataframe([]))
 
 
 def render_sidebar(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> str:
@@ -45,18 +42,18 @@ def render_sidebar(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) 
                 options=list(presets.keys()),
                 format_func=lambda k: preset_labels[k],
                 filter_mode=None,
-                key="preset_selector",
+                key=StateKeys.PRESET_SELECTOR,
                 on_change=_on_preset_change,
                 args=(base_spacecraft, presets),
             )
-            or st.session_state.active_preset
+            or DASHBOARD_STATE.active_preset
         )
         with st.container(horizontal=True):
             st.button(
                 "Reset preset",
                 icon=":material/restart_alt:",
                 width="stretch",
-                key="reset_preset_btn",
+                key=StateKeys.RESET_PRESET_BTN,
                 on_click=_on_reset_preset,
                 args=(base_spacecraft, presets),
             )
@@ -64,7 +61,7 @@ def render_sidebar(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) 
                 "Quiet orbit",
                 icon=":material/wb_sunny:",
                 width="stretch",
-                key="quiet_orbit_btn",
+                key=StateKeys.QUIET_ORBIT_BTN,
                 help="Clear all activities to test pure sun-pointing recovery",
                 on_click=_on_quiet_orbit,
             )
@@ -83,9 +80,7 @@ def render_sidebar_footer(
         f"{cfg.orbit.altitude_km:.0f}km i={cfg.orbit.inclination_deg:.0f}° | "
         f"{cfg.bus.max_solar_w:.0f}W/{cfg.bus.battery_wh:.0f}Wh"
     )
-    if st.session_state.get("pin_label_source") != default_pin_label:
-        st.session_state.pin_label_source = default_pin_label
-        st.session_state.pin_run_label = default_pin_label
+    DASHBOARD_STATE.sync_default_pin_label(default_pin_label)
 
     with st.sidebar:
         with st.container(border=True):
@@ -94,7 +89,7 @@ def render_sidebar_footer(
                 pinned_badge = st.empty()
             run_label = st.text_input(
                 "Run label for comparison",
-                key="pin_run_label",
+                key=StateKeys.PIN_RUN_LABEL,
                 label_visibility="collapsed",
                 placeholder="Name this run to compare...",
             )
@@ -103,11 +98,12 @@ def render_sidebar_footer(
                 icon=":material/bookmark_add:",
                 type="primary",
                 width="stretch",
-                key="save_run_btn",
+                key=StateKeys.SAVE_RUN_BTN,
             )
 
         if save_clicked:
-            if len(st.session_state.pinned_runs) >= MAX_PINNED_RUNS:
+            final_label = DASHBOARD_STATE.pin_run(run_label, default_pin_label, result)
+            if final_label is None:
                 st.warning(
                     f"Comparison list reached the {MAX_PINNED_RUNS}-run limit. "
                     "Clear or remove runs before saving more.",
@@ -115,21 +111,13 @@ def render_sidebar_footer(
                     icon=":material/warning:",
                 )
             else:
-                existing_names = {label for label, _ in st.session_state.pinned_runs}
-                final_label = run_label.strip() or default_pin_label
-                suffix = 2
-                while final_label in existing_names:
-                    final_label = f"{run_label.strip() or default_pin_label} ({suffix})"
-                    suffix += 1
-                st.session_state.pinned_runs.append((final_label, result))
-                st.session_state.pop("compare_displayed_runs", None)
                 st.toast(
                     f"Saved '{final_label}' to Analysis & verification.",
                     icon=":material/bookmark_added:",
                 )
 
         pinned_badge.badge(
-            f"Pinned: {len(st.session_state.pinned_runs)}/{MAX_PINNED_RUNS}",
+            f"Pinned: {len(DASHBOARD_STATE.pinned_runs)}/{MAX_PINNED_RUNS}",
             icon=":material/bookmarks:",
             color="gray",
         )

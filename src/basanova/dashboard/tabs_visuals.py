@@ -6,7 +6,7 @@ import streamlit as st
 
 from ..dashboard_helpers import config_cache_key
 from ..models import ScenarioConfig, SpacecraftConfig
-from ..simulation import SimulationResult
+from ..results import SimulationResult
 from .state import (
     SidebarConfig,
     cached_realtime_viz_html,

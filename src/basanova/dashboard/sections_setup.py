@@ -7,37 +7,12 @@ from typing import Any
 import streamlit as st
 
 from .state import (
-    ORBIT_TYPE_PRESETS,
+    DASHBOARD_STATE,
     BusSizingSettings,
     OrbitSidebarSettings,
     OrbitSummaryInfo,
-    detect_orbit_type,
+    StateKeys,
 )
-
-
-def _on_orbit_type_change() -> None:
-    choice = st.session_state.orbit_type
-    if choice in ORBIT_TYPE_PRESETS:
-        inclination_deg, raan_deg = ORBIT_TYPE_PRESETS[choice]
-        st.session_state.inclination_deg = inclination_deg
-        st.session_state.raan_deg = raan_deg
-        st.session_state["last_orbit_angles"] = (float(inclination_deg), float(raan_deg))
-
-
-def _sync_orbit_type_from_angles() -> None:
-    current_angles = (
-        float(st.session_state.inclination_deg),
-        float(st.session_state.raan_deg),
-    )
-    last_angles = st.session_state.get("last_orbit_angles")
-    if last_angles is None:
-        st.session_state["last_orbit_angles"] = current_angles
-    elif (
-        abs(current_angles[0] - last_angles[0]) > 1e-6
-        or abs(current_angles[1] - last_angles[1]) > 1e-6
-    ):
-        st.session_state["last_orbit_angles"] = current_angles
-        st.session_state.orbit_type = detect_orbit_type(current_angles[0], current_angles[1])
 
 
 def render_solar_battery_section() -> BusSizingSettings:
@@ -56,14 +31,14 @@ def render_solar_battery_section() -> BusSizingSettings:
             50.0,
             600.0,
             step=10.0,
-            key="max_solar_w",
+            key=StateKeys.MAX_SOLAR_W,
         )
         battery_wh = row1[1].slider(
             "Battery capacity (Wh)",
             100.0,
             1500.0,
             step=25.0,
-            key="battery_wh",
+            key=StateKeys.BATTERY_WH,
         )
 
         row2 = st.columns(2)
@@ -72,14 +47,14 @@ def render_solar_battery_section() -> BusSizingSettings:
             5.0,
             100.0,
             step=0.5,
-            key="initial_soc",
+            key=StateKeys.INITIAL_SOC,
         )
         min_soc_limit = row2[1].slider(
             "Min safe SoC limit (%)",
             5.0,
             60.0,
             step=5.0,
-            key="min_soc_limit",
+            key=StateKeys.MIN_SOC_LIMIT,
         )
 
     return BusSizingSettings(
@@ -92,7 +67,7 @@ def render_solar_battery_section() -> BusSizingSettings:
 
 def render_orbit_geometry_section() -> tuple[OrbitSidebarSettings, Any]:
     """Render Section 2 (Orbit & geometry) and return orbit settings plus a slot for derived metrics."""
-    _sync_orbit_type_from_angles()
+    DASHBOARD_STATE.sync_orbit_type_from_angles()
     with st.container(border=True):
         st.subheader("2. Orbit & geometry", icon=":material/public:", anchor=False)
         st.caption("Set orbital altitude, plane inclination/RAAN, and number of simulated orbits.")
@@ -103,7 +78,7 @@ def render_orbit_geometry_section() -> tuple[OrbitSidebarSettings, Any]:
             200.0,
             2000.0,
             step=25.0,
-            key="altitude_km",
+            key=StateKeys.ALTITUDE_KM,
         )
         row1[1].selectbox(
             "Orbit plane preset",
@@ -116,15 +91,15 @@ def render_orbit_geometry_section() -> tuple[OrbitSidebarSettings, Any]:
                 "custom": "Custom inclination / RAAN",
             }[k],
             filter_mode=None,
-            key="orbit_type",
-            on_change=_on_orbit_type_change,
+            key=StateKeys.ORBIT_TYPE,
+            on_change=DASHBOARD_STATE.apply_orbit_preset,
         )
         num_orbits = row1[2].slider(
             "Number of orbits",
             1.0,
             12.0,
             step=1.0,
-            key="num_orbits",
+            key=StateKeys.NUM_ORBITS,
         )
 
         row2 = st.columns(2)
@@ -133,14 +108,14 @@ def render_orbit_geometry_section() -> tuple[OrbitSidebarSettings, Any]:
             0.0,
             110.0,
             step=0.5,
-            key="inclination_deg",
+            key=StateKeys.INCLINATION_DEG,
         )
         raan_deg = row2[1].slider(
             "RAAN Ω (°)",
             0.0,
             180.0,
             step=5.0,
-            key="raan_deg",
+            key=StateKeys.RAAN_DEG,
         )
 
         orbit_metrics_slot = st.empty()

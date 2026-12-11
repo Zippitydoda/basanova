@@ -1,4 +1,4 @@
-"""Real-time HTML5 Canvas animation payload serializer and standalone HTML exporter."""
+"""Real-time HTML5 Canvas animation payload serializer."""
 
 from __future__ import annotations
 
@@ -7,23 +7,31 @@ import json
 import math
 
 import numpy as np
-from plotly.utils import PlotlyJSONEncoder
 
-from ._viz_3d import collect_surface_target_points_km, decimate_segment_indices
 from ._visualizer_template import RealtimeHtmlContext, render_realtime_html
 from .constants import REQ_EARTH_KM
-from .simulation import SimulationResult
+from .results import SimulationResult
 from .telemetry_utils import (
     ACTIVITY_COLORS,
+    collect_surface_target_points_km,
     dead_mask_for_result,
-    display_activity_series,
+    decimate_segment_indices,
     display_activity_label,
+    display_activity_series,
     iter_activity_segments,
 )
 
 
+def _json_default(obj: object) -> object:
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    if isinstance(obj, np.generic):
+        return obj.item()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
 def _safe_json_for_script(obj: object) -> str:
-    raw = json.dumps(obj, cls=PlotlyJSONEncoder, separators=(",", ":"))
+    raw = json.dumps(obj, default=_json_default, separators=(",", ":"))
     return (
         raw.replace("</", "<\\/")
         .replace("<!--", "<\\!--")
@@ -162,8 +170,6 @@ def build_realtime_visualizer_html(
     result: SimulationResult,
     *,
     max_points: int = 600,
-    include_plotlyjs: bool = False,  # pylint: disable=unused-argument
-    plotly_script_src: str | None = None,  # pylint: disable=unused-argument
 ) -> str:
     """Build a lightweight self-contained HTML5 Canvas 3D/2D real-time orbit player."""
     req_km = REQ_EARTH_KM
