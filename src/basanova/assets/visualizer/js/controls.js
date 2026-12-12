@@ -21,6 +21,16 @@
     }
   }
 
+  function stopPlayback() {
+    playing = false;
+    btnPlay.textContent = "Play";
+    lastTs = null;
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
   function loop(ts) {
     if (!playing) return;
     if (lastTs === null) lastTs = ts;
@@ -31,10 +41,7 @@
     simTimeMin += dtSec * speed;
     if (simTimeMin >= META.maxTimeMin) {
       simTimeMin = META.maxTimeMin;
-      playing = false;
-      btnPlay.textContent = "Play";
-      lastTs = null;
-      rafId = null;
+      stopPlayback();
       applyFrame(FRAMES.length - 1);
       return;
     }
@@ -47,21 +54,23 @@
   }
 
   function setPlaying(state) {
-    playing = state;
-    btnPlay.textContent = playing ? "Pause" : "Play";
-    lastTs = null;
-    if (playing) {
+    if (state) {
+      playing = true;
+      btnPlay.textContent = "Pause";
+      lastTs = null;
       if (simTimeMin >= META.maxTimeMin - 1e-6) {
         simTimeMin = 0.0;
         applyFrame(0);
       }
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       rafId = window.requestAnimationFrame(loop);
-    } else if (rafId !== null) {
-      window.cancelAnimationFrame(rafId);
-      rafId = null;
-      const paused = sampleFrameAtTime(simTimeMin);
-      applySample(paused ? paused.sample : FRAMES[currentIdx], currentIdx);
+    } else {
+      const wasRunning = rafId !== null;
+      stopPlayback();
+      if (wasRunning) {
+        const paused = sampleFrameAtTime(simTimeMin);
+        applySample(paused ? paused.sample : FRAMES[currentIdx], currentIdx);
+      }
     }
   }
 

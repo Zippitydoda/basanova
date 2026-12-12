@@ -228,10 +228,6 @@ def test_realtime_visualizer_performance_optimizations(
     assert "btnResetView" in html_doc
     assert 'id="wrap2d"' in html_doc
     assert "e.ctrlKey" in html_doc
-    # Playback must halt on the final frame at META.maxTimeMin instead of looping back to 0
-    assert "applyFrame(FRAMES.length - 1);" in html_doc
-    assert "simTimeMin = META.maxTimeMin;" in html_doc
-    assert "simTimeMin = 0.0;\n      applySample" not in html_doc
 
     easy_scen = load_preset("easy")
     long_scen = dataclasses.replace(
@@ -287,3 +283,121 @@ def test_realtime_visualizer_js_syntax_with_node(
     js_file.write_text(script_match.group(1), encoding="utf-8")
     proc = subprocess.run([node_exe, "--check", str(js_file)], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"JS syntax check failed: {proc.stderr}"
+
+
+_PLAYBACK_HARNESS_JS = """
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+const playerCode = fs.readFileSync(process.argv[2], "utf8");
+const ctxStub = new Proxy({}, {
+  get(_, prop) {
+    if (prop === "createRadialGradient") return () => ({ addColorStop() {} });
+    return () => {};
+  },
+});
+const elements = {};
+function makeElement(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id,
+      value: id === "selSpeed" ? "30" : "0",
+      textContent: "",
+      style: {},
+      children: [],
+      listeners: {},
+      classList: { add() {}, remove() {} },
+      get firstChild() { return this.children[0] || null; },
+      appendChild(ch) { this.children.push(ch); },
+      removeChild(ch) { this.children = this.children.filter((x) => x !== ch); },
+      setAttribute() {},
+      getBoundingClientRect() { return { width: 640, height: 480 }; },
+      getContext() { return ctxStub; },
+      addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+    };
+  }
+  return elements[id];
+}
+let nextId = 1;
+let queued = null;
+const sandbox = {
+  document: { getElementById: makeElement, createElement: (t) => makeElement("_" + t + "_" + (nextId++)) },
+  Math, Number, String, parseFloat, parseInt,
+};
+sandbox.window = {
+  devicePixelRatio: 1,
+  addEventListener() {},
+  requestAnimationFrame(fn) { const id = nextId++; queued = { id, fn }; return id; },
+  cancelAnimationFrame(id) { if (queued && queued.id === id) queued = null; },
+};
+vm.runInNewContext(playerCode, sandbox);
+
+const btnPlay = makeElement("btnPlay");
+const scrubber = makeElement("scrubber");
+const timeCounter = makeElement("timeCounter");
+const maxIdx = Number(scrubber.max);
+assert.ok(maxIdx > 1);
+
+btnPlay.listeners.click[0]();
+assert.equal(btnPlay.textContent, "Pause");
+assert.ok(queued !== null);
+
+let ts = 0;
+for (let step = 0; step < 80 && queued !== null; step++) {
+  const cb = queued.fn;
+  queued = null;
+  ts += 250;
+  cb(ts);
+}
+assert.equal(queued, null, "Expected playback to stop queueing frames at simulation end");
+assert.equal(btnPlay.textContent, "Play");
+assert.equal(Number(scrubber.value), maxIdx);
+const expectedEnd = (timeCounter.textContent.split("/")[1] || "").trim();
+assert.ok(timeCounter.textContent.startsWith("t = " + expectedEnd.replace(" min", "")));
+
+btnPlay.listeners.click[0]();
+assert.equal(Number(scrubber.value), 0);
+assert.equal(btnPlay.textContent, "Pause");
+assert.ok(queued !== null);
+
+for (let i = 0; i < 3; i++) {
+  const cb = queued.fn;
+  queued = null;
+  ts += 250;
+  cb(ts);
+}
+btnPlay.listeners.click[0]();
+const pausedIdx = Number(scrubber.value);
+assert.ok(pausedIdx > 0 && pausedIdx < maxIdx);
+assert.equal(btnPlay.textContent, "Play");
+
+btnPlay.listeners.click[0]();
+assert.equal(Number(scrubber.value), pausedIdx);
+assert.equal(btnPlay.textContent, "Pause");
+"""
+
+
+def test_realtime_visualizer_playback_stops_at_end_and_replays_in_node(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+    tmp_path: Path,
+) -> None:
+    """Verify Canvas player stops on final frame, replays on Play at end, and resumes when paused."""
+    node_exe = shutil.which("node")
+    if node_exe is None:
+        pytest.skip("node executable not available on PATH to run Canvas playback test")
+
+    html_doc = build_realtime_visualizer_html(
+        run_simulation(spacecraft_cfg, load_preset("basic")),
+    )
+    script_match = re.search(r"<script>\n(.*?)\n</script>", html_doc, re.DOTALL)
+    assert script_match is not None
+
+    player_js = tmp_path / "player.js"
+    harness_js = tmp_path / "playback_harness.js"
+    player_js.write_text(script_match.group(1), encoding="utf-8")
+    harness_js.write_text(_PLAYBACK_HARNESS_JS, encoding="utf-8")
+
+    proc = subprocess.run([node_exe, str(harness_js), str(player_js)], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"Canvas playback test failed:\n{proc.stderr}\n{proc.stdout}"
