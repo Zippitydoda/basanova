@@ -1,14 +1,3 @@
----
-title: B.A.S.A. Nova
-emoji: 🛰️
-colorFrom: indigo
-colorTo: blue
-sdk: docker
-app_port: 7860
-license: apache-2.0
-pinned: false
----
-
 # B.A.S.A. Nova — Spacecraft Power Simulator (Basilisk / Python)
 
 **B.A.S.A. Nova** (`basanova`) is a spacecraft electrical power system (EPS) modeling tool built with the **Basilisk** (`bsk`) astrodynamics framework in Python (3.10–3.14; pinned to `3.13` in `.python-version`). Given a spacecraft bus configuration and a mission activity timeline, it simulates orbital motion, Earth eclipse (umbra/penumbra), 3D attitude pointing & slews, solar array cosine loss, per-component power draw, and battery state of charge (SoC) to answer:
@@ -73,20 +62,6 @@ Inside the browser app (http://localhost:8501) you get a slim **Mission controls
    - **Telemetry & power**: Interactive 3-panel Plotly telemetry (SoC, Solar vs Load Power & Net Margin, Solar Tilt & Activity Timeline).
 5. **Analysis & verification** *(collapsible drawer at the bottom)*:
    - Switch between **Compare runs** (pin up to 12 runs side by side), **Capacity sweep** (0..N Imaging + Processing + Downlink cycles/orbit), and **Hand-calc verification** (1-orbit constant-load closed-form benchmark).
-
-### 2b. Deploy to Hugging Face Spaces (Docker)
-
-This repository is preconfigured with a root `Dockerfile`, `.dockerignore`, and Hugging Face Spaces YAML frontmatter above (`sdk: docker`, `app_port: 7860`) so non-coding users can run B.A.S.A. Nova directly from a browser link:
-
-1. Create a new **Space** on Hugging Face, choosing **Docker** as the Space SDK (select **Public** or **Private** in Space settings).
-2. Add the Space repository as a Git remote and push `main` (or connect this repository via GitHub Actions):
-
-```bash
-git remote add space https://huggingface.co/spaces/<your-hf-username>/<your-space-name>
-git push space main
-```
-
-3. Once the Docker build finishes, share the Space URL (`https://huggingface.co/spaces/<your-hf-username>/<your-space-name>`).
 
 ### 3. Verify Against Closed-Form Hand Calculations (CLI)
 
@@ -156,7 +131,6 @@ Both YAML and JSON configuration files are supported:
 ## Project Structure
 
 - `app.py` / `run_power_sim.py` — Root entry points for the Streamlit studio and CLI runner.
-- `Dockerfile` / `.dockerignore` — Container build definition for Hugging Face Spaces (`port 7860`, non-root UID 1000).
 - `configs/` — Baseline `spacecraft.yaml` and starter mission `scenarios/*.yaml`.
 - `src/basanova/`:
   - `__init__.py` — Headless public library API (`load_spacecraft`, `load_scenario`, `run_simulation`, `verify_constant_load_single_orbit`, `run_pass_capacity_sweep`).
