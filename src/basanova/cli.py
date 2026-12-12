@@ -10,7 +10,6 @@ from .capacity import CapacitySweepConfig, format_capacity_sweep_report, run_pas
 from .models import OrbitSpec, SpacecraftConfig, load_scenario, load_spacecraft
 from .paths import default_spacecraft_path, scenarios_dir
 from .results import SimulationOverrides, SimulationResult
-from .simulation import run_simulation
 from .verification import format_verification_report, verify_constant_load_single_orbit
 
 
@@ -162,6 +161,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run_scenarios(spacecraft_cfg: SpacecraftConfig, args: argparse.Namespace) -> None:
+    from .simulation import run_simulation  # pylint: disable=import-outside-toplevel
+
     single = len(args.scenario) == 1
     results: list[SimulationResult] = []
     for scenario_file in args.scenario:
