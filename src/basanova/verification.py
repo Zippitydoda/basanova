@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from .constants import MU_EARTH_M3_S2, REQ_EARTH_M
-from .models import ScenarioConfig, SpacecraftConfig
+from .models import OrbitSpec, ScenarioConfig, SpacecraftConfig
 from .results import SimulationResult
-from .simulation import run_simulation
 
 
 @dataclass(frozen=True)
@@ -139,6 +138,72 @@ def _compute_hand_benchmark(
     )
 
 
+def build_constant_load_benchmark_configs(
+    spacecraft_cfg: SpacecraftConfig,
+    *,
+    altitude_km: float,
+    load_w: float,
+    initial_soc_pct: float,
+    time_step_sec: float = 2.0,
+) -> tuple[SpacecraftConfig, ScenarioConfig]:
+    """Build synthetic constant-load equatorial spacecraft and scenario configs for verification."""
+    if not spacecraft_cfg.components:
+        raise ValueError("Spacecraft config must define at least one component for verification benchmark.")
+    if not spacecraft_cfg.activities:
+        raise ValueError("Spacecraft config must define at least one activity for verification benchmark.")
+
+    load_comp = (
+        "flight_computer"
+        if "flight_computer" in spacecraft_cfg.components
+        else next(iter(spacecraft_cfg.components))
+    )
+    load_mode = (
+        "high"
+        if "high" in spacecraft_cfg.components[load_comp].modes
+        else spacecraft_cfg.components[load_comp].default_mode
+    )
+    default_activity = (
+        "charging"
+        if "charging" in spacecraft_cfg.activities
+        else next(
+            (name for name, act in spacecraft_cfg.activities.items() if act.pointing == "sun"),
+            next(iter(spacecraft_cfg.activities)),
+        )
+    )
+    default_modes = {
+        name: (load_mode if name == load_comp else next(iter(comp.modes.keys())))
+        for name, comp in spacecraft_cfg.components.items()
+    }
+    updated_components = {
+        comp_name: replace(
+            comp,
+            modes={
+                **comp.modes,
+                default_modes[comp_name]: float(load_w) if comp_name == load_comp else 0.0,
+            },
+        )
+        for comp_name, comp in spacecraft_cfg.components.items()
+    }
+    return replace(spacecraft_cfg, components=updated_components), ScenarioConfig(
+        name="Interactive Hand-Calculation Benchmark",
+        description="Single-orbit constant-load equatorial verification benchmark.",
+        orbit=OrbitSpec(
+            altitude_km=float(altitude_km),
+            inclination_deg=0.0,
+            raan_deg=0.0,
+            num_orbits=1.0,
+            start_at="dawn",
+            time_step_sec=float(time_step_sec),
+        ),
+        default_activity=default_activity,
+        default_component_modes=default_modes,
+        initial_soc_pct=float(initial_soc_pct),
+        normalize_solar_distance=True,
+        auto_eclipse_heaters=False,
+        events=[],
+    )
+
+
 def verify_constant_load_single_orbit(
     spacecraft_cfg: SpacecraftConfig,
     scenario_cfg: ScenarioConfig,
@@ -148,6 +213,8 @@ def verify_constant_load_single_orbit(
     """Compare a constant-load, integer-orbit sun-pointing equatorial Basilisk simulation
     against exact closed-form cylindrical-shadow orbital mechanics equations by hand.
     """
+    from .simulation import run_simulation  # pylint: disable=import-outside-toplevel
+
     _validate_verification_scenario(scenario_cfg)
     sim_res = run_simulation(spacecraft_cfg, scenario_cfg)
 

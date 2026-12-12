@@ -9,9 +9,9 @@ from ..capacity import (
     CapacitySweepConfig,
     PassTimingSpec,
 )
-from ..dashboard_helpers import apply_bus_overrides, config_cache_key
-from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig
-from ..verification import verification_summary_rows
+from ..dashboard_helpers import config_cache_key
+from ..models import SpacecraftConfig
+from ..verification import build_constant_load_benchmark_configs, verification_summary_rows
 from .state import (
     DASHBOARD_STATE,
     SidebarConfig,
@@ -250,44 +250,12 @@ def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -
             persist_state="page",
         )
 
-    load_comp = (
-        "flight_computer"
-        if "flight_computer" in active_spacecraft.components
-        else next(iter(active_spacecraft.components))
-    )
-    load_mode = (
-        "high"
-        if "high" in active_spacecraft.components[load_comp].modes
-        else active_spacecraft.components[load_comp].default_mode
-    )
-    verify_scenario = ScenarioConfig(
-        name="Interactive Hand-Calculation Benchmark",
-        description="Single-orbit constant-load equatorial verification benchmark.",
-        orbit=OrbitSpec(
-            altitude_km=float(altitude_km),
-            inclination_deg=0.0,
-            raan_deg=0.0,
-            num_orbits=1.0,
-            start_at="dawn",
-            time_step_sec=2.0,
-        ),
-        default_activity="charging",
-        default_component_modes={
-            name: (load_mode if name == load_comp else next(iter(component.modes.keys())))
-            for name, component in active_spacecraft.components.items()
-        },
+    verify_spacecraft, verify_scenario = build_constant_load_benchmark_configs(
+        active_spacecraft,
+        altitude_km=float(altitude_km),
+        load_w=float(test_load_w),
         initial_soc_pct=float(test_init_soc),
-        normalize_solar_distance=True,
-        auto_eclipse_heaters=False,
-        events=[],
     )
-    watt_overrides = {
-        (name, load_mode if name == load_comp else next(iter(component.modes.keys()))): (
-            float(test_load_w) if name == load_comp else 0.0
-        )
-        for name, component in active_spacecraft.components.items()
-    }
-    verify_spacecraft = apply_bus_overrides(active_spacecraft, component_watt_overrides=watt_overrides)
 
     with st.skeleton(height=460):
         benchmark, benchmark_result = cached_verify(verify_spacecraft, verify_scenario)

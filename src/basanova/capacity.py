@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .constants import compute_orbit_parameters
 from .models import OrbitSpec, ScenarioConfig, ScheduledEvent, SpacecraftConfig
-from .simulation import compute_orbit_parameters, run_simulation
 
 
 @dataclass(frozen=True)
@@ -146,6 +146,8 @@ def _evaluate_sweep_point(
     period_min: float,
     initial_soc_pct: float,
 ) -> tuple[PassSweepPoint, float, float] | None:
+    from .simulation import run_simulation  # pylint: disable=import-outside-toplevel
+
     events = build_pass_cycle_events(
         num_passes,
         period_min,

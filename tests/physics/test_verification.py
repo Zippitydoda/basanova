@@ -9,6 +9,7 @@ import pytest
 
 from basanova.models import ScenarioConfig, SpacecraftConfig
 from basanova.verification import (
+    build_constant_load_benchmark_configs,
     format_verification_report,
     verification_summary_rows,
     verify_constant_load_single_orbit,
@@ -95,3 +96,24 @@ def test_verification_rejects_all_invalid_benchmark_assumptions(
     heaters_on = dataclasses.replace(basic, auto_eclipse_heaters=True)
     with pytest.raises(ValueError, match="auto_eclipse_heaters=False"):
         verify_constant_load_single_orbit(spacecraft_cfg, heaters_on)
+
+
+def test_build_constant_load_benchmark_configs_produces_exact_constant_load(
+    spacecraft_cfg: SpacecraftConfig,
+) -> None:
+    """Verify the extracted benchmark config builder creates valid constant-load equatorial configs."""
+    v_sc, v_scen = build_constant_load_benchmark_configs(
+        spacecraft_cfg,
+        altitude_km=600.0,
+        load_w=75.0,
+        initial_soc_pct=55.0,
+    )
+    assert v_scen.orbit.altitude_km == 600.0
+    assert v_scen.orbit.inclination_deg == 0.0
+    assert v_scen.initial_soc_pct == 55.0
+    assert not v_scen.events
+    total_load_w = sum(
+        v_sc.components[comp_name].power_for_mode(mode_name)
+        for comp_name, mode_name in v_scen.default_component_modes.items()
+    )
+    assert total_load_w == pytest.approx(75.0)

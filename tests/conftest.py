@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from basanova.models import OrbitSpec, ScenarioConfig, SpacecraftConfig, load_scenario, load_spacecraft
-from basanova.simulation import SimulationResult, SimulationSummary
+from basanova.results import SimulationResult, SimulationSummary
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SPACECRAFT_YAML = ROOT_DIR / "configs" / "spacecraft.yaml"
