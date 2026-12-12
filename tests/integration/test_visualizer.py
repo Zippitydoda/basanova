@@ -228,6 +228,10 @@ def test_realtime_visualizer_performance_optimizations(
     assert "btnResetView" in html_doc
     assert 'id="wrap2d"' in html_doc
     assert "e.ctrlKey" in html_doc
+    # Playback must halt on the final frame at META.maxTimeMin instead of looping back to 0
+    assert "applyFrame(FRAMES.length - 1);" in html_doc
+    assert "simTimeMin = META.maxTimeMin;" in html_doc
+    assert "simTimeMin = 0.0;\n      applySample" not in html_doc
 
     easy_scen = load_preset("easy")
     long_scen = dataclasses.replace(

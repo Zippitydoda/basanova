@@ -29,8 +29,14 @@
 
     const speed = parseFloat(selSpeed.value) || 6.0;
     simTimeMin += dtSec * speed;
-    if (simTimeMin > META.maxTimeMin) {
-      simTimeMin = 0.0;
+    if (simTimeMin >= META.maxTimeMin) {
+      simTimeMin = META.maxTimeMin;
+      playing = false;
+      btnPlay.textContent = "Play";
+      lastTs = null;
+      rafId = null;
+      applyFrame(FRAMES.length - 1);
+      return;
     }
 
     const sampled = sampleFrameAtTime(simTimeMin);
@@ -45,6 +51,10 @@
     btnPlay.textContent = playing ? "Pause" : "Play";
     lastTs = null;
     if (playing) {
+      if (simTimeMin >= META.maxTimeMin - 1e-6) {
+        simTimeMin = 0.0;
+        applyFrame(0);
+      }
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       rafId = window.requestAnimationFrame(loop);
     } else if (rafId !== null) {
