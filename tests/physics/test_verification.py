@@ -7,7 +7,7 @@ import dataclasses
 
 import pytest
 
-from basanova.models import ComponentSpec, ScenarioConfig, SpacecraftConfig
+from basanova.models import ScenarioConfig, SpacecraftConfig
 from basanova.verification import (
     format_verification_report,
     verification_summary_rows,
@@ -95,19 +95,3 @@ def test_verification_rejects_all_invalid_benchmark_assumptions(
     heaters_on = dataclasses.replace(basic, auto_eclipse_heaters=True)
     with pytest.raises(ValueError, match="auto_eclipse_heaters=False"):
         verify_constant_load_single_orbit(spacecraft_cfg, heaters_on)
-
-    # 7. Non-constant load caused by breach shutdown (halt_on_breach=True) must trigger post-sim constant-load guard
-    heavy_comp = ComponentSpec(name="load", modes={"on": 200.0}, default_mode="on")
-    sc_heavy = dataclasses.replace(
-        spacecraft_cfg,
-        components={"load": heavy_comp},
-        activities={"charging": spacecraft_cfg.activities["charging"]},
-    )
-    breach_basic = dataclasses.replace(
-        basic,
-        initial_soc_pct=31.0,
-        halt_on_breach=True,
-        default_component_modes={},
-    )
-    with pytest.raises(ValueError, match="constant bus load"):
-        verify_constant_load_single_orbit(sc_heavy, breach_basic)

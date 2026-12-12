@@ -7,19 +7,39 @@ import streamlit as st
 
 from ..capacity import (
     CapacitySweepConfig,
-    CapacitySweepResult,
     PassTimingSpec,
 )
 from ..dashboard_helpers import apply_bus_overrides, config_cache_key
 from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig
 from ..verification import verification_summary_rows
 from .state import (
+    DASHBOARD_STATE,
     SidebarConfig,
+    StateKeys,
     cached_capacity_sweep_figure,
     cached_pass_capacity_sweep,
     cached_telemetry_figure,
     cached_verify,
 )
+
+
+def _render_capacity_truncation_notice(
+    tested_max: int,
+    max_passes: int,
+    orbital_period_min: float,
+    timing: PassTimingSpec,
+) -> None:
+    if tested_max >= max_passes:
+        return
+    cycle_min = 4.0 * timing.slew_min + timing.imaging_min + timing.processing_min + timing.downlink_min
+    st.info(
+        f"Stopped at **{tested_max} passes/orbit**: {tested_max + 1} cycles require "
+        f"{(tested_max + 1) * cycle_min:.1f} min, which exceeds the {orbital_period_min:.1f} min "
+        f"orbital period ({cycle_min:.1f} min/cycle including {4.0 * timing.slew_min:.1f} min of slews). "
+        "Shorten pass durations or raise orbit altitude to test more passes.",
+        title="Orbital period limit reached",
+        icon=":material/schedule:",
+    )
 
 
 @st.fragment
@@ -29,7 +49,7 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
         st.subheader("Per-orbit pass capacity", icon=":material/speed:")
         st.caption(
             "Sweeps 0 to N full Imaging + Processing + Downlink cycles per orbit using your "
-            "current sidebar spacecraft sizing, orbit geometry, solar model, and initial SoC."
+            "current sidebar spacecraft sizing, orbit geometry, and initial SoC."
         )
 
         with st.form("capacity_sweep_form", border=False):
@@ -42,7 +62,7 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
                         max_value=20.0,
                         value=4.0,
                         step=0.5,
-                        key="cap_imaging_min",
+                        key=StateKeys.CAP_IMAGING_MIN,
                         persist_state="page",
                     )
                 ),
@@ -53,7 +73,7 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
                         max_value=20.0,
                         value=5.0,
                         step=0.5,
-                        key="cap_processing_min",
+                        key=StateKeys.CAP_PROCESSING_MIN,
                         persist_state="page",
                     )
                 ),
@@ -64,7 +84,7 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
                         max_value=20.0,
                         value=5.0,
                         step=0.5,
-                        key="cap_downlink_min",
+                        key=StateKeys.CAP_DOWNLINK_MIN,
                         persist_state="page",
                     )
                 ),
@@ -76,7 +96,7 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
                     max_value=8,
                     value=5,
                     step=1,
-                    key="cap_max_passes",
+                    key=StateKeys.CAP_MAX_PASSES,
                     persist_state="page",
                 )
             )
@@ -87,31 +107,33 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
             )
 
     sweep_cache_key = config_cache_key(active_spacecraft, cfg, timing, max_passes)
-    if st.session_state.get("capacity_sweep_key") != sweep_cache_key:
-        st.session_state.pop("capacity_sweep_result", None)
-
+    sweep = DASHBOARD_STATE.capacity_sweep_state(sweep_cache_key)
     if run_clicked:
         with st.skeleton(height=420):
-            st.session_state.capacity_sweep_result = cached_pass_capacity_sweep(
+            new_sweep = cached_pass_capacity_sweep(
                 active_spacecraft,
                 CapacitySweepConfig(
                     orbit=cfg.orbit.to_orbit_spec(start_at="dawn", time_step_sec=10.0),
-                    solar_mode=cfg.modes.solar_mode,
                     initial_soc_pct=cfg.bus.initial_soc,
                     max_passes=max_passes,
-                    auto_eclipse_heaters=cfg.modes.auto_heaters,
                     timing=timing,
                 ),
             )
-            st.session_state.capacity_sweep_key = sweep_cache_key
+            sweep = DASHBOARD_STATE.capacity_sweep_state(sweep_cache_key, result=new_sweep)
 
-    sweep: CapacitySweepResult | None = st.session_state.get("capacity_sweep_result")
     if sweep is None:
         st.info(
             "Click **Run pass capacity sweep** to evaluate 0 to N imaging, processing, and downlink cycles per orbit.",
             icon=":material/info:",
         )
         return
+
+    _render_capacity_truncation_notice(
+        sweep.points[-1].passes_per_orbit if sweep.points else 0,
+        max_passes,
+        sweep.orbital_period_min,
+        timing,
+    )
 
     with st.grid(3, min_column_width=220):
         st.metric(
@@ -214,7 +236,7 @@ def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -
             max_value=150.0,
             value=50.0,
             step=5.0,
-            key="verify_load_w",
+            key=StateKeys.VERIFY_LOAD_W,
             persist_state="page",
         )
         test_init_soc = slider_cols[1].slider(
@@ -224,10 +246,20 @@ def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -
             value=60.0,
             step=5.0,
             help="Pick ~50-65% to avoid 100% battery cap clamping.",
-            key="verify_init_soc",
+            key=StateKeys.VERIFY_INIT_SOC,
             persist_state="page",
         )
 
+    load_comp = (
+        "flight_computer"
+        if "flight_computer" in active_spacecraft.components
+        else next(iter(active_spacecraft.components))
+    )
+    load_mode = (
+        "high"
+        if "high" in active_spacecraft.components[load_comp].modes
+        else active_spacecraft.components[load_comp].default_mode
+    )
     verify_scenario = ScenarioConfig(
         name="Interactive Hand-Calculation Benchmark",
         description="Single-orbit constant-load equatorial verification benchmark.",
@@ -241,18 +273,17 @@ def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -
         ),
         default_activity="charging",
         default_component_modes={
-            name: ("high" if name == "flight_computer" else next(iter(component.modes.keys())))
+            name: (load_mode if name == load_comp else next(iter(component.modes.keys())))
             for name, component in active_spacecraft.components.items()
         },
         initial_soc_pct=float(test_init_soc),
-        solar_mode="cosine_3d",
         normalize_solar_distance=True,
         auto_eclipse_heaters=False,
         events=[],
     )
     watt_overrides = {
-        (name, "high" if name == "flight_computer" else next(iter(component.modes.keys()))): (
-            float(test_load_w) if name == "flight_computer" else 0.0
+        (name, load_mode if name == load_comp else next(iter(component.modes.keys()))): (
+            float(test_load_w) if name == load_comp else 0.0
         )
         for name, component in active_spacecraft.components.items()
     }

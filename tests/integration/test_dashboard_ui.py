@@ -8,11 +8,10 @@ from pathlib import Path
 from streamlit.testing.v1 import AppTest
 
 from basanova.dashboard import (
-    TAB_CAPACITY,
-    TAB_COMPARE,
-    TAB_EDITOR,
-    TAB_TELEMETRY,
-    TAB_VERIFY,
+    ANALYSIS_CAPACITY,
+    ANALYSIS_COMPARE,
+    ANALYSIS_VERIFY,
+    VISUAL_TELEMETRY,
 )
 from basanova.dashboard.state import (
     _detect_orbit_type,
@@ -21,7 +20,6 @@ from basanova.dashboard.state import (
     cached_realtime_viz_html,
     cached_run_simulation,
     discover_presets,
-    generate_vizard_binary_bytes,
 )
 from basanova.dashboard_helpers import config_cache_key
 from basanova.paths import default_spacecraft_path
@@ -49,63 +47,60 @@ def _click_button_by_label(at: AppTest, label: str) -> None:
     raise AssertionError(f"Button with label {label!r} not found in {[b.label for b in at.button]}")
 
 
+def _audit_ast_call(py_path: Path, node: ast.Call, counts: dict[str, int]) -> None:
+    """Validate Streamlit widget kwargs and increment architecture counters for one AST Call."""
+    kw_names = {kw.arg for kw in node.keywords if kw.arg is not None}
+    assert "unsafe_allow_html" not in kw_names, f"unsafe_allow_html used in {py_path.name}:{node.lineno}"
+    assert "use_container_width" not in kw_names, f"use_container_width used in {py_path.name}:{node.lineno}"
+
+    if not isinstance(node.func, ast.Attribute):
+        return
+    attr = node.func.attr
+    if attr in {"html", "iframe"} and isinstance(node.func.value, ast.Attribute):
+        assert node.func.value.attr != "v1", f"Deprecated components.v1 used in {py_path.name}"
+    if attr == "iframe":
+        counts["iframe"] += 1
+    if attr == "expander":
+        on_change_kw = next((kw for kw in node.keywords if kw.arg == "on_change"), None)
+        if on_change_kw and isinstance(on_change_kw.value, ast.Constant) and on_change_kw.value.value == "rerun":
+            counts["lazy_expander"] += 1
+    if attr in {"plotly_chart", "dataframe", "data_editor", "iframe"}:
+        counts["alt"] += 1
+        assert "alt" in kw_names, f"Missing alt= on st.{attr} in {py_path.name}:{node.lineno}"
+    if attr in {"selectbox", "multiselect"}:
+        counts["select"] += 1
+        filter_kw = next((kw for kw in node.keywords if kw.arg == "filter_mode"), None)
+        assert (
+            filter_kw is not None
+            and isinstance(filter_kw.value, ast.Constant)
+            and filter_kw.value.value is None
+        ), f"Expected filter_mode=None on {attr} in {py_path.name}:{node.lineno}"
+
+
 def test_modern_streamlit_architecture_and_accessibility_guards(project_root: Path) -> None:
-    """AST-verify every dashboard chart/table/iframe supplies alt=, uses dynamic tabs, and avoids deprecated APIs.
-
-    Inspects Python AST nodes across app.py and src/basanova/dashboard/*.py rather than flat substring
-    matching so missing alt= on any individual widget or deprecated keyword args cannot slip past.
-    """
+    """AST-verify every dashboard chart/table/iframe supplies alt=, uses dynamic tabs, and avoids deprecated APIs."""
     source_files = [project_root / "app.py", *sorted((project_root / "src" / "basanova" / "dashboard").glob("*.py"))]
-    alt_required_cmds = {"plotly_chart", "dataframe", "data_editor", "iframe"}
-
-    found_iframe = False
-    found_fragment = False
-    found_dynamic_tabs = False
-    checked_alt_calls = 0
+    counts = {"iframe": 0, "fragment": 0, "lazy_expander": 0, "alt": 0, "select": 0}
 
     for py_path in source_files:
         tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
         for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef):
-                for dec in node.decorator_list:
-                    if isinstance(dec, ast.Attribute) and dec.attr == "fragment":
-                        found_fragment = True
-            if not isinstance(node, ast.Call):
-                continue
+            if isinstance(node, ast.FunctionDef) and any(
+                isinstance(dec, ast.Attribute) and dec.attr == "fragment" for dec in node.decorator_list
+            ):
+                counts["fragment"] += 1
+            elif isinstance(node, ast.Call):
+                _audit_ast_call(py_path, node, counts)
 
-            kw_names = {kw.arg for kw in node.keywords if kw.arg is not None}
-            # Disallow deprecated/unsafe keyword arguments anywhere in the dashboard package
-            assert "unsafe_allow_html" not in kw_names, f"unsafe_allow_html used in {py_path.name}:{node.lineno}"
-            assert "use_container_width" not in kw_names, f"use_container_width used in {py_path.name}:{node.lineno}"
-
-            if isinstance(node.func, ast.Attribute):
-                attr = node.func.attr
-                # Disallow deprecated st.components.v1 embeds
-                if attr in {"html", "iframe"} and isinstance(node.func.value, ast.Attribute):
-                    assert node.func.value.attr != "v1", f"Deprecated components.v1 used in {py_path.name}"
-                if attr == "iframe":
-                    found_iframe = True
-                if attr == "tabs":
-                    on_change_kw = next((kw for kw in node.keywords if kw.arg == "on_change"), None)
-                    if (
-                        on_change_kw is not None
-                        and isinstance(on_change_kw.value, ast.Constant)
-                        and on_change_kw.value.value == "rerun"
-                    ):
-                        found_dynamic_tabs = True
-                # Every author-content display call must specify a keyword-only alt= description
-                if attr in alt_required_cmds:
-                    checked_alt_calls += 1
-                    assert "alt" in kw_names, f"Missing alt= on st.{attr} in {py_path.name}:{node.lineno}"
-
-    assert found_iframe, "Expected isolated st.iframe usage in dashboard"
-    assert found_fragment, "Expected @st.fragment isolation in dashboard"
-    assert found_dynamic_tabs, "Expected st.tabs(..., on_change='rerun') dynamic tabs in dashboard"
-    assert checked_alt_calls >= 6
+    assert counts["iframe"] >= 1, "Expected isolated st.iframe usage in dashboard"
+    assert counts["fragment"] >= 1, "Expected @st.fragment isolation in dashboard"
+    assert counts["lazy_expander"] >= 1, "Expected st.expander(..., on_change='rerun') lazy expanders in dashboard"
+    assert counts["alt"] >= 6
+    assert counts["select"] >= 3
 
 
 def test_streamlit_app_renders_and_compares_runs(project_root: Path) -> None:
-    """Verify initial HEALTHY render, duplicate-label pinning, clearing, solar-model compare, and 4-preset load."""
+    """Verify initial HEALTHY render, duplicate-label pinning, clearing, and empty info banner."""
     at = AppTest.from_file(str(project_root / "app.py"), default_timeout=30)
     at.run()
     assert not at.exception
@@ -121,8 +116,9 @@ def test_streamlit_app_renders_and_compares_runs(project_root: Path) -> None:
     assert len(at.session_state["pinned_runs"]) == 2
     assert at.session_state["pinned_runs"][1][0].endswith("(2)")
 
-    # Switch to Compare runs tab and exercise Clear -> empty info banner -> Compare 3 solar models -> Load 4 presets
-    at.session_state["active_tab"] = TAB_COMPARE
+    # Open Analysis & verification drawer -> Compare runs and exercise Clear -> empty info banner
+    at.session_state["analysis_verify_exp"] = True
+    at.session_state["analysis_view"] = ANALYSIS_COMPARE
     at.run()
     assert not at.exception
 
@@ -131,17 +127,9 @@ def test_streamlit_app_renders_and_compares_runs(project_root: Path) -> None:
     assert len(at.session_state["pinned_runs"]) == 0
     assert any("Save run to comparison" in info.value for info in at.info)
 
-    at.button(key="compare_solar_models_btn").click().run()
-    assert not at.exception
-    assert len(at.session_state["pinned_runs"]) == 3
 
-    at.button(key="load_starter_scenarios_btn").click().run()
-    assert not at.exception
-    assert len(at.session_state["pinned_runs"]) == 4
-
-
-def test_deferred_export_generators_slider_reactivity_and_sidebar_callbacks(project_root: Path) -> None:
-    """Verify export helpers, true slider-to-KPI reactivity (auto & batch mode), and sidebar preset/orbit callbacks.
+def test_slider_reactivity_and_sidebar_callbacks(project_root: Path) -> None:
+    """Verify Canvas HTML cache helper, live slider-to-KPI reactivity, and sidebar preset/orbit callbacks.
 
     Confirms changing max_solar_w actually changes simulated Solar generated (Wh) rather than only checking
     that Streamlit stored the slider value in session_state.
@@ -153,36 +141,27 @@ def test_deferred_export_generators_slider_reactivity_and_sidebar_callbacks(proj
     res = cached_run_simulation(base_sc, scen)
 
     viz_html = cached_realtime_viz_html(res, config_cache_key(base_sc, scen))
-    assert "Plotly.restyle" in viz_html
-
-    vizard_bytes = generate_vizard_binary_bytes(base_sc, scen, first_key)
-    assert len(vizard_bytes) > 10_000
+    assert "canvas3d" in viz_html
+    assert "requestAnimationFrame" in viz_html
 
     at = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
     at.run()
     assert not at.exception
     baseline_solar_wh = _parse_wh_metric(_metric_value_by_label(at, "Solar generated"))
 
-    # Auto-update mode: increasing max_solar_w from 200 W to 300 W must strictly increase Solar generated (Wh)
+    # Increasing max_solar_w from 200 W to 300 W must strictly increase Solar generated (Wh)
     at.slider(key="max_solar_w").set_value(300.0).run()
     assert not at.exception
     assert at.session_state["max_solar_w"] == 300.0
     boosted_solar_wh = _parse_wh_metric(_metric_value_by_label(at, "Solar generated"))
     assert boosted_solar_wh > baseline_solar_wh * 1.35
 
-    # Batch mode: turn off auto-update, stage higher solar + battery, then apply via button
-    at.toggle(key="auto_update_sim").set_value(False).run()
-    assert not at.exception
-    at.slider(key="max_solar_w").set_value(450.0)
-    at.slider(key="battery_wh").set_value(750.0)
-    at.button(key="apply_sidebar_btn").click().run()
+    # Updating battery_wh slider persists in session_state and simulates cleanly
+    at.slider(key="battery_wh").set_value(750.0).run()
     assert not at.exception
     assert at.session_state["battery_wh"] == 750.0
-    batch_solar_wh = _parse_wh_metric(_metric_value_by_label(at, "Solar generated"))
-    assert batch_solar_wh > boosted_solar_wh * 1.35
 
     # Exercise sidebar callbacks: switch preset to 'too_much' (DEAD verdict), Quiet orbit (HEALTHY), Reset, Orbit plane
-    at.toggle(key="auto_update_sim").set_value(True).run()
     at.selectbox(key="preset_selector").select("too_much").run()
     assert not at.exception
     assert _metric_value_by_label(at, "Mission verdict") == "DEAD"
@@ -202,40 +181,63 @@ def test_deferred_export_generators_slider_reactivity_and_sidebar_callbacks(proj
     assert at.session_state["inclination_deg"] == 97.4
     assert at.session_state["raan_deg"] == 90.0
 
+    # Moving either Inclination or RAAN away from a preset switches orbit_type to 'custom'
+    at.slider(key="inclination_deg").set_value(63.5).run()
+    assert not at.exception
+    assert at.session_state["orbit_type"] == "custom"
 
-def test_dynamic_tabs_interactive_telemetry_editor_capacity_and_verify(project_root: Path) -> None:
-    """Verify every dynamic tab renders and executes its interactive controls (expander, form, capacity sweep)."""
+    at.selectbox(key="orbit_type").select("iss").run()
+    assert not at.exception
+    assert at.session_state["inclination_deg"] == 51.6
+    assert at.session_state["raan_deg"] == 0.0
+
+    at.slider(key="raan_deg").set_value(45.0).run()
+    assert not at.exception
+    assert at.session_state["orbit_type"] == "custom"
+
+
+def test_vertical_sections_and_analysis_drawer_interactions(project_root: Path) -> None:
+    """Verify vertical Telemetry/Schedule sections and the collapsible Analysis & verification drawer."""
     at = AppTest.from_file(str(project_root / "app.py"), default_timeout=40)
     at.run()
     assert not at.exception
 
-    # 1. Telemetry tab: open the component breakdown expander and confirm DataFrame renders
-    at.session_state["active_tab"] = TAB_TELEMETRY
-    at.session_state["telemetry_breakdown_exp"] = True
+    # 1. Telemetry section: switch workspace to Telemetry & power and verify Plotly telemetry chart renders
+    at.session_state["active_visual_view"] = VISUAL_TELEMETRY
     at.run()
     assert not at.exception
-    assert len(at.dataframe) >= 1
+    assert len(at.get("plotly_chart")) >= 1
 
-    # 2. Schedule & components editor tab: submit the edit form cleanly
-    at.session_state["active_tab"] = TAB_EDITOR
-    at.run()
-    assert not at.exception
+    # 2. Schedule & components section: submit the edit form cleanly on the main page
     _click_button_by_label(at, "Apply schedule and component edits")
     assert not at.exception
 
-    # 3. Capacity sweep tab: shrink max_passes to 2 for speed, submit sweep form, and verify outputs render
-    at.session_state["active_tab"] = TAB_CAPACITY
+    # 3. Open Analysis & verification -> Capacity sweep: run sweep and confirm pass-timing inputs take effect
+    at.session_state["analysis_verify_exp"] = True
+    at.session_state["analysis_view"] = ANALYSIS_CAPACITY
     at.run()
     assert not at.exception
     at.number_input(key="cap_max_passes").set_value(2)
     _click_button_by_label(at, "Run pass capacity sweep")
     assert not at.exception
     assert "capacity_sweep_result" in at.session_state
+    base_margin = at.session_state["capacity_sweep_result"].points[1].margin_wh_per_orbit
     assert len(at.dataframe) >= 1
     assert any(m.label == "1. Quiet orbit recovers?" for m in at.metric)
 
-    # 4. Hand-calc verification tab: verify PASS banner and 4-row analytical comparison table
-    at.session_state["active_tab"] = TAB_VERIFY
+    at.number_input(key="cap_imaging_min").set_value(12.0)
+    at.number_input(key="cap_max_passes").set_value(4)
+    _click_button_by_label(at, "Run pass capacity sweep")
+    assert not at.exception
+    longer_margin = at.session_state["capacity_sweep_result"].points[1].margin_wh_per_orbit
+    assert longer_margin < base_margin - 2.0
+    assert any(
+        "Orbital period limit" in (getattr(i.proto, "title", "") or i.value) or "Stopped at" in i.value
+        for i in at.info
+    )
+
+    # 4. Analysis & verification -> Hand-calc verification: verify PASS banner and 4-row table
+    at.session_state["analysis_view"] = ANALYSIS_VERIFY
     at.run()
     assert not at.exception
     assert any("Final SoC agrees" in s.value for s in at.success)

@@ -14,7 +14,6 @@ from .constants import MU_EARTH_M3_S2, REQ_EARTH_KM, iter_event_intervals
 
 VALID_POINTING_MODES = {"sun", "nadir", "ground_target", "off_sun", "slew"}
 VALID_BORESIGHTS = {"panel", "camera", "antenna"}
-VALID_SOLAR_MODES = {"cosine_3d", "fixed_fraction", "zero_off_sun"}
 VALID_START_AT = {"dawn", "noon", "angle"}
 MAX_CONFIG_BYTES = 5 * 1024 * 1024
 MAX_SIMULATION_STEPS = 200_000
@@ -243,12 +242,8 @@ class ScenarioConfig:  # pylint: disable=too-many-instance-attributes
     default_activity: str = "charging"
     default_component_modes: dict[str, str] = field(default_factory=dict)
     initial_soc_pct: float | None = None
-    solar_mode: str = "cosine_3d"
     normalize_solar_distance: bool = True
     auto_eclipse_heaters: bool = True
-    halt_on_breach: bool = False
-    auto_slew: bool = False
-    auto_slew_duration_sec: float = 60.0
     activities: dict[str, ActivityTemplate] = field(default_factory=dict)
     events: list[ScheduledEvent] = field(default_factory=list)
 
@@ -266,14 +261,8 @@ class ScenarioConfig:  # pylint: disable=too-many-instance-attributes
             raise ValueError(f"orbit.time_step_sec must be > 0, got {self.orbit.time_step_sec}")
         if self.orbit.start_at not in VALID_START_AT:
             raise ValueError(f"orbit.start_at must be one of {sorted(VALID_START_AT)}")
-        if self.solar_mode not in VALID_SOLAR_MODES:
-            raise ValueError(f"solar_mode must be one of {sorted(VALID_SOLAR_MODES)}")
         if self.initial_soc_pct is not None and not 0.0 <= self.initial_soc_pct <= 100.0:
             raise ValueError(f"initial_soc_pct must be in [0, 100], got {self.initial_soc_pct}")
-        if self.auto_slew_duration_sec <= 0.0:
-            raise ValueError(
-                f"auto_slew_duration_sec must be > 0, got {self.auto_slew_duration_sec}"
-            )
 
         r_orb_m = (REQ_EARTH_KM + self.orbit.altitude_km) * 1000.0
         period_sec = float(2.0 * np.pi * np.sqrt((r_orb_m**3) / MU_EARTH_M3_S2))
@@ -537,7 +526,6 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
         for name, raw_activity in raw.get("activities", {}).items()
     }
     initial_soc = raw.get("initial_soc_pct")
-    auto_slew_duration_sec = _parse_time_seconds(raw, "auto_slew_duration_sec", "auto_slew_duration_min")
 
     return ScenarioConfig(
         name=str(raw.get("name", Path(path).stem)),
@@ -548,12 +536,8 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
             _mode_str(k): _mode_str(v) for k, v in raw.get("default_component_modes", {}).items()
         },
         initial_soc_pct=float(initial_soc) if initial_soc is not None else None,
-        solar_mode=str(raw.get("solar_mode", "cosine_3d")),
         normalize_solar_distance=bool(raw.get("normalize_solar_distance", True)),
         auto_eclipse_heaters=bool(raw.get("auto_eclipse_heaters", True)),
-        halt_on_breach=bool(raw.get("halt_on_breach", False)),
-        auto_slew=bool(raw.get("auto_slew", False)),
-        auto_slew_duration_sec=float(auto_slew_duration_sec) if auto_slew_duration_sec is not None else 60.0,
         activities=activities,
         events=_parse_events(raw.get("events", [])),
     )

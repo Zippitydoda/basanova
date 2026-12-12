@@ -10,10 +10,13 @@ from Basilisk.utilities import RigidBodyKinematics as rbk
 
 from basanova.kinematics import (
     dcm_to_mrp,
+    dcm_to_quat,
     fallback_orthogonal,
     ground_point_N,
+    mrp_to_dcm,
     normalize,
     off_sun_dcm_BN,
+    quat_to_mrp,
     slerp_dcm_to_mrp,
     slerp_quat,
     smoothstep,
@@ -177,3 +180,32 @@ def test_normalize_fallback_orthogonal_dcm_to_mrp_and_ground_point() -> None:
     pt_mid = ground_point_N(req_m, math.radians(30.0), math.radians(-45.0))
     assert abs(float(np.linalg.norm(pt_mid)) - req_m) < 1e-6
     assert pt_mid[2] < 0.0
+
+
+def test_pure_numpy_conversions_match_basilisk_rbk() -> None:
+    """Cross-check pure-NumPy DCM/quaternion/MRP conversions against Basilisk RigidBodyKinematics (<1e-12)."""
+    rng = np.random.default_rng(42)
+    test_dcms: list[np.ndarray] = [
+        np.eye(3, dtype=float),
+        off_sun_dcm_BN(np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), math.radians(90.0)),
+        off_sun_dcm_BN(np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), math.radians(180.0)),
+        off_sun_dcm_BN(np.array([0.0, 1.0, 0.0]), np.array([1.0, 0.0, 0.0]), math.radians(180.0)),
+    ]
+    for _ in range(25):
+        axis = normalize(rng.normal(size=3))
+        angle = float(rng.uniform(0.0, math.pi))
+        q = np.array([math.cos(0.5 * angle), *(math.sin(0.5 * angle) * axis)], dtype=float)
+        test_dcms.append(rbk.EP2C(q))
+
+    for dcm in test_dcms:
+        q_np = dcm_to_quat(dcm)
+        mrp_np = quat_to_mrp(q_np)
+        assert np.allclose(mrp_to_dcm(mrp_np), dcm, atol=1e-12)
+        assert np.allclose(rbk.MRP2C(mrp_np), dcm, atol=1e-12)
+        assert float(np.linalg.norm(mrp_np)) <= 1.0 + 1e-12
+
+        # Short-rotation MRP away from exact 180 deg matches C2MRP directly; at 180 deg shadow sets share the DCM
+        mrp_bsk = rbk.C2MRP(dcm)
+        if np.linalg.norm(np.array(mrp_np) - np.array(mrp_bsk)) < 1e-6:
+            assert np.allclose(mrp_np, mrp_bsk, atol=1e-12)
+        assert np.allclose(rbk.MRP2C(dcm_to_mrp(dcm)), dcm, atol=1e-12)

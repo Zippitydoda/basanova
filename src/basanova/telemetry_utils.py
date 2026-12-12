@@ -1,15 +1,13 @@
-"""Shared telemetry palettes, span/segment helpers, and safe CSV export utilities."""
+"""Shared telemetry palettes and span/segment helpers."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Sequence
 
 import numpy as np
-import pandas as pd
 
 if TYPE_CHECKING:
-    from .simulation import SimulationResult
+    from .results import SimulationResult
 
 ACTIVITY_COLORS: dict[str, str] = {
     "charging": "#22c55e",
@@ -44,8 +42,6 @@ COMPARISON_PALETTE: list[str] = [
     "#db2777",
     "#4f46e5",
 ]
-
-_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
 def find_true_spans(x_vals: np.ndarray, mask: np.ndarray) -> list[tuple[float, float]]:
@@ -108,54 +104,30 @@ def display_activity_series(result: SimulationResult) -> list[str]:
     ]
 
 
-def sanitize_csv_cell(value: object) -> object:
-    """Neutralize spreadsheet formula triggers (CWE-1236) on string cells only."""
-    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
-        return f"'{value}"
-    return value
+def decimate_segment_indices(seg_start: int, end_i: int, stride: int) -> np.ndarray:
+    """Return decimated indices in [seg_start, end_i) preserving both endpoints."""
+    if end_i <= seg_start:
+        return np.empty(0, dtype=int)
+    step = max(1, int(stride))
+    pts = np.arange(seg_start, end_i, step, dtype=int)
+    if pts[-1] != end_i - 1:
+        pts = np.append(pts, end_i - 1)
+    return pts
 
 
-def result_to_dataframe(
-    result: SimulationResult,
-    *,
-    sanitize_strings: bool = True,
-) -> pd.DataFrame:
-    """Build the canonical telemetry DataFrame from a SimulationResult."""
-    activities = (
-        [sanitize_csv_cell(activity) for activity in result.activity_series]
-        if sanitize_strings
-        else list(result.activity_series)
-    )
-    columns: dict[str, object] = {
-        "time_sec": result.time_sec,
-        "time_min": result.time_min,
-        "orbit_number": result.orbit_number,
-        "activity": activities,
-        "in_eclipse": result.in_eclipse.astype(int),
-        "shadow_factor": result.shadow_factor,
-        "panel_sun_angle_deg": result.panel_sun_angle_deg,
-        "cosine_factor": result.cosine_factor,
-        "solar_power_w": result.solar_power_w,
-        "total_load_w": result.total_load_w,
-        "net_power_w": result.net_power_w,
-        "battery_energy_wh": result.battery_energy_wh,
-        "battery_soc_pct": result.battery_soc_pct,
-    }
-    for component_name, watts in result.component_power_w.items():
-        columns[f"load_{component_name}_w"] = watts
-    return pd.DataFrame(columns)
+def collect_surface_target_points_km(result: SimulationResult) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Collect deduplicated surface target and ground-station coordinates (km) from resolved events."""
+    imaging_target_pts: list[np.ndarray] = []
+    ground_station_pts: list[np.ndarray] = []
 
-
-def result_to_csv_bytes(result: SimulationResult) -> bytes:
-    """Serialize simulation telemetry to UTF-8 CSV bytes with formula sanitization."""
-    df = result_to_dataframe(result, sanitize_strings=True)
-    return df.to_csv(index=False).encode("utf-8")
-
-
-def export_timeseries_csv(result: SimulationResult, csv_path: str | Path) -> Path:
-    """Write simulation telemetry to a CSV file with formula sanitization."""
-    output_path = Path(csv_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    df = result_to_dataframe(result, sanitize_strings=True)
-    df.to_csv(output_path, index=False, encoding="utf-8")
-    return output_path
+    for event in result.resolved_events:
+        if event.target_pos_N is None:
+            continue
+        point_km = event.target_pos_N / 1000.0
+        if event.activity == "downlinking":
+            if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in ground_station_pts):
+                ground_station_pts.append(point_km)
+        elif event.activity == "imaging":
+            if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in imaging_target_pts):
+                imaging_target_pts.append(point_km)
+    return imaging_target_pts, ground_station_pts

@@ -9,7 +9,8 @@ import numpy as np
 
 from .constants import MU_EARTH_M3_S2, REQ_EARTH_M
 from .models import ScenarioConfig, SpacecraftConfig
-from .simulation import SimulationResult, run_simulation
+from .results import SimulationResult
+from .simulation import run_simulation
 
 
 @dataclass(frozen=True)

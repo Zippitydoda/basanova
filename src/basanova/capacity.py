@@ -23,7 +23,6 @@ class CapacitySweepConfig:
     """Configuration options controlling a per-orbit pass-capacity sweep."""
 
     orbit: OrbitSpec = field(default_factory=lambda: OrbitSpec(num_orbits=3.0, time_step_sec=10.0))
-    solar_mode: str = "cosine_3d"
     initial_soc_pct: float | None = None
     max_passes: int = 6
     auto_eclipse_heaters: bool = True
@@ -50,7 +49,6 @@ class CapacitySweepResult:  # pylint: disable=too-many-instance-attributes
     altitude_km: float
     inclination_deg: float
     raan_deg: float
-    solar_mode: str
     orbital_period_min: float
     sunlight_min_per_orbit: float
     eclipse_min_per_orbit: float
@@ -136,7 +134,6 @@ def _evaluate_sweep_point(
         orbit=sweep_cfg.orbit,
         default_activity="charging",
         initial_soc_pct=initial_soc_pct,
-        solar_mode=sweep_cfg.solar_mode,
         auto_eclipse_heaters=sweep_cfg.auto_eclipse_heaters,
         events=events,
     )
@@ -168,7 +165,6 @@ def _aggregate_sweep_results(
         altitude_km=float(sweep_cfg.orbit.altitude_km),
         inclination_deg=float(sweep_cfg.orbit.inclination_deg),
         raan_deg=float(sweep_cfg.orbit.raan_deg),
-        solar_mode=sweep_cfg.solar_mode,
         orbital_period_min=period_min,
         sunlight_min_per_orbit=sunlight_min,
         eclipse_min_per_orbit=eclipse_min,
@@ -187,6 +183,16 @@ def run_pass_capacity_sweep(
 ) -> CapacitySweepResult:
     """Sweep 0..max_passes imaging+processing+downlink cycles per orbit and summarize feasibility."""
     sweep_cfg = config or CapacitySweepConfig()
+    required_acts = ["charging", "imaging", "processing", "downlinking"]
+    if sweep_cfg.timing.slew_min > 0.0:
+        required_acts.append("slew_slow")
+    missing_acts = [act for act in required_acts if act not in spacecraft_cfg.activities]
+    if missing_acts:
+        raise ValueError(
+            "Capacity sweep requires spacecraft activity templates that are missing: "
+            + ", ".join(missing_acts)
+        )
+
     _, _, _, period_sec, _ = compute_orbit_parameters(
         altitude_km=sweep_cfg.orbit.altitude_km,
         inclination_deg=sweep_cfg.orbit.inclination_deg,
@@ -228,7 +234,7 @@ def format_capacity_sweep_report(sweep: CapacitySweepResult) -> str:
             f"RAAN={sweep.raan_deg:.1f}° | Period: {sweep.orbital_period_min:.2f} min "
             f"({sweep.sunlight_min_per_orbit:.1f} min sun / {sweep.eclipse_min_per_orbit:.1f} min ecl)"
         ),
-        f"Solar Model: {sweep.solar_mode} | Window: {sweep.num_orbits:g} orbits",
+        f"Window: {sweep.num_orbits:g} orbits | 3D cosine loss",
         "-" * 78,
         header,
         "-" * 78,

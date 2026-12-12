@@ -5,10 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 import dataclasses
 import math
-from pathlib import Path
 
 import numpy as np
-import pytest
 
 from basanova.kinematics import ground_point_N, normalize
 from basanova.models import (
@@ -18,39 +16,7 @@ from basanova.models import (
     ScheduledEvent,
     SpacecraftConfig,
 )
-from basanova.simulation import find_missing_slew_warnings, run_simulation
-
-
-def test_solar_modeling_modes_hierarchy(
-    spacecraft_cfg: SpacecraftConfig,
-    load_preset: Callable[[str], ScenarioConfig],
-) -> None:
-    """Verify zero_off_sun, fixed_fraction, and cosine_3d power laws and energy hierarchy across modes."""
-    easy_cfg = load_preset("easy")
-    res_3d = run_simulation(spacecraft_cfg, easy_cfg, solar_mode="cosine_3d", num_orbits=1.0)
-    res_frac = run_simulation(spacecraft_cfg, easy_cfg, solar_mode="fixed_fraction", num_orbits=1.0)
-    res_zero = run_simulation(spacecraft_cfg, easy_cfg, solar_mode="zero_off_sun", num_orbits=1.0)
-
-    # Worst-case zero_off_sun produces strictly 0 W whenever pointing off-sun
-    imaging_mask = np.array([act == "imaging" for act in res_zero.activity_series])
-    assert np.any(imaging_mask)
-    assert np.allclose(res_zero.solar_power_w[imaging_mask], 0.0, atol=1e-6)
-
-    # Guard against empty-slice vacuous truth before checking fixed_fraction (0.45 * 200 W = 90 W)
-    sunlit_imaging = imaging_mask & (~res_frac.in_eclipse)
-    assert np.any(sunlit_imaging)
-    assert np.allclose(res_frac.solar_power_w[sunlit_imaging], 90.0, atol=1e-3)
-
-    # True cosine_3d must obey P_max * shadow_factor * cosine_factor across the full orbit and vary
-    # dynamically across sunlit imaging as target geometry changes (not a constant fixed tilt angle).
-    max_w = spacecraft_cfg.solar_array.max_power_w
-    expected_3d_w = max_w * res_3d.shadow_factor * res_3d.cosine_factor
-    assert np.max(np.abs(res_3d.solar_power_w - expected_3d_w)) < 0.5
-    img_solar_3d = res_3d.solar_power_w[sunlit_imaging]
-    assert float(np.max(img_solar_3d) - np.min(img_solar_3d)) > 50.0
-
-    assert res_zero.summary.total_energy_generated_wh < res_frac.summary.total_energy_generated_wh
-    assert res_zero.summary.total_energy_generated_wh < res_3d.summary.total_energy_generated_wh
+from basanova.simulation import run_simulation
 
 
 def test_cosine_3d_solar_law_at_fixed_angles(
@@ -230,7 +196,7 @@ def test_battery_clamping_and_stepwise_energy_conservation(
             )
         ],
     )
-    res_empty = run_simulation(spacecraft_cfg, drain_scen, solar_mode="zero_off_sun")
+    res_empty = run_simulation(spacecraft_cfg, drain_scen)
     assert float(np.min(res_empty.battery_soc_pct)) >= 0.0 - 1e-6
     assert res_empty.summary.depleted_zero is True
 
@@ -294,7 +260,6 @@ def test_power_positive_starting_at_100_pct_soc(
         load_preset("basic"),
         orbit=OrbitSpec(altitude_km=500.0, num_orbits=2.0, time_step_sec=10.0),
         initial_soc_pct=100.0,
-        solar_mode="zero_off_sun",
         events=[
             ScheduledEvent(activity="downlinking", start_sec=0.0, duration_sec=4500.0, orbit=2, label="Orbit 2 drain")
         ],
@@ -302,94 +267,3 @@ def test_power_positive_starting_at_100_pct_soc(
     res_late_drain = run_simulation(spacecraft_cfg, late_drain)
     assert res_late_drain.summary.max_soc_pct >= 99.95
     assert res_late_drain.summary.power_positive is False
-
-
-def test_halt_on_breach_shuts_down_bus(
-    spacecraft_cfg: SpacecraftConfig,
-    load_preset: Callable[[str], ScenarioConfig],
-) -> None:
-    """Verify halt_on_breach=True latches on the immediate next step and disconnects solar across sunlight.
-
-    Uses initial_soc_pct=50% over 4 orbits so the breach occurs early enough for the dead spacecraft to
-    pass through a full sunlit arc—proving solar power is actively disconnected rather than eclipsed.
-    """
-    res_halt = run_simulation(
-        spacecraft_cfg,
-        load_preset("too_much"),
-        initial_soc_pct=50.0,
-        num_orbits=4.0,
-        halt_on_breach=True,
-    )
-    assert res_halt.summary.limit_broken is True
-    assert res_halt.summary.first_breach_time_min is not None
-
-    # Shutdown must latch on the very next simulation timestep (index breach_idx + 1, no multi-step lag)
-    breach_idx = int(np.where(res_halt.time_min >= res_halt.summary.first_breach_time_min - 1e-9)[0][0])
-    post_halt_slice = slice(breach_idx + 1, None)
-    post_sunlit = ~res_halt.in_eclipse[post_halt_slice]
-    assert int(np.sum(post_sunlit)) > 100  # Guarantee substantial post-breach direct sunlight
-
-    # Both component loads and sunlit solar generation must be strictly zero with zero battery SoC drift
-    assert np.allclose(res_halt.total_load_w[post_halt_slice], 0.0, atol=1e-6)
-    assert np.allclose(res_halt.solar_power_w[post_halt_slice], 0.0, atol=1e-6)
-    assert all(act == "dead (low battery)" for act in res_halt.activity_series[post_halt_slice])
-    post_socs = res_halt.battery_soc_pct[post_halt_slice]
-    assert float(np.max(post_socs) - np.min(post_socs)) < 1e-6
-
-
-def test_auto_slew_insertion_and_missing_slew_warnings(
-    spacecraft_cfg: SpacecraftConfig,
-    load_preset: Callable[[str], ScenarioConfig],
-) -> None:
-    """Verify missing-slew detection, auto-slew insertion, wheel draw, and correct SLERP direction in Basilisk."""
-    for preset_name in ("easy", "on_the_edge", "too_much"):
-        assert not find_missing_slew_warnings(spacecraft_cfg, load_preset(preset_name))
-
-    basic = load_preset("basic")
-    no_slew_scen = dataclasses.replace(
-        basic,
-        events=[
-            ScheduledEvent(
-                activity="imaging",
-                start_sec=600.0,
-                duration_sec=300.0,
-                orbit=1,
-                label="Unslewed Imaging",
-            )
-        ],
-    )
-    # Should warn on both entry (sun -> imaging) and exit (imaging -> sun)
-    warnings = find_missing_slew_warnings(spacecraft_cfg, no_slew_scen)
-    assert len(warnings) == 2
-
-    auto_scen = dataclasses.replace(no_slew_scen, auto_slew=True, auto_slew_duration_sec=60.0)
-    assert not find_missing_slew_warnings(spacecraft_cfg, auto_scen)
-
-    res_auto = run_simulation(spacecraft_cfg, auto_scen)
-    slew_events = [ev for ev in res_auto.resolved_events if ev.pointing == "slew"]
-    assert len(slew_events) == 2
-    assert "slew_slow" in res_auto.activity_series
-
-    # Entry slew [540, 600] must draw medium reaction-wheel power (20 W) and tilt away from 0 deg sun-pointing
-    entry_mask = (res_auto.time_sec >= 540.0) & (res_auto.time_sec < 600.0)
-    assert np.allclose(res_auto.component_power_w["reaction_wheels"][entry_mask], 20.0, atol=1e-6)
-    entry_tilts = res_auto.panel_sun_angle_deg[entry_mask]
-    assert float(entry_tilts[0]) < 1.0  # Starts near 0 deg (sun-pointing)
-    assert float(entry_tilts[-1]) > float(entry_tilts[0]) + 5.0  # Slews away toward imaging attitude
-
-    # Exit slew [900, 960] must return back toward 0 deg sun-pointing
-    exit_mask = (res_auto.time_sec >= 900.0) & (res_auto.time_sec < 960.0)
-    exit_tilts = res_auto.panel_sun_angle_deg[exit_mask]
-    assert float(exit_tilts[-1]) < float(exit_tilts[0]) - 5.0
-    assert float(exit_tilts[-1]) < 5.0
-
-
-def test_vizard_requires_bin_extension(
-    spacecraft_cfg: SpacecraftConfig,
-    load_preset: Callable[[str], ScenarioConfig],
-    tmp_path: Path,
-) -> None:
-    """Verify run_simulation rejects non-'.bin' Vizard save paths before instantiating Basilisk."""
-    basic = load_preset("basic")
-    with pytest.raises(ValueError, match=r"\.bin"):
-        run_simulation(spacecraft_cfg, basic, vizard_save_path=tmp_path / "not_a_bin.txt")

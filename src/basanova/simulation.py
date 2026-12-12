@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import math
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -22,13 +21,18 @@ from Basilisk.utilities import (
     macros,
     orbitalMotion,
     simIncludeGravBody,
-    vizSupport,
 )
 
-from .constants import compute_orbit_parameters
+from .constants import ECLIPSE_SHADOW_THRESHOLD, compute_orbit_parameters
 from .controller import ControllerConfig, ControllerMessages, MissionActivityController
 from .models import ScenarioConfig, SpacecraftConfig
-from .schedule import OrbitFrameParams, ResolvedEvent, expand_events, find_missing_slew_warnings
+from .results import (
+    ResolvedEvent,
+    SimulationOverrides,
+    SimulationResult,
+    SimulationSummary,
+)
+from .schedule import OrbitFrameParams, expand_events
 
 __all__ = [
     "MissionActivityController",
@@ -37,89 +41,8 @@ __all__ = [
     "SimulationResult",
     "SimulationSummary",
     "compute_orbit_parameters",
-    "find_missing_slew_warnings",
     "run_simulation",
 ]
-
-
-@dataclass(frozen=True)
-class SimulationOverrides:  # pylint: disable=too-many-instance-attributes
-    """Optional runtime overrides applied on top of a loaded ScenarioConfig."""
-
-    altitude_km: float | None = None
-    inclination_deg: float | None = None
-    raan_deg: float | None = None
-    solar_mode: str | None = None
-    initial_soc_pct: float | None = None
-    num_orbits: float | None = None
-    halt_on_breach: bool | None = None
-    auto_slew: bool | None = None
-
-
-@dataclass(frozen=True)
-class SimulationSummary:  # pylint: disable=too-many-instance-attributes
-    """High-level EPS mission KPIs, energy totals, and battery health verdict."""
-
-    spacecraft_name: str
-    scenario_name: str
-    altitude_km: float
-    orbital_period_min: float
-    num_orbits: float
-    solar_mode: str
-    sunlight_fraction: float
-    eclipse_duration_min_per_orbit: float
-    initial_soc_pct: float
-    final_soc_pct: float
-    net_soc_change_pct: float
-    min_soc_pct: float
-    min_soc_time_min: float
-    max_soc_pct: float
-    min_soc_limit_pct: float
-    limit_broken: bool
-    first_breach_time_min: float | None
-    depleted_zero: bool
-    total_energy_generated_wh: float
-    total_energy_consumed_wh: float
-    net_energy_generated_minus_load_wh: float
-    peak_solar_power_w: float
-    avg_solar_power_w: float
-    peak_load_power_w: float
-    avg_load_power_w: float
-    power_positive: bool
-    healthy: bool
-
-
-@dataclass
-class SimulationResult:  # pylint: disable=too-many-instance-attributes
-    """Complete time-series telemetry and mission summary from a Basilisk EPS run."""
-
-    spacecraft: SpacecraftConfig
-    scenario: ScenarioConfig
-    orbital_period_sec: float
-    altitude_km: float
-    solar_mode: str
-    time_sec: np.ndarray
-    time_min: np.ndarray
-    orbit_number: np.ndarray
-    r_BN_N_m: np.ndarray
-    sigma_BN: np.ndarray
-    panel_normal_N: np.ndarray
-    boresight_N: np.ndarray
-    target_pos_N_m: np.ndarray
-    sun_hat_N: np.ndarray
-    shadow_factor: np.ndarray
-    in_eclipse: np.ndarray
-    panel_sun_angle_deg: np.ndarray
-    cosine_factor: np.ndarray
-    solar_power_w: np.ndarray
-    total_load_w: np.ndarray
-    net_power_w: np.ndarray
-    battery_energy_wh: np.ndarray
-    battery_soc_pct: np.ndarray
-    component_power_w: dict[str, np.ndarray]
-    activity_series: list[str]
-    resolved_events: list[ResolvedEvent]
-    summary: SimulationSummary
 
 
 def _apply_runtime_overrides(
@@ -138,17 +61,11 @@ def _apply_runtime_overrides(
             orbit=dataclasses.replace(effective_scenario.orbit, **orbit_updates),
         )
 
-    scenario_updates: dict[str, Any] = {}
-    if overrides.solar_mode is not None:
-        scenario_updates["solar_mode"] = str(overrides.solar_mode)
     if overrides.initial_soc_pct is not None:
-        scenario_updates["initial_soc_pct"] = float(overrides.initial_soc_pct)
-    if overrides.halt_on_breach is not None:
-        scenario_updates["halt_on_breach"] = bool(overrides.halt_on_breach)
-    if overrides.auto_slew is not None:
-        scenario_updates["auto_slew"] = bool(overrides.auto_slew)
-    if scenario_updates:
-        effective_scenario = dataclasses.replace(effective_scenario, **scenario_updates)
+        effective_scenario = dataclasses.replace(
+            effective_scenario,
+            initial_soc_pct=float(overrides.initial_soc_pct),
+        )
     return effective_scenario
 
 
@@ -235,7 +152,6 @@ def _summarize_simulation(
         altitude_km=meta.effective_scenario.orbit.altitude_km,
         orbital_period_min=meta.period_sec / 60.0,
         num_orbits=meta.effective_scenario.orbit.num_orbits,
-        solar_mode=meta.effective_scenario.solar_mode,
         sunlight_fraction=sun_frac,
         eclipse_duration_min_per_orbit=(1.0 - sun_frac) * (meta.period_sec / 60.0),
         initial_soc_pct=meta.initial_soc_pct,
@@ -369,7 +285,6 @@ def _build_power_subsystem(
         ControllerConfig(
             spacecraft_cfg=ctx.spacecraft_cfg,
             scenario_cfg=ctx.effective_scenario,
-            solar_mode=ctx.params.solar_mode,
             resolved_events=ctx.resolved_events,
             sun_hat_N=ctx.params.sun_hat_N,
             initial_r_BN_N=np.asarray(bodies.sc_obj.hub.r_CN_NInit, dtype=float),
@@ -378,7 +293,6 @@ def _build_power_subsystem(
             sc_state_msg=bodies.sc_obj.scStateOutMsg,
             eclipse_msg=bodies.eclipse_obj.eclipseOutMsgs[0],
             component_sinks=component_sinks,
-            battery_msg=battery.batPowerOutMsg,
         ),
     )
 
@@ -426,24 +340,7 @@ def _attach_recorders(
     return recorders
 
 
-def _wire_vizard(
-    sc_sim: SimulationBaseClass.SimBaseClass,
-    bodies: _OrbitalBodies,
-    controller: MissionActivityController,
-    vizard_save_path: str | Path | None,
-) -> Any:
-    if vizard_save_path is None or not vizSupport.vizFound:
-        return None
-    viz_out = Path(vizard_save_path).resolve()
-    viz_out.parent.mkdir(parents=True, exist_ok=True)
-    bodies.earth.planetBodyInMsg.subscribeTo(bodies.earth_msg)
-    viz = vizSupport.enableUnityVisualization(sc_sim, "epsSimTask", bodies.sc_obj, saveFile=str(viz_out))
-    if viz is not None:
-        viz.scData[0].scStateInMsg.subscribeTo(controller.viz_state_out_msg)
-    return viz
-
-
-def _build_basilisk_scene(ctx: _SceneContext, vizard_save_path: str | Path | None) -> _SceneHandles:
+def _build_basilisk_scene(ctx: _SceneContext) -> _SceneHandles:
     sc_sim = SimulationBaseClass.SimBaseClass()
     dyn_process = sc_sim.CreateNewProcess("epsSimProcess")
     dyn_task = sc_sim.CreateNewTask("epsSimTask", macros.sec2nano(ctx.effective_scenario.orbit.time_step_sec))
@@ -462,13 +359,11 @@ def _build_basilisk_scene(ctx: _SceneContext, vizard_save_path: str | Path | Non
     sc_sim.AddModelToTask("epsSimTask", power.battery, ModelPriority=40)
 
     recorders = _attach_recorders(sc_sim, bodies, power)
-    viz = _wire_vizard(sc_sim, bodies, power.controller, vizard_save_path)
-
     return _SceneHandles(
         sc_sim=sc_sim,
         controller=power.controller,
         recorders=recorders,
-        keepalive=(dyn_process, dyn_task, bodies, power, viz),
+        keepalive=(dyn_process, dyn_task, bodies, power),
     )
 
 
@@ -494,7 +389,6 @@ def _extract_telemetry(ctx: _SceneContext, scene: _SceneHandles) -> SimulationRe
         scenario=ctx.effective_scenario,
         orbital_period_sec=ctx.params.period_sec,
         altitude_km=ctx.effective_scenario.orbit.altitude_km,
-        solar_mode=ctx.params.solar_mode,
         time_sec=time_sec,
         time_min=time_sec / 60.0,
         orbit_number=time_sec / ctx.params.period_sec,
@@ -505,7 +399,7 @@ def _extract_telemetry(ctx: _SceneContext, scene: _SceneHandles) -> SimulationRe
         target_pos_N_m=np.asarray(logs.target_pos_N_log[:n_steps], dtype=float),
         sun_hat_N=ctx.params.sun_hat_N,
         shadow_factor=shadow_factor,
-        in_eclipse=shadow_factor < 0.5,
+        in_eclipse=shadow_factor < ECLIPSE_SHADOW_THRESHOLD,
         panel_sun_angle_deg=np.asarray(logs.panel_angle_deg_log[:n_steps], dtype=float),
         cosine_factor=np.asarray(logs.cosine_factor_log[:n_steps], dtype=float),
         solar_power_w=solar_power_w,
@@ -561,7 +455,6 @@ def _prepare_scene_context(
         raan_rad=math.radians(effective_scenario.orbit.raan_deg),
         f0_rad=f0_rad,
         sun_hat_N=np.array([1.0, 0.0, 0.0], dtype=float),
-        solar_mode=effective_scenario.solar_mode,
     )
     return _SceneContext(
         spacecraft_cfg=spacecraft_cfg,
@@ -581,32 +474,22 @@ def run_simulation(  # pylint: disable=too-many-arguments
     altitude_km: float | None = None,
     inclination_deg: float | None = None,
     raan_deg: float | None = None,
-    solar_mode: str | None = None,
     initial_soc_pct: float | None = None,
     num_orbits: float | None = None,
-    halt_on_breach: bool | None = None,
-    auto_slew: bool | None = None,
-    vizard_save_path: str | Path | None = None,
 ) -> SimulationResult:
     """Execute a full Basilisk orbital & electrical power simulation."""
-    if vizard_save_path is not None and Path(vizard_save_path).suffix.lower() != ".bin":
-        raise ValueError("vizard_save_path must end with '.bin'")
-
     effective_overrides = _merge_overrides(
         overrides,
         {
             "altitude_km": altitude_km,
             "inclination_deg": inclination_deg,
             "raan_deg": raan_deg,
-            "solar_mode": solar_mode,
             "initial_soc_pct": initial_soc_pct,
             "num_orbits": num_orbits,
-            "halt_on_breach": halt_on_breach,
-            "auto_slew": auto_slew,
         },
     )
     ctx = _prepare_scene_context(spacecraft_cfg, _apply_runtime_overrides(scenario_cfg, effective_overrides))
-    scene = _build_basilisk_scene(ctx, vizard_save_path)
+    scene = _build_basilisk_scene(ctx)
     scene.sc_sim.InitializeSimulation()
     scene.sc_sim.ConfigureStopTime(macros.sec2nano(ctx.params.total_duration_sec))
     scene.sc_sim.ExecuteSimulation()

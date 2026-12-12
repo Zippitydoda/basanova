@@ -33,14 +33,13 @@ def test_pass_capacity_sweep(spacecraft_cfg: SpacecraftConfig) -> None:
     margins = [pt.margin_wh_per_orbit for pt in sweep.points]
     assert all(margins[i] > margins[i + 1] for i in range(len(margins) - 1))
 
-    # Worst-case solar mode from 45% initial SoC should cross the 30% breach limit within 2 orbits
+    # Challenging 2-orbit pass schedule from low SoC should cross the 30% breach limit
     sweep_edge = run_pass_capacity_sweep(
         spacecraft_cfg,
         CapacitySweepConfig(
             orbit=OrbitSpec(altitude_km=500.0, num_orbits=2.0, time_step_sec=10.0),
-            solar_mode="zero_off_sun",
-            initial_soc_pct=45.0,
-            max_passes=5,
+            initial_soc_pct=35.0,
+            max_passes=6,
         ),
     )
     assert sweep_edge.quiet_orbit_recovers is True

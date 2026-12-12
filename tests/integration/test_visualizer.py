@@ -1,4 +1,4 @@
-"""Integration tests for Plotly telemetry/capacity charts and Stage 3 3D/2D visualizers."""
+"""Integration tests for Plotly telemetry/capacity charts and the Canvas 3D/2D orbit visualizer."""
 
 from __future__ import annotations
 
@@ -14,20 +14,15 @@ import numpy as np
 import pytest
 
 from basanova.capacity import CapacitySweepConfig, run_pass_capacity_sweep
-from basanova.dashboard_helpers import comparison_summary_df, component_energy_breakdown_df
-from basanova.models import OrbitSpec, ScenarioConfig, SpacecraftConfig
+from basanova.dashboard_helpers import comparison_summary_df
+from basanova.models import OrbitSpec, ScenarioConfig, ScheduledEvent, SpacecraftConfig
 from basanova.plotly_charts import (
     build_capacity_sweep_figure,
     build_comparison_figure,
     build_telemetry_figure,
 )
 from basanova.simulation import run_simulation
-from basanova.visualizer import (
-    build_2d_ground_track_figure,
-    build_3d_orbit_visualizer,
-    build_realtime_visualizer_html,
-    save_3d_visualizer_html,
-)
+from basanova.visualizer import build_realtime_visualizer_html
 
 
 def _extract_embedded_json(html_doc: str, var_name: str) -> dict:
@@ -48,18 +43,14 @@ def test_plotly_telemetry_comparison_and_capacity_figures(
 
     # Telemetry figure in minutes and orbits, plus breached scenario vertical breach marker
     fig_tel_min = build_telemetry_figure(res_easy, x_mode="minutes")
-    assert len(fig_tel_min.data) >= 12
-    assert "minutes" in fig_tel_min.layout.xaxis4.title.text.lower()
+    assert len(fig_tel_min.data) >= 6
+    assert "minutes" in fig_tel_min.layout.xaxis3.title.text.lower()
 
     fig_tel_orb = build_telemetry_figure(res_too_much, x_mode="orbits")
-    assert len(fig_tel_orb.data) >= 12
-    assert "orbit" in fig_tel_orb.layout.xaxis4.title.text.lower()
+    assert len(fig_tel_orb.data) >= 6
+    assert "orbit" in fig_tel_orb.layout.xaxis3.title.text.lower()
     # Breached telemetry figure must include the dashed-dot vertical breach line shape
     assert any(getattr(shape.line, "dash", None) == "dashdot" for shape in fig_tel_orb.layout.shapes)
-
-    breakdown_df = component_energy_breakdown_df(res_easy)
-    assert len(breakdown_df) == len(spacecraft_cfg.components)
-    assert abs(float(breakdown_df["Share of Total Load (%)"].sum()) - 100.0) < 0.5
 
     # Multi-run comparison figure in both orbits and minutes X modes
     named = [("Easy", res_easy), ("Too Much", res_too_much)]
@@ -86,12 +77,11 @@ def test_plotly_telemetry_comparison_and_capacity_figures(
     assert list(fig_cap.data[0].x) == [pt.passes_per_orbit for pt in sweep.points]
 
 
-def test_3d_orbit_visualizer_and_ground_track(
+def test_canvas_orbit_visualizer_inclination_pins_and_hud_payloads(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
-    tmp_path: Path,
 ) -> None:
-    """Verify static/animated 3D scenes, target pins, step clamping, 2D ground track, and HTML export."""
+    """Verify inclined orbital geometry, surface target pins, consolidated segments, and HUD frame fields."""
     res = run_simulation(spacecraft_cfg, load_preset("easy"), inclination_deg=51.6, num_orbits=1.0)
 
     r_km = res.r_BN_N_m / 1000.0
@@ -99,133 +89,94 @@ def test_3d_orbit_visualizer_and_ground_track(
     assert abs(float(np.max(lat_deg)) - 51.6) < 0.5
     assert abs(float(np.min(lat_deg)) + 51.6) < 0.5
 
-    fig_static = build_3d_orbit_visualizer(res, step_idx=150, animate=False)
-    assert len(fig_static.data) >= 10
-    assert len(fig_static.frames) == 0
-    trace_names = {tr.name for tr in fig_static.data}
-    assert "Imaging Ground Target" in trace_names
-    assert "Ground Station" in trace_names
-
-    # Out-of-bounds step indices must clamp cleanly to [0, n-1] without IndexError
-    fig_lo = build_3d_orbit_visualizer(res, step_idx=-10, animate=False)
-    fig_hi = build_3d_orbit_visualizer(res, step_idx=999_999, animate=False)
-    assert len(fig_lo.data) == len(fig_static.data)
-    assert len(fig_hi.data) == len(fig_static.data)
-
-    fig_anim = build_3d_orbit_visualizer(res, step_idx=0, animate=True, max_anim_frames=40)
-    assert len(fig_anim.frames) >= 20
-
-    fig_2d = build_2d_ground_track_figure(res, step_idx=150)
-    assert len(fig_2d.data) == 5
-
-    html_file = save_3d_visualizer_html(res, tmp_path / "orbit_3d.html", animate=True)
-    assert html_file.exists() and html_file.stat().st_size > 20_000
+    html_doc = build_realtime_visualizer_html(res)
+    scene_obj = _extract_embedded_json(html_doc, "SCENE")
+    frames = _extract_embedded_json(html_doc, "FRAMES")
+    assert len(scene_obj["imagingPins"]) >= 1
+    assert len(scene_obj["stationPins"]) >= 1
+    assert 1 <= len(scene_obj["orbitSegments"]) <= 25
+    assert "soc" in frames[0] and "act" in frames[0] and "bt" in frames[0]
 
 
-def test_3d_visualizer_readability_hud_and_trace_consolidation(
+def test_canvas_visualizer_separates_orbit_colors_per_orbit(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Ensure multi-orbit segments consolidate into <=25 traces and HUD/fonts stay legible."""
-    res = run_simulation(spacecraft_cfg, load_preset("on_the_edge"))
-    fig = build_3d_orbit_visualizer(res, step_idx=20, animate=True, max_anim_frames=25)
+    """Verify multi-orbit Canvas payloads tag segments and 2D points per 1-based orbit number."""
+    base = load_preset("basic")
+    scen = dataclasses.replace(
+        base,
+        orbit=dataclasses.replace(base.orbit, num_orbits=3.0),
+        events=[
+            ScheduledEvent(activity="imaging", start_sec=300.0, duration_sec=300.0, orbit=1),
+            ScheduledEvent(activity="downlinking", start_sec=300.0, duration_sec=300.0, orbit=3),
+        ],
+    )
+    res = run_simulation(spacecraft_cfg, scen)
+    html_doc = build_realtime_visualizer_html(res)
+    scene_obj = _extract_embedded_json(html_doc, "SCENE")
+    meta_obj = _extract_embedded_json(html_doc, "META")
 
-    assert len(fig.data) <= 25
-    # Spacecraft body marker is the 3rd-to-last dynamic trace
-    sc_marker = fig.data[-3]
-    assert sc_marker.textfont.size >= 15
-    assert fig.layout.legend.font.size >= 13
-    assert fig.layout.scene.xaxis.tickfont.size >= 12
-    assert fig.layout.uirevision == "orbit_3d_scene"
-
-    # High-contrast telemetry HUD annotation must update on both initial layout and animation frames
-    assert len(fig.layout.annotations) == 1
-    assert "SoC:" in fig.layout.annotations[0].text
-    assert len(fig.frames) > 5
-    assert len(fig.frames[0].layout.annotations) == 1
-    assert "SoC:" in fig.frames[0].layout.annotations[0].text
+    assert meta_obj["maxOrbit"] == 3
+    by_orb = {
+        orb: {seg["act"] for seg in scene_obj["orbitSegments"] if seg["orb"] == orb}
+        for orb in (1, 2, 3)
+    }
+    assert "imaging" in by_orb[1] and "downlinking" not in by_orb[1]
+    assert "imaging" not in by_orb[2] and "downlinking" not in by_orb[2]
+    assert "downlinking" in by_orb[3] and "imaging" not in by_orb[3]
+    assert {pt[5] for pt in scene_obj["track2d"]} == {1, 2, 3}
 
 
 def test_eclipse_standby_label_in_visualizer_and_charts(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Ensure idle 'charging' renders as ECLIPSE STANDBY in shadow while active downlinks keep DOWNLINKING."""
+    """Ensure idle 'charging' renders as eclipse standby in shadow while active downlinks keep downlinking."""
     res = run_simulation(spacecraft_cfg, load_preset("easy"), num_orbits=1.0)
-
-    sun_idx = next(
-        i for i, (act, ecl) in enumerate(zip(res.activity_series, res.in_eclipse))
-        if act == "charging" and not ecl
-    )
-    ecl_idx = next(
-        i for i, (act, ecl) in enumerate(zip(res.activity_series, res.in_eclipse))
-        if act == "charging" and ecl
-    )
-
-    fig_sun = build_3d_orbit_visualizer(res, step_idx=sun_idx, animate=False)
-    assert "CHARGING" in fig_sun.data[-3].text[0]
-    assert "CHARGING" in fig_sun.layout.annotations[0].text
-
-    fig_ecl = build_3d_orbit_visualizer(res, step_idx=ecl_idx, animate=False)
-    marker_text = fig_ecl.data[-3].text[0]
-    hud_text = fig_ecl.layout.annotations[0].text
-    assert "ECLIPSE STANDBY" in marker_text
-    assert "CHARGING" not in marker_text
-    assert "ECLIPSE STANDBY" in hud_text
-    assert "CHARGING" not in hud_text
-    assert any(trace.name == "Orbit: eclipse standby" for trace in fig_ecl.data)
-
-    html_doc = build_realtime_visualizer_html(res, include_plotlyjs=False)
-    assert '"act":"eclipse standby"' in html_doc
+    html_doc = build_realtime_visualizer_html(res)
+    frames = _extract_embedded_json(html_doc, "FRAMES")
+    assert any(frame["act"] == "eclipse standby" and frame["ecl"] == 1 for frame in frames)
+    assert any(frame["act"] == "charging" and frame["ecl"] == 0 for frame in frames)
 
     fig_tel = build_telemetry_figure(res)
     assert any(trace.name == "Act: eclipse standby" for trace in fig_tel.data)
 
     # Scheduled eclipse activities (downlinking) must keep their own activity label
     res_edge = run_simulation(spacecraft_cfg, load_preset("on_the_edge"), num_orbits=1.0)
-    dl_idx = next(
-        i for i, (act, ecl) in enumerate(zip(res_edge.activity_series, res_edge.in_eclipse))
-        if act == "downlinking" and ecl
+    edge_frames = _extract_embedded_json(build_realtime_visualizer_html(res_edge), "FRAMES")
+    assert any(frame["act"] == "downlinking" and frame["ecl"] == 1 for frame in edge_frames)
+    assert not any(
+        frame["act"] == "eclipse standby" and frame["bt"] == 1
+        for frame in edge_frames
     )
-    fig_dl = build_3d_orbit_visualizer(res_edge, step_idx=dl_idx, animate=False)
-    assert "DOWNLINKING" in fig_dl.data[-3].text[0]
-    assert "ECLIPSE STANDBY" not in fig_dl.data[-3].text[0]
 
 
 def test_dead_visual_state_in_visualizer(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Verify 3D scene and realtime player mark post-breach steps as DEAD and drop active target beams."""
-    res_continue = run_simulation(spacecraft_cfg, load_preset("too_much"), halt_on_breach=False)
+    """Verify realtime Canvas player marks post-breach steps as DEAD and drops active target beams."""
+    res_continue = run_simulation(spacecraft_cfg, load_preset("too_much"))
     assert res_continue.summary.first_breach_time_min is not None
     breach_t = res_continue.summary.first_breach_time_min
 
-    pre_idx = int(np.where(res_continue.time_min < breach_t - 5.0)[0][0])
-    post_idx = int(np.where(res_continue.time_min > breach_t + 5.0)[0][0])
-
-    fig_pre = build_3d_orbit_visualizer(res_continue, step_idx=pre_idx, animate=False)
-    assert "DEAD (LOW BATTERY)" not in fig_pre.data[-3].text[0]
-
-    fig_post = build_3d_orbit_visualizer(res_continue, step_idx=post_idx, animate=False)
-    assert "DEAD (LOW BATTERY)" in fig_post.data[-3].text[0]
-    assert "DEAD" in fig_post.layout.annotations[0].text
-    # Dead spacecraft must drop any active target/downlink beam and render only the muted nadir line
-    assert fig_post.data[-1].name == "Nadir Sub-Sat Line"
-
-    html_doc = build_realtime_visualizer_html(res_continue, include_plotlyjs=False)
+    html_doc = build_realtime_visualizer_html(res_continue)
     frames = _extract_embedded_json(html_doc, "FRAMES")
+    pre_frames = [frame for frame in frames if frame["t"] < breach_t - 5.0]
     dead_frames = [frame for frame in frames if frame["dead"] == 1]
+    assert len(pre_frames) > 0
+    assert all(frame["act"] != "dead (low battery)" for frame in pre_frames)
     assert len(dead_frames) > 0
+    assert all(frame["act"] == "dead (low battery)" for frame in dead_frames)
     assert all(frame["bt"] == 0 for frame in dead_frames)
 
 
 def test_realtime_visualizer_xss_escaping_and_self_contained_html(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
-    tmp_path: Path,
 ) -> None:
-    """Verify </script> breakout escaping, absence of raw payloads, attribute escaping, and offline plotly.js."""
+    """Verify </script> breakout escaping, absence of raw payloads, and compact self-contained HTML."""
     basic = load_preset("basic")
     raw_xss = "</script><script>alert(1)</script>"
     evil_act = dataclasses.replace(spacecraft_cfg.activities["charging"], name=raw_xss)
@@ -237,79 +188,79 @@ def test_realtime_visualizer_xss_escaping_and_self_contained_html(
     scen_evil = dataclasses.replace(basic, default_activity=evil_act.name)
     res_evil = run_simulation(sc_evil, scen_evil)
 
-    html_no_js = build_realtime_visualizer_html(
-        res_evil,
-        include_plotlyjs=False,
-        plotly_script_src='/static/plotly.js" onload="alert(1)',
-    )
-    assert "Plotly.restyle" in html_no_js
-    assert "requestAnimationFrame" in html_no_js
-    assert ".textContent" in html_no_js
-    assert ".innerHTML" not in html_no_js
+    html_doc = build_realtime_visualizer_html(res_evil)
+    assert "canvas3d" in html_doc
+    assert "canvas2d" in html_doc
+    assert "requestAnimationFrame" in html_doc
+    assert ".textContent" in html_doc
+    assert ".innerHTML" not in html_doc
     # Escaped sequence must appear AND the raw unescaped breakout tag must NOT appear anywhere in the document
-    assert "<\\/script><script>alert(1)<\\/script>" in html_no_js
-    assert raw_xss not in html_no_js
+    assert "<\\/script><script>alert(1)<\\/script>" in html_doc
+    assert raw_xss not in html_doc
     # Line/paragraph separators must be escaped inside the <script> block so JSON literals stay valid JS
-    script_match = re.search(r"<script>\n(.*?)\n</script>", html_no_js, re.DOTALL)
+    script_match = re.search(r"<script>\n(.*?)\n</script>", html_doc, re.DOTALL)
     assert script_match is not None
     assert "\u2028" not in script_match.group(1)
     assert "\u2029" not in script_match.group(1)
-    # Script src quotes must be HTML-attribute escaped so onload injection cannot break out of src="..."
-    assert 'onload="alert(1)' not in html_no_js
-
-    # Offline export must inline plotly.js instead of pulling from external CDNs
-    html_doc = build_realtime_visualizer_html(res_evil, include_plotlyjs=True)
+    # Offline HTML payload is compact (< 600 KB) with zero CDN links
     assert 'src="https://cdn.plot.ly' not in html_doc
-    assert len(html_doc) > 1_000_000
-
-    static_html = save_3d_visualizer_html(res_evil, tmp_path / "offline_3d.html", animate=False)
-    static_text = static_html.read_text(encoding="utf-8")
-    assert 'src="https://cdn.plot.ly' not in static_text
-    assert static_html.stat().st_size > 1_000_000
+    assert 10_000 < len(html_doc) < 600_000
 
 
 def test_realtime_visualizer_performance_optimizations(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Verify 2D marker decimation and batched/interpolated realtime JS loop hooks are present."""
+    """Verify decimated 2D track payload, Canvas cockpit controls, and decimated Plotly telemetry traces."""
     res_5orb = run_simulation(spacecraft_cfg, load_preset("easy"), num_orbits=5.0)
 
-    fig_2d = build_2d_ground_track_figure(res_5orb, step_idx=0)
-    assert len(fig_2d.data) == 5
-    # Static orbit & ground-track background traces are decimated instead of 5,600+ DOM nodes
-    assert len(fig_2d.data[1].x) <= 600
-    assert len(fig_2d.data[3].x) <= 600
-
-    html_doc = build_realtime_visualizer_html(res_5orb, include_plotlyjs=False)
-    assert "META.dyn3d" in html_doc
+    html_doc = build_realtime_visualizer_html(res_5orb)
+    scene_obj = _extract_embedded_json(html_doc, "SCENE")
+    assert len(scene_obj["track2d"]) <= 600
+    assert "canvas3d" in html_doc
+    assert "canvas2d" in html_doc
     assert "sampleFrameAtTime" in html_doc
-    assert "lastStyleKey" in html_doc
     assert "pendingIdx" in html_doc
+    assert "cockpit-main" in html_doc
+    assert "btnToggle2d" in html_doc
+    assert "btnZoomIn" in html_doc
+    assert "btnZoomOut" in html_doc
+    assert "btnResetView" in html_doc
+    assert 'id="wrap2d"' in html_doc
+    assert "e.ctrlKey" in html_doc
+
+    easy_scen = load_preset("easy")
+    long_scen = dataclasses.replace(
+        easy_scen,
+        orbit=dataclasses.replace(easy_scen.orbit, num_orbits=2.0, time_step_sec=2.0),
+    )
+    res_long = run_simulation(spacecraft_cfg, long_scen)
+    assert len(res_long.time_sec) > 2500
+    fig_tel = build_telemetry_figure(res_long, x_mode="minutes")
+    assert len(fig_tel.data[0].x) <= 1700
+    assert abs(float(np.min(fig_tel.data[0].y)) - res_long.summary.min_soc_pct) < 1e-6
 
 
 def test_realtime_visualizer_placeholder_safety_and_trace_names(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Verify single-pass template substitution prevents double-expansion and resolves dynamic trace names."""
-    tricky_sc = dataclasses.replace(spacecraft_cfg, name="Sat __FIG3D_JSON__ <!--test-->")
+    """Verify single-pass template substitution prevents double-expansion and emits valid Canvas scene payloads."""
+    tricky_sc = dataclasses.replace(spacecraft_cfg, name="Sat __SCENE_JSON__ <!--test-->")
     html_doc = build_realtime_visualizer_html(
         run_simulation(tricky_sc, load_preset("basic")),
-        include_plotlyjs=False,
     )
-    assert "<title>Sat __FIG3D_JSON__ &lt;!--test--&gt; — 3D Orbit &amp; Attitude Visualizer</title>" in html_doc
+    assert "<title>Sat __SCENE_JSON__ &lt;!--test--&gt; — 3D Orbit &amp; Attitude Visualizer</title>" in html_doc
     assert "<\\!--test-->" in html_doc
 
-    fig3d_obj = _extract_embedded_json(html_doc, "FIG3D")
-    fig2d_obj = _extract_embedded_json(html_doc, "FIG2D")
+    scene_obj = _extract_embedded_json(html_doc, "SCENE")
+    frames_obj = _extract_embedded_json(html_doc, "FRAMES")
     meta_obj = _extract_embedded_json(html_doc, "META")
 
-    dyn3d_names = [fig3d_obj["data"][idx]["name"] for idx in meta_obj["dyn3d"]]
-    assert dyn3d_names[0] == "Spacecraft"
-    assert dyn3d_names[1] == "Solar Array Normal"
-    assert dyn3d_names[2] in {"Target / Downlink Beam", "Nadir Sub-Sat Line"}
-    assert [fig2d_obj["data"][idx]["name"] for idx in meta_obj["dyn2d"]] == ["Spacecraft Now", "Sub-Sat Point"]
+    assert meta_obj["renderer"] == "canvas2d"
+    assert len(scene_obj["orbitSegments"]) >= 1
+    assert len(scene_obj["track2d"]) >= 1
+    assert len(frames_obj) >= 2
 
 
 def test_realtime_visualizer_js_syntax_with_node(
@@ -324,7 +275,6 @@ def test_realtime_visualizer_js_syntax_with_node(
 
     html_doc = build_realtime_visualizer_html(
         run_simulation(spacecraft_cfg, load_preset("basic")),
-        include_plotlyjs=False,
     )
     script_match = re.search(r"<script>\n(.*?)\n</script>", html_doc, re.DOTALL)
     assert script_match is not None

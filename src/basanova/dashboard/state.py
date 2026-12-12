@@ -2,21 +2,18 @@
 
 from __future__ import annotations
 
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
-from plotly.offline import get_plotlyjs
 
 from ..capacity import CapacitySweepConfig, CapacitySweepResult, run_pass_capacity_sweep
 from ..dashboard_helpers import (
     ScenarioUpdate,
     apply_bus_overrides,
     build_updated_scenario,
-    component_energy_breakdown_df,
     components_to_dataframe,
     config_cache_key,
     dataframe_to_component_overrides,
@@ -30,9 +27,13 @@ from ..plotly_charts import (
     build_comparison_figure,
     build_telemetry_figure,
 )
-from ..simulation import SimulationResult, run_simulation
+from ..results import SimulationResult
+from ..simulation import run_simulation
 from ..verification import HandCalcBenchmark, verify_constant_load_single_orbit
 from ..visualizer import build_realtime_visualizer_html
+
+if TYPE_CHECKING:
+    import plotly.graph_objects as go
 
 PRESET_ORDER = ["easy", "on_the_edge", "too_much", "basic"]
 MAX_PINNED_RUNS = 12
@@ -47,47 +48,35 @@ ORBIT_TYPE_PRESETS: dict[str, tuple[float, float]] = {
 
 @dataclass(frozen=True)
 class OrbitSidebarSettings:
-    """Orbit parameters selected in the dashboard sidebar."""
+    """Orbit parameters selected in the dashboard."""
 
     altitude_km: float
     inclination_deg: float
     raan_deg: float
     num_orbits: float
-    start_at: str
-    time_step_sec: float
 
     def to_orbit_spec(
         self,
         *,
-        start_at: str | None = None,
+        start_at: str = "dawn",
         initial_true_anomaly_deg: float = 0.0,
-        time_step_sec: float | None = None,
+        time_step_sec: float = 5.0,
     ) -> OrbitSpec:
-        """Convert sidebar orbit settings into an immutable OrbitSpec."""
+        """Convert dashboard orbit settings into an immutable OrbitSpec."""
         return OrbitSpec(
             altitude_km=self.altitude_km,
             inclination_deg=self.inclination_deg,
             raan_deg=self.raan_deg,
             num_orbits=self.num_orbits,
-            start_at=start_at if start_at is not None else self.start_at,
+            start_at=start_at,
             initial_true_anomaly_deg=initial_true_anomaly_deg,
-            time_step_sec=time_step_sec if time_step_sec is not None else self.time_step_sec,
+            time_step_sec=time_step_sec,
         )
 
 
 @dataclass(frozen=True)
-class SimModeSettings:
-    """Solar, thermal, slew, and fault-handling modes selected in the sidebar."""
-
-    solar_mode: str
-    auto_heaters: bool
-    halt_on_breach: bool
-    auto_slew: bool
-
-
-@dataclass(frozen=True)
 class BusSizingSettings:
-    """Solar array and battery sizing parameters selected in the sidebar."""
+    """Solar array and battery sizing parameters selected in the dashboard."""
 
     max_solar_w: float
     battery_wh: float
@@ -97,11 +86,10 @@ class BusSizingSettings:
 
 @dataclass(frozen=True)
 class SidebarConfig:
-    """Grouped sidebar selections for the active simulation."""
+    """Grouped dashboard selections for the active simulation."""
 
     selected_preset: str
     orbit: OrbitSidebarSettings
-    modes: SimModeSettings
     bus: BusSizingSettings
 
 
@@ -112,21 +100,6 @@ class OrbitSummaryInfo:
     period_min: float
     sun_min: float
     ecl_min: float
-
-
-@st.cache_resource(show_spinner=False)
-def ensure_static_plotlyjs() -> str | None:
-    """Materialize plotly.min.js once under static/ so live iframes reuse a browser-cached bundle."""
-    repo_root = Path(__file__).resolve().parents[3]
-    base_dir = repo_root if (repo_root / "app.py").exists() else Path.cwd()
-    target = base_dir / "static" / "plotly.min.js"
-    try:
-        if not target.exists() or target.stat().st_size == 0:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(get_plotlyjs(), encoding="utf-8")
-    except OSError:
-        return None
-    return "/app/static/plotly.min.js"
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
@@ -184,20 +157,9 @@ def cached_pass_capacity_sweep(
 def cached_realtime_viz_html(
     _result: SimulationResult,
     sim_key: str,  # pylint: disable=unused-argument
-    *,
-    plotly_script_src: str | None = None,
 ) -> str:
-    """Build and cache real-time visualizer HTML keyed by serialized config ``sim_key``."""
-    return build_realtime_visualizer_html(
-        _result,
-        include_plotlyjs=plotly_script_src is None,
-        plotly_script_src=plotly_script_src,
-    )
-
-
-def build_standalone_viz_html_bytes(result: SimulationResult) -> bytes:
-    """Build a self-contained offline 3D visualizer HTML payload with embedded Plotly.js."""
-    return build_realtime_visualizer_html(result, include_plotlyjs=True).encode("utf-8")
+    """Build and cache real-time Canvas visualizer HTML keyed by serialized config ``sim_key``."""
+    return build_realtime_visualizer_html(_result)
 
 
 @st.cache_data(show_spinner=False, max_entries=32)
@@ -206,17 +168,8 @@ def cached_telemetry_figure(
     sim_key: str,  # pylint: disable=unused-argument
     x_mode: str,
 ) -> go.Figure:
-    """Build and cache the 4-panel telemetry Plotly figure keyed by simulation config and X-axis mode."""
+    """Build and cache the 3-panel telemetry Plotly figure keyed by simulation config and X-axis mode."""
     return build_telemetry_figure(_result, x_mode=x_mode)
-
-
-@st.cache_data(show_spinner=False, max_entries=32)
-def cached_component_breakdown(
-    _result: SimulationResult,
-    sim_key: str,  # pylint: disable=unused-argument
-) -> pd.DataFrame:
-    """Compute and cache per-component energy breakdown keyed by simulation config."""
-    return component_energy_breakdown_df(_result)
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
@@ -239,18 +192,6 @@ def cached_capacity_sweep_figure(
     return build_capacity_sweep_figure(_sweep, min_soc_limit_pct=min_soc_limit_pct)
 
 
-def generate_vizard_binary_bytes(
-    spacecraft_cfg: SpacecraftConfig,
-    scenario_cfg: ScenarioConfig,
-    preset_name: str,
-) -> bytes:
-    """Run a simulation into a temporary Basilisk Vizard binary and return its bytes."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        bin_path = Path(tmpdir) / f"{preset_name}_vizard.bin"
-        run_simulation(spacecraft_cfg, scenario_cfg, vizard_save_path=bin_path)
-        return bin_path.read_bytes()
-
-
 @st.cache_data(show_spinner=False, ttl="5m", max_entries=1)
 def discover_presets() -> dict[str, Path]:
     """Return ordered starter scenario YAML paths from the resolved scenarios directory."""
@@ -263,89 +204,258 @@ def discover_presets() -> dict[str, Path]:
     return ordered
 
 
-def _detect_orbit_type(inclination_deg: float, raan_deg: float) -> str:
+def detect_orbit_type(inclination_deg: float, raan_deg: float) -> str:
+    """Return matching orbit plane preset key for ``(inclination_deg, raan_deg)`` or ``'custom'``."""
     for preset_key, (preset_inc, preset_raan) in ORBIT_TYPE_PRESETS.items():
         if abs(inclination_deg - preset_inc) < 1e-3 and abs(raan_deg - preset_raan) < 1e-3:
             return preset_key
     return "custom"
 
 
+_detect_orbit_type = detect_orbit_type
+
+
+class StateKeys:  # pylint: disable=too-few-public-methods
+    """Canonical Streamlit session-state and widget keys for the dashboard."""
+
+    ACTIVE_PRESET = "active_preset"
+    PRESET_SELECTOR = "preset_selector"
+    BASE_SCENARIO = "base_scenario"
+    ALTITUDE_KM = "altitude_km"
+    INCLINATION_DEG = "inclination_deg"
+    RAAN_DEG = "raan_deg"
+    LAST_ORBIT_ANGLES = "last_orbit_angles"
+    ORBIT_TYPE = "orbit_type"
+    NUM_ORBITS = "num_orbits"
+    INITIAL_SOC = "initial_soc"
+    MAX_SOLAR_W = "max_solar_w"
+    BATTERY_WH = "battery_wh"
+    MIN_SOC_LIMIT = "min_soc_limit"
+    EVENTS_DF = "events_df"
+    COMP_DF = "comp_df"
+    PINNED_RUNS = "pinned_runs"
+    COMPARE_DISPLAYED_RUNS = "compare_displayed_runs"
+    PIN_LABEL_SOURCE = "pin_label_source"
+    PIN_RUN_LABEL = "pin_run_label"
+    CAPACITY_SWEEP_KEY = "capacity_sweep_key"
+    CAPACITY_SWEEP_RESULT = "capacity_sweep_result"
+    ACTIVE_VISUAL_VIEW = "active_visual_view"
+    ANALYSIS_VERIFY_EXP = "analysis_verify_exp"
+    ANALYSIS_VIEW = "analysis_view"
+    SCHEDULE_EDITOR = "schedule_editor"
+    COMPONENT_EDITOR = "component_editor"
+    RESET_PRESET_BTN = "reset_preset_btn"
+    QUIET_ORBIT_BTN = "quiet_orbit_btn"
+    SAVE_RUN_BTN = "save_run_btn"
+    REVERT_SCHEDULE_BTN = "revert_schedule_btn"
+    CLEAR_PINNED_RUNS_BTN = "clear_pinned_runs_btn"
+    CAP_IMAGING_MIN = "cap_imaging_min"
+    CAP_PROCESSING_MIN = "cap_processing_min"
+    CAP_DOWNLINK_MIN = "cap_downlink_min"
+    CAP_MAX_PASSES = "cap_max_passes"
+    VERIFY_LOAD_W = "verify_load_w"
+    VERIFY_INIT_SOC = "verify_init_soc"
+
+
+class DashboardState:
+    """Typed facade encapsulating all Streamlit session_state reads and mutations."""
+
+    @property
+    def active_preset(self) -> str:
+        """Return currently loaded starter preset key."""
+        return str(st.session_state[StateKeys.ACTIVE_PRESET])
+
+    @property
+    def base_scenario(self) -> ScenarioConfig:
+        """Return the base ScenarioConfig backing editor overrides."""
+        scenario: ScenarioConfig = st.session_state[StateKeys.BASE_SCENARIO]
+        return scenario
+
+    @property
+    def events_df(self) -> pd.DataFrame:
+        """Return editable scheduled-events DataFrame."""
+        df: pd.DataFrame = st.session_state[StateKeys.EVENTS_DF]
+        return df
+
+    @property
+    def comp_df(self) -> pd.DataFrame:
+        """Return editable component-wattage DataFrame."""
+        df: pd.DataFrame = st.session_state[StateKeys.COMP_DF]
+        return df
+
+    @property
+    def pinned_runs(self) -> list[tuple[str, SimulationResult]]:
+        """Return list of saved ``(label, SimulationResult)`` comparison runs."""
+        runs: list[tuple[str, SimulationResult]] = st.session_state[StateKeys.PINNED_RUNS]
+        return runs
+
+    def init_if_needed(self, base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
+        """Initialize required session_state entries on first render."""
+        st.session_state.setdefault(StateKeys.PINNED_RUNS, [])
+        if StateKeys.ACTIVE_PRESET not in st.session_state:
+            first_key = next(iter(presets.keys()))
+            self.load_preset(first_key, presets[first_key], base_spacecraft)
+
+    def load_preset(self, preset_key: str, path: Path, base_spacecraft: SpacecraftConfig) -> None:
+        """Populate session_state from a selected scenario YAML file."""
+        scenario = cached_load_scenario(str(path))
+        inc_deg = float(scenario.orbit.inclination_deg)
+        raan_deg = float(scenario.orbit.raan_deg)
+        st.session_state[StateKeys.ACTIVE_PRESET] = preset_key
+        st.session_state[StateKeys.PRESET_SELECTOR] = preset_key
+        st.session_state[StateKeys.BASE_SCENARIO] = scenario
+        st.session_state[StateKeys.ALTITUDE_KM] = float(scenario.orbit.altitude_km)
+        st.session_state[StateKeys.INCLINATION_DEG] = inc_deg
+        st.session_state[StateKeys.RAAN_DEG] = raan_deg
+        st.session_state[StateKeys.LAST_ORBIT_ANGLES] = (inc_deg, raan_deg)
+        st.session_state[StateKeys.ORBIT_TYPE] = detect_orbit_type(inc_deg, raan_deg)
+        st.session_state[StateKeys.NUM_ORBITS] = float(scenario.orbit.num_orbits)
+        st.session_state[StateKeys.INITIAL_SOC] = (
+            float(scenario.initial_soc_pct)
+            if scenario.initial_soc_pct is not None
+            else float(base_spacecraft.battery.default_initial_soc_pct)
+        )
+        st.session_state[StateKeys.MAX_SOLAR_W] = float(base_spacecraft.solar_array.max_power_w)
+        st.session_state[StateKeys.BATTERY_WH] = float(base_spacecraft.battery.capacity_wh)
+        st.session_state[StateKeys.MIN_SOC_LIMIT] = float(base_spacecraft.battery.min_soc_pct)
+        st.session_state[StateKeys.EVENTS_DF] = events_to_dataframe(scenario.events)
+        st.session_state[StateKeys.COMP_DF] = components_to_dataframe(base_spacecraft)
+
+    def select_preset(
+        self,
+        base_spacecraft: SpacecraftConfig,
+        presets: dict[str, Path],
+        *,
+        use_selector: bool = False,
+    ) -> None:
+        """Reload either the dropdown-selected preset or the currently active preset."""
+        target = str(
+            st.session_state[StateKeys.PRESET_SELECTOR] if use_selector else self.active_preset
+        )
+        if target in presets:
+            self.load_preset(target, presets[target], base_spacecraft)
+
+    def update_schedule(
+        self,
+        events_df: Any,
+        comp_df: Any | None = None,
+        *,
+        rerun: bool = False,
+    ) -> None:
+        """Replace schedule (and optionally component) tables in session_state."""
+        st.session_state[StateKeys.EVENTS_DF] = events_df
+        if comp_df is not None:
+            st.session_state[StateKeys.COMP_DF] = comp_df
+        if rerun:
+            st.rerun()
+
+    def apply_orbit_preset(self) -> None:
+        """Apply inclination and RAAN from the selected orbit plane preset."""
+        choice = st.session_state[StateKeys.ORBIT_TYPE]
+        if choice in ORBIT_TYPE_PRESETS:
+            inc_deg, raan_deg = ORBIT_TYPE_PRESETS[choice]
+            st.session_state[StateKeys.INCLINATION_DEG] = inc_deg
+            st.session_state[StateKeys.RAAN_DEG] = raan_deg
+            st.session_state[StateKeys.LAST_ORBIT_ANGLES] = (float(inc_deg), float(raan_deg))
+
+    def sync_orbit_type_from_angles(self) -> None:
+        """Switch orbit plane preset to matching preset or 'custom' when sliders move."""
+        current_angles = (
+            float(st.session_state[StateKeys.INCLINATION_DEG]),
+            float(st.session_state[StateKeys.RAAN_DEG]),
+        )
+        last_angles = st.session_state.get(StateKeys.LAST_ORBIT_ANGLES)
+        if last_angles is None:
+            st.session_state[StateKeys.LAST_ORBIT_ANGLES] = current_angles
+        elif (
+            abs(current_angles[0] - last_angles[0]) > 1e-6
+            or abs(current_angles[1] - last_angles[1]) > 1e-6
+        ):
+            st.session_state[StateKeys.LAST_ORBIT_ANGLES] = current_angles
+            st.session_state[StateKeys.ORBIT_TYPE] = detect_orbit_type(current_angles[0], current_angles[1])
+
+    def sync_default_pin_label(self, default_label: str) -> None:
+        """Update auto-populated pin run label whenever active simulation settings change."""
+        if st.session_state.get(StateKeys.PIN_LABEL_SOURCE) != default_label:
+            st.session_state[StateKeys.PIN_LABEL_SOURCE] = default_label
+            st.session_state[StateKeys.PIN_RUN_LABEL] = default_label
+
+    def pin_run(self, run_label: str, default_label: str, result: SimulationResult) -> str | None:
+        """Append ``result`` under a unique label unless at MAX_PINNED_RUNS; return final label or None."""
+        if len(self.pinned_runs) >= MAX_PINNED_RUNS:
+            return None
+        existing_names = {label for label, _ in self.pinned_runs}
+        base_label = run_label.strip() or default_label
+        final_label = base_label
+        suffix = 2
+        while final_label in existing_names:
+            final_label = f"{base_label} ({suffix})"
+            suffix += 1
+        self.pinned_runs.append((final_label, result))
+        st.session_state.pop(StateKeys.COMPARE_DISPLAYED_RUNS, None)
+        return final_label
+
+    def clear_pinned_runs(self) -> None:
+        """Clear all pinned comparison runs and displayed filter state."""
+        st.session_state[StateKeys.PINNED_RUNS] = []
+        st.session_state.pop(StateKeys.COMPARE_DISPLAYED_RUNS, None)
+
+    def capacity_sweep_state(
+        self,
+        cache_key: str,
+        result: CapacitySweepResult | None = None,
+    ) -> CapacitySweepResult | None:
+        """Invalidate stale capacity sweeps on key change and optionally store a new result."""
+        if st.session_state.get(StateKeys.CAPACITY_SWEEP_KEY) != cache_key:
+            st.session_state.pop(StateKeys.CAPACITY_SWEEP_RESULT, None)
+        if result is not None:
+            st.session_state[StateKeys.CAPACITY_SWEEP_RESULT] = result
+            st.session_state[StateKeys.CAPACITY_SWEEP_KEY] = cache_key
+        stored: CapacitySweepResult | None = st.session_state.get(StateKeys.CAPACITY_SWEEP_RESULT)
+        return stored
+
+
+DASHBOARD_STATE = DashboardState()
+
+
 def load_preset_into_state(preset_key: str, path: Path, base_spacecraft: SpacecraftConfig) -> None:
     """Populate Streamlit session_state from a selected scenario YAML file."""
-    scenario = cached_load_scenario(str(path))
-    st.session_state.active_preset = preset_key
-    st.session_state.preset_selector = preset_key
-    st.session_state.base_scenario = scenario
-    st.session_state.altitude_km = float(scenario.orbit.altitude_km)
-    st.session_state.inclination_deg = float(scenario.orbit.inclination_deg)
-    st.session_state.raan_deg = float(scenario.orbit.raan_deg)
-    st.session_state.orbit_type = _detect_orbit_type(
-        float(scenario.orbit.inclination_deg),
-        float(scenario.orbit.raan_deg),
-    )
-    st.session_state.num_orbits = float(scenario.orbit.num_orbits)
-    st.session_state.start_at = (
-        scenario.orbit.start_at if scenario.orbit.start_at in {"dawn", "noon"} else "dawn"
-    )
-    st.session_state.time_step_sec = float(scenario.orbit.time_step_sec)
-    st.session_state.solar_mode = scenario.solar_mode
-    st.session_state.auto_heaters = bool(scenario.auto_eclipse_heaters)
-    st.session_state.halt_on_breach = bool(scenario.halt_on_breach)
-    st.session_state.auto_slew = bool(scenario.auto_slew)
-    st.session_state.initial_soc = (
-        float(scenario.initial_soc_pct)
-        if scenario.initial_soc_pct is not None
-        else float(base_spacecraft.battery.default_initial_soc_pct)
-    )
-    st.session_state.max_solar_w = float(base_spacecraft.solar_array.max_power_w)
-    st.session_state.battery_wh = float(base_spacecraft.battery.capacity_wh)
-    st.session_state.min_soc_limit = float(base_spacecraft.battery.min_soc_pct)
-    st.session_state.events_df = events_to_dataframe(scenario.events)
-    st.session_state.comp_df = components_to_dataframe(base_spacecraft)
+    DASHBOARD_STATE.load_preset(preset_key, path, base_spacecraft)
 
 
 def init_session_state(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
     """Initialize required Streamlit session_state entries on first render."""
-    st.session_state.setdefault("pinned_runs", [])  # list[tuple[str, SimulationResult]]
-    st.session_state.setdefault("auto_update_sim", True)
-    if "active_preset" not in st.session_state:
-        first_key = next(iter(presets.keys()))
-        load_preset_into_state(first_key, presets[first_key], base_spacecraft)
-
-
-def _revert_schedule_to_preset(base_scenario: ScenarioConfig) -> None:
-    st.session_state.events_df = events_to_dataframe(base_scenario.events)
+    DASHBOARD_STATE.init_if_needed(base_spacecraft, presets)
 
 
 def build_active_simulation(
     base_spacecraft: SpacecraftConfig,
     cfg: SidebarConfig,
 ) -> tuple[SpacecraftConfig, ScenarioConfig, SimulationResult]:
-    """Assemble active configs from sidebar/editor state and execute the cached simulation."""
-    base_scenario = st.session_state.base_scenario
+    """Assemble active configs from dashboard/editor state and execute the cached simulation."""
+    base_scenario = DASHBOARD_STATE.base_scenario
     try:
         active_spacecraft = apply_bus_overrides(
             base_spacecraft,
             max_solar_power_w=cfg.bus.max_solar_w,
             battery_capacity_wh=cfg.bus.battery_wh,
             min_soc_pct=cfg.bus.min_soc_limit,
-            component_watt_overrides=dataframe_to_component_overrides(st.session_state.comp_df),
+            component_watt_overrides=dataframe_to_component_overrides(DASHBOARD_STATE.comp_df),
         )
         active_events = dataframe_to_events(
-            st.session_state.events_df,
+            DASHBOARD_STATE.events_df,
             base_events=base_scenario.events,
         )
         active_scenario = build_updated_scenario(
             base_scenario,
             ScenarioUpdate(
                 orbit=cfg.orbit.to_orbit_spec(
+                    start_at=base_scenario.orbit.start_at,
                     initial_true_anomaly_deg=base_scenario.orbit.initial_true_anomaly_deg,
+                    time_step_sec=base_scenario.orbit.time_step_sec,
                 ),
                 initial_soc_pct=cfg.bus.initial_soc,
-                solar_mode=cfg.modes.solar_mode,
-                auto_eclipse_heaters=cfg.modes.auto_heaters,
-                halt_on_breach=cfg.modes.halt_on_breach,
-                auto_slew=cfg.modes.auto_slew,
+                auto_eclipse_heaters=base_scenario.auto_eclipse_heaters,
                 events=active_events,
             ),
         )
@@ -355,9 +465,9 @@ def build_active_simulation(
         st.button(
             "Revert schedule to preset",
             icon=":material/undo:",
-            key="revert_schedule_btn",
-            on_click=_revert_schedule_to_preset,
-            args=(base_scenario,),
+            key=StateKeys.REVERT_SCHEDULE_BTN,
+            on_click=DASHBOARD_STATE.update_schedule,
+            args=(events_to_dataframe(base_scenario.events),),
         )
         st.stop()
 

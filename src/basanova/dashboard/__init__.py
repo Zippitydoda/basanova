@@ -5,39 +5,42 @@ from __future__ import annotations
 import numpy as np
 import streamlit as st
 
-from ..models import ScenarioConfig
+from ..models import ScenarioConfig, SpacecraftConfig
 from ..paths import default_spacecraft_path
-from ..simulation import SimulationResult
-from .sidebar import render_sidebar
+from ..results import SimulationResult
+from .sections_setup import (
+    render_orbit_geometry_section,
+    render_orbit_metrics_into,
+    render_solar_battery_section,
+)
+from .sidebar import render_sidebar, render_sidebar_footer
 from .state import (
-    MAX_PINNED_RUNS,
     OrbitSummaryInfo,
     SidebarConfig,
+    StateKeys,
     build_active_simulation,
     cached_load_spacecraft,
     discover_presets,
     init_session_state,
 )
 from .tabs_analysis import render_capacity_tab, render_verify_tab
-from .tabs_mission import render_compare_tab, render_editor_tab
+from .tabs_mission import render_compare_tab, render_schedule_section
 from .tabs_visuals import render_telemetry_tab, render_viz_tab
 
 __all__ = [
-    "TAB_CAPACITY",
-    "TAB_COMPARE",
-    "TAB_EDITOR",
-    "TAB_TELEMETRY",
-    "TAB_VERIFY",
-    "TAB_VIZ",
+    "ANALYSIS_CAPACITY",
+    "ANALYSIS_COMPARE",
+    "ANALYSIS_VERIFY",
+    "VISUAL_TELEMETRY",
+    "VISUAL_VIZ",
     "run_dashboard",
 ]
 
-TAB_VIZ = ":material/public: 3D orbit visualizer"
-TAB_TELEMETRY = ":material/show_chart: Telemetry & power"
-TAB_EDITOR = ":material/edit_calendar: Schedule & components"
-TAB_COMPARE = ":material/compare: Compare runs"
-TAB_CAPACITY = ":material/speed: Capacity sweep"
-TAB_VERIFY = ":material/verified: Hand-calc verification"
+VISUAL_VIZ = ":material/public: 3D orbit visualizer"
+VISUAL_TELEMETRY = ":material/show_chart: Telemetry & power"
+ANALYSIS_COMPARE = ":material/compare: Compare runs"
+ANALYSIS_CAPACITY = ":material/speed: Capacity sweep"
+ANALYSIS_VERIFY = ":material/verified: Hand-calc verification"
 
 
 def _signed_delta(value: float, fmt: str) -> int | str:
@@ -202,56 +205,33 @@ def _render_kpis(
         )
 
 
-def _render_pin_bar(result: SimulationResult, cfg: SidebarConfig) -> None:
-    default_pin_label = (
-        f"{cfg.selected_preset.replace('_', ' ').title()} | "
-        f"{cfg.orbit.altitude_km:.0f}km i={cfg.orbit.inclination_deg:.0f}° | "
-        f"{cfg.bus.max_solar_w:.0f}W/{cfg.bus.battery_wh:.0f}Wh | {cfg.modes.solar_mode}"
+def _render_analysis_drawer(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig) -> None:
+    analysis_exp = st.expander(
+        "Analysis & verification",
+        icon=":material/analytics:",
+        expanded=False,
+        on_change="rerun",
+        key=StateKeys.ANALYSIS_VERIFY_EXP,
     )
-    if st.session_state.get("pin_label_source") != default_pin_label:
-        st.session_state.pin_label_source = default_pin_label
-        st.session_state.pin_run_label = default_pin_label
-
-    with st.container(border=True):
-        with st.container(horizontal=True, vertical_alignment="center"):
-            run_label = st.text_input(
-                "Run label for comparison",
-                key="pin_run_label",
-                label_visibility="collapsed",
-                placeholder="Name this run to compare...",
+    if analysis_exp.open:
+        with analysis_exp:
+            analysis_view = str(
+                st.segmented_control(
+                    "Analysis tool",
+                    options=[ANALYSIS_COMPARE, ANALYSIS_CAPACITY, ANALYSIS_VERIFY],
+                    default=ANALYSIS_COMPARE,
+                    required=True,
+                    label_visibility="collapsed",
+                    key=StateKeys.ANALYSIS_VIEW,
+                )
+                or ANALYSIS_COMPARE
             )
-            save_clicked = st.button(
-                "Save run to comparison",
-                icon=":material/bookmark_add:",
-                type="primary",
-                key="save_run_btn",
-            )
-            pinned_badge = st.empty()
-
-    if save_clicked:
-        if len(st.session_state.pinned_runs) >= MAX_PINNED_RUNS:
-            st.warning(
-                f"Comparison list reached the {MAX_PINNED_RUNS}-run limit. "
-                "Clear or remove runs before saving more.",
-                title="Comparison limit reached",
-                icon=":material/warning:",
-            )
-        else:
-            existing_names = {label for label, _ in st.session_state.pinned_runs}
-            final_label = run_label.strip() or default_pin_label
-            suffix = 2
-            while final_label in existing_names:
-                final_label = f"{run_label.strip() or default_pin_label} ({suffix})"
-                suffix += 1
-            st.session_state.pinned_runs.append((final_label, result))
-            st.session_state.pop("compare_displayed_runs", None)
-            st.toast(f"Saved '{final_label}' to Compare runs tab.", icon=":material/bookmark_added:")
-
-    pinned_badge.badge(
-        f"Pinned: {len(st.session_state.pinned_runs)}/{MAX_PINNED_RUNS}",
-        icon=":material/bookmarks:",
-        color="gray",
-    )
+            if analysis_view == ANALYSIS_COMPARE:
+                render_compare_tab()
+            elif analysis_view == ANALYSIS_CAPACITY:
+                render_capacity_tab(active_spacecraft, cfg)
+            else:
+                render_verify_tab(active_spacecraft, cfg.orbit.altitude_km)
 
 
 def run_dashboard() -> None:
@@ -266,13 +246,19 @@ def run_dashboard() -> None:
     presets = discover_presets()
     init_session_state(base_spacecraft, presets)
 
-    cfg = render_sidebar(base_spacecraft, presets)
+    selected_preset = render_sidebar(base_spacecraft, presets)
 
     st.title(
         "B.A.S.A. Nova — Mission Studio",
         icon=":material/satellite_alt:",
         anchor=False,
     )
+
+    bus_cfg = render_solar_battery_section()
+    orbit_cfg, orbit_metrics_slot = render_orbit_geometry_section()
+    render_schedule_section(base_spacecraft)
+    cfg = SidebarConfig(selected_preset=selected_preset, orbit=orbit_cfg, bus=bus_cfg)
+
     with st.skeleton(height=360):
         active_spacecraft, active_scenario, result = build_active_simulation(base_spacecraft, cfg)
         period_min = result.orbital_period_sec / 60.0
@@ -283,44 +269,23 @@ def run_dashboard() -> None:
         )
         _render_kpis(result, active_scenario, cfg, orbit_info)
 
-    with st.sidebar:
-        with st.container(border=True):
-            st.caption(
-                f":material/wb_sunny: Sunlight **{orbit_info.sun_min:.1f} min/orb** "
-                f"({result.summary.sunlight_fraction * 100:.1f}%)  \n"
-                f":material/dark_mode: Eclipse **{orbit_info.ecl_min:.1f} min/orb** · "
-                f"Period **{orbit_info.period_min:.1f} min**"
-            )
+    render_orbit_metrics_into(orbit_metrics_slot, cfg.orbit.altitude_km, orbit_info)
+    render_sidebar_footer(result, cfg, orbit_info)
 
-    _render_pin_bar(result, cfg)
-
-    tabs = st.tabs(
-        [
-            TAB_VIZ,
-            TAB_TELEMETRY,
-            TAB_EDITOR,
-            TAB_COMPARE,
-            TAB_CAPACITY,
-            TAB_VERIFY,
-        ],
-        key="active_tab",
-        on_change="rerun",
+    visual_view = str(
+        st.segmented_control(
+            "Visual workspace",
+            options=[VISUAL_VIZ, VISUAL_TELEMETRY],
+            default=VISUAL_VIZ,
+            required=True,
+            label_visibility="collapsed",
+            key=StateKeys.ACTIVE_VISUAL_VIEW,
+        )
+        or VISUAL_VIZ
     )
-    if tabs[0].open:
-        with tabs[0]:
-            render_viz_tab(result, active_spacecraft, active_scenario, cfg)
-    if tabs[1].open:
-        with tabs[1]:
-            render_telemetry_tab(result, cfg)
-    if tabs[2].open:
-        with tabs[2]:
-            render_editor_tab(active_spacecraft, active_scenario, cfg, orbit_info)
-    if tabs[3].open:
-        with tabs[3]:
-            render_compare_tab(base_spacecraft, active_spacecraft, active_scenario, presets)
-    if tabs[4].open:
-        with tabs[4]:
-            render_capacity_tab(active_spacecraft, cfg)
-    if tabs[5].open:
-        with tabs[5]:
-            render_verify_tab(active_spacecraft, cfg.orbit.altitude_km)
+    if visual_view == VISUAL_VIZ:
+        render_viz_tab(result, active_spacecraft, active_scenario, cfg)
+    else:
+        render_telemetry_tab(result)
+
+    _render_analysis_drawer(active_spacecraft, cfg)

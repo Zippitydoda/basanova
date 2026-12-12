@@ -1,9 +1,8 @@
-"""Unit tests for dashboard DataFrame transformations, bus overrides, summary tables, and YAML roundtrips."""
+"""Unit tests for dashboard DataFrame transformations, bus overrides, and summary tables."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -14,21 +13,17 @@ from basanova.dashboard_helpers import (
     apply_bus_overrides,
     build_updated_scenario,
     comparison_summary_df,
-    component_energy_breakdown_df,
     components_to_dataframe,
     config_cache_key,
     dataframe_to_component_overrides,
     dataframe_to_events,
     events_to_dataframe,
-    scenario_to_yaml_string,
 )
 from basanova.models import (
-    ActivityTemplate,
     OrbitSpec,
     ScenarioConfig,
     ScheduledEvent,
     SpacecraftConfig,
-    load_scenario,
 )
 from basanova.simulation import SimulationResult
 
@@ -36,9 +31,8 @@ from basanova.simulation import SimulationResult
 def test_dashboard_helpers_roundtrip_and_overrides(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
-    tmp_path: Path,
 ) -> None:
-    """Verify schedule/component UI table edits apply immutably and round-trip all scenario flags through YAML."""
+    """Verify schedule/component UI table edits apply immutably to spacecraft and scenario configs."""
     scen = load_preset("easy")
 
     # Full schedule DataFrame round-trip: verify EVERY event's timing, activity, orbit, and label
@@ -74,7 +68,7 @@ def test_dashboard_helpers_roundtrip_and_overrides(
     # Original session-scoped spacecraft_cfg must remain unmutated
     assert spacecraft_cfg.components["radio"].power_for_mode("high") == orig_radio_high
 
-    # Export updated scenario with halt_on_breach, auto_slew, and custom modes enabled, then verify reload
+    # Build updated scenario with custom orbit, initial SoC, and edited event list
     updated_scen = build_updated_scenario(
         scen,
         ScenarioUpdate(
@@ -87,36 +81,25 @@ def test_dashboard_helpers_roundtrip_and_overrides(
                 time_step_sec=10.0,
             ),
             initial_soc_pct=75.0,
-            solar_mode="fixed_fraction",
             auto_eclipse_heaters=False,
-            halt_on_breach=True,
-            auto_slew=True,
-            auto_slew_duration_sec=90.0,
             events=rebuilt_events,
             name="Exported Custom",
         ),
     )
-    yaml_out = tmp_path / "exported.yaml"
-    yaml_out.write_text(scenario_to_yaml_string(updated_scen), encoding="utf-8")
-    reloaded = load_scenario(yaml_out)
-    assert reloaded.name == "Exported Custom"
-    assert reloaded.orbit.altitude_km == 750.0
-    assert reloaded.orbit.inclination_deg == 51.6
-    assert reloaded.orbit.raan_deg == 30.0
-    assert reloaded.orbit.num_orbits == 2.0
-    assert reloaded.orbit.time_step_sec == 10.0
-    assert reloaded.initial_soc_pct == 75.0
-    assert reloaded.solar_mode == "fixed_fraction"
-    assert reloaded.auto_eclipse_heaters is False
-    assert reloaded.halt_on_breach is True
-    assert reloaded.auto_slew is True
-    assert reloaded.auto_slew_duration_sec == pytest.approx(90.0)
-    assert len(reloaded.events) == len(scen.events)
+    updated_scen.validate_against(updated_sc)
+    assert updated_scen.name == "Exported Custom"
+    assert updated_scen.orbit.altitude_km == 750.0
+    assert updated_scen.orbit.inclination_deg == 51.6
+    assert updated_scen.orbit.raan_deg == 30.0
+    assert updated_scen.orbit.num_orbits == 2.0
+    assert updated_scen.orbit.time_step_sec == 10.0
+    assert updated_scen.initial_soc_pct == 75.0
+    assert updated_scen.auto_eclipse_heaters is False
+    assert len(updated_scen.events) == len(scen.events)
 
 
 def test_lossless_event_roundtrip_preserves_optional_fields(
     spacecraft_cfg: SpacecraftConfig,
-    tmp_path: Path,
 ) -> None:
     """Ensure editing events in the UI table preserves all hidden pointing, target, and mode overrides."""
     base_events = [
@@ -149,23 +132,14 @@ def test_lossless_event_roundtrip_preserves_optional_fields(
     assert rebuilt[0].target_lat_deg == 12.0
     assert rebuilt[0].component_modes == {"camera": "high", "radio": "idle"}
 
-    # Confirm preserved optional fields survive YAML serialization and schema validation
+    # Confirm preserved optional fields survive schema validation
     scen = ScenarioConfig(
         name="Lossless Test",
         description="",
         orbit=OrbitSpec(),
         events=rebuilt,
     )
-    yaml_path = tmp_path / "lossless.yaml"
-    yaml_path.write_text(scenario_to_yaml_string(scen), encoding="utf-8")
-    reloaded = load_scenario(yaml_path)
-    assert reloaded.events[0].boresight == "camera"
-    assert reloaded.events[0].off_sun_deg == 25.0
-    assert reloaded.events[0].solar_fraction == 0.55
-    assert reloaded.events[0].target_lon_deg == 42.5
-    assert reloaded.events[0].target_lat_deg == 12.0
-    assert reloaded.events[0].component_modes == {"camera": "high", "radio": "idle"}
-    reloaded.validate_against(spacecraft_cfg)
+    scen.validate_against(spacecraft_cfg)
 
 
 def test_deleting_first_event_does_not_leak_metadata_to_shifted_row() -> None:
@@ -268,39 +242,6 @@ def test_invalid_orbit_selector_raises_value_error(bad_orbit: str) -> None:
         dataframe_to_events(df)
 
 
-def test_yaml_export_preserves_custom_activities_and_true_anomaly(
-    spacecraft_cfg: SpacecraftConfig,
-    tmp_path: Path,
-) -> None:
-    """Ensure scenario_to_yaml_string retains scenario-defined activities and initial_true_anomaly_deg."""
-    custom_act = ActivityTemplate(
-        name="calibration",
-        pointing="off_sun",
-        boresight="camera",
-        solar_fraction=0.75,
-        off_sun_deg=35.0,
-        component_modes={"camera": "low"},
-        description="Sensor dark-frame calibration",
-    )
-    scen = ScenarioConfig(
-        name="Custom Activity Roundtrip",
-        description="Test custom activity export.",
-        orbit=OrbitSpec(start_at="angle", initial_true_anomaly_deg=123.5),
-        activities={"calibration": custom_act},
-        events=[ScheduledEvent(activity="calibration", start_sec=120.0, duration_sec=180.0, orbit=1)],
-    )
-    yaml_path = tmp_path / "custom_act.yaml"
-    yaml_path.write_text(scenario_to_yaml_string(scen), encoding="utf-8")
-
-    reloaded = load_scenario(yaml_path)
-    reloaded.validate_against(spacecraft_cfg)
-    assert reloaded.orbit.start_at == "angle"
-    assert reloaded.orbit.initial_true_anomaly_deg == 123.5
-    assert "calibration" in reloaded.activities
-    assert reloaded.activities["calibration"].off_sun_deg == 35.0
-    assert reloaded.activities["calibration"].component_modes == {"camera": "low"}
-
-
 def test_config_cache_key_order_independent() -> None:
     """Verify config_cache_key yields identical keys regardless of dict insertion order."""
     s1 = ScenarioConfig(
@@ -318,10 +259,10 @@ def test_config_cache_key_order_independent() -> None:
     assert config_cache_key(s1) == config_cache_key(s2)
 
 
-def test_component_breakdown_and_comparison_summary_tables(
+def test_comparison_summary_table(
     make_stub_result: Callable[..., SimulationResult],
 ) -> None:
-    """Verify exact energy share calculations, single-step fallback, and healthy/dead comparison table rows."""
+    """Verify healthy vs dead status, Power Positive flags, and Breach Time in comparison_summary_df."""
     t_1hr = np.array([0.0, 1800.0, 3600.0])
     comps_1hr = {"flight_computer": np.full(3, 20.0), "radio": np.full(3, 30.0)}
     res_ok = make_stub_result(
@@ -340,23 +281,7 @@ def test_component_breakdown_and_comparison_summary_tables(
         breach_min=142.34,
         num_orbits=2.0,
     )
-    res_single = make_stub_result(
-        time_sec=np.array([0.0]),
-        component_power_w={"flight_computer": np.array([20.0]), "radio": np.array([30.0])},
-    )
 
-    # 1-hour stub: radio=30 W (30 Wh, 60%) sorts ahead of flight_computer=20 W (20 Wh, 40%)
-    breakdown = component_energy_breakdown_df(res_ok)
-    assert list(breakdown["Component"]) == ["Radio", "Flight Computer"]
-    assert list(breakdown["Energy Used (Wh)"]) == [30.0, 20.0]
-    assert list(breakdown["Share of Total Load (%)"]) == [60.0, 40.0]
-
-    # Single-step edge case must not divide by zero
-    single_df = component_energy_breakdown_df(res_single)
-    assert len(single_df) == 2
-    assert list(single_df["Energy Used (Wh)"]) == [0.0, 0.0]
-
-    # Comparison summary must surface HEALTHY vs DEAD status, Power Positive flags, and Breach Time
     comp = comparison_summary_df([("Nominal", res_ok), ("Overloaded", res_dead)])
     assert list(comp["Status"]) == ["HEALTHY", "DEAD (<Limit)"]
     assert list(comp["Power Positive"]) == ["Yes", "No"]

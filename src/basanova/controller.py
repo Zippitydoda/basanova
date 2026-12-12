@@ -11,7 +11,8 @@ from Basilisk.architecture import messaging, sysModel
 from Basilisk.simulation import simplePowerSink
 from Basilisk.utilities import macros
 
-from .kinematics import dcm_to_mrp, normalize, off_sun_dcm_BN, slerp_dcm_to_mrp
+from .constants import ECLIPSE_SHADOW_THRESHOLD
+from .kinematics import dcm_to_mrp, normalize, slerp_dcm_to_mrp
 from .models import ActivityTemplate, ScenarioConfig, SpacecraftConfig
 from .schedule import (
     PointingRequest,
@@ -27,7 +28,6 @@ class ControllerConfig:
 
     spacecraft_cfg: SpacecraftConfig
     scenario_cfg: ScenarioConfig
-    solar_mode: str
     resolved_events: list[ResolvedEvent]
     sun_hat_N: np.ndarray
     initial_r_BN_N: np.ndarray
@@ -40,7 +40,6 @@ class ControllerMessages:
     sc_state_msg: Any
     eclipse_msg: Any
     component_sinks: dict[str, simplePowerSink.SimplePowerSink]
-    battery_msg: Any = None
 
 
 @dataclass
@@ -69,7 +68,6 @@ class ControllerLogs:
 @dataclass
 class _RuntimeState:
     in_reset: bool = False
-    dead: bool = False
     event_cursor: int = 0
     last_t_sec: float = -1.0
 
@@ -107,7 +105,6 @@ class MissionActivityController(sysModel.SysModel):
         self._cfg = config
         self._msgs = self._bind_messages(messages)
         self.att_state_out_msg = messaging.SCStatesMsg()
-        self.viz_state_out_msg = messaging.SCStatesMsg()
         self.logs = ControllerLogs()
 
         activities = {**config.spacecraft_cfg.activities, **config.scenario_cfg.activities}
@@ -135,13 +132,9 @@ class MissionActivityController(sysModel.SysModel):
         sc_reader.subscribeTo(messages.sc_state_msg)
         ecl_reader = messaging.EclipseMsgReader()
         ecl_reader.subscribeTo(messages.eclipse_msg)
-        bat_reader = (
-            messages.battery_msg.addSubscriber() if messages.battery_msg is not None else None
-        )
         return {
             "sc_reader": sc_reader,
             "ecl_reader": ecl_reader,
-            "bat_reader": bat_reader,
             "component_sinks": messages.component_sinks,
         }
 
@@ -174,35 +167,11 @@ class MissionActivityController(sysModel.SysModel):
                 return cand
         return None
 
-    def _check_breach_latch(self) -> None:
-        state = self._runtime.state
-        bat_reader = self._msgs["bat_reader"]
-        if (
-            not state.in_reset
-            and not state.dead
-            and self._cfg.scenario_cfg.halt_on_breach
-            and bat_reader is not None
-            and bat_reader.isWritten()
-        ):
-            bat_in = bat_reader()
-            if bat_in.storageCapacity > 0.0:
-                soc_pct = 100.0 * (bat_in.storageLevel / bat_in.storageCapacity)
-                if soc_pct < self._cfg.spacecraft_cfg.battery.min_soc_pct - 1e-6:
-                    state.dead = True
-
+    @staticmethod
     def _compute_slew_dcm(
-        self,
         event: ResolvedEvent,
         t_sec: float,
-        panel_B: np.ndarray,
     ) -> tuple[list[float], np.ndarray]:
-        if self._cfg.solar_mode == "zero_off_sun":
-            dcm_BN = off_sun_dcm_BN(panel_B, self._cfg.sun_hat_N, 0.5 * math.pi)
-            return dcm_to_mrp(dcm_BN), dcm_BN
-        if self._cfg.solar_mode == "fixed_fraction":
-            fraction = max(0.0, min(1.0, event.solar_fraction))
-            dcm_BN = off_sun_dcm_BN(panel_B, self._cfg.sun_hat_N, math.acos(fraction))
-            return dcm_to_mrp(dcm_BN), dcm_BN
         u_frac = (t_sec - event.start_sec) / max(1e-6, event.end_sec - event.start_sec)
         if event.slew_dcm_from is None or event.slew_dcm_to is None:
             raise RuntimeError(f"Slew event '{event.label}' is missing resolved boundary DCMs.")
@@ -212,15 +181,8 @@ class MissionActivityController(sysModel.SysModel):
         self,
         t_sec: float,
         r_BN_N: np.ndarray,
-        panel_B: np.ndarray,
     ) -> _StepCommand:
-        state = self._runtime.state
         defaults = self._runtime.defaults
-        if state.dead:
-            boresight_B = resolve_boresight_B(self._cfg.spacecraft_cfg, defaults.activity.boresight)
-            dcm_BN = off_sun_dcm_BN(panel_B, self._cfg.sun_hat_N, 0.5 * math.pi)
-            return _StepCommand(None, "dead (low battery)", {}, set(), boresight_B, dcm_BN, dcm_to_mrp(dcm_BN))
-
         active_event = self._find_active_event(t_sec)
         if active_event is None:
             boresight_B = resolve_boresight_B(self._cfg.spacecraft_cfg, defaults.activity.boresight)
@@ -232,7 +194,7 @@ class MissionActivityController(sysModel.SysModel):
                 r_BN_N=r_BN_N,
                 sun_hat_N=self._cfg.sun_hat_N,
             )
-            dcm_BN = compute_pointing_dcm(self._cfg.spacecraft_cfg, self._cfg.solar_mode, pointing_request)
+            dcm_BN = compute_pointing_dcm(self._cfg.spacecraft_cfg, pointing_request)
             return _StepCommand(
                 None,
                 defaults.activity.name,
@@ -249,7 +211,7 @@ class MissionActivityController(sysModel.SysModel):
             and active_event.slew_dcm_from is not None
             and active_event.slew_dcm_to is not None
         ):
-            mrp, dcm_BN = self._compute_slew_dcm(active_event, t_sec, panel_B)
+            mrp, dcm_BN = self._compute_slew_dcm(active_event, t_sec)
         else:
             pointing_request = PointingRequest(
                 pointing=active_event.pointing,
@@ -260,7 +222,7 @@ class MissionActivityController(sysModel.SysModel):
                 sun_hat_N=self._cfg.sun_hat_N,
                 target_pos_N=active_event.target_pos_N,
             )
-            dcm_BN = compute_pointing_dcm(self._cfg.spacecraft_cfg, self._cfg.solar_mode, pointing_request)
+            dcm_BN = compute_pointing_dcm(self._cfg.spacecraft_cfg, pointing_request)
             mrp = dcm_to_mrp(dcm_BN)
         return _StepCommand(
             active_event,
@@ -272,38 +234,26 @@ class MissionActivityController(sysModel.SysModel):
             mrp,
         )
 
-    def _write_state_messages(self, sc_in: Any, mrp: list[float], sim_nanos: int) -> None:
+    def _write_attitude_message(self, sc_in: Any, mrp: list[float], sim_nanos: int) -> None:
         att_payload = messaging.SCStatesMsgPayload()
+        # Zero r_BN_N so SimpleSolarPanel sits at the Sun message's exact 1 AU distance when normalized
         att_payload.r_BN_N = [0.0, 0.0, 0.0] if self._cfg.scenario_cfg.normalize_solar_distance else sc_in.r_BN_N
         att_payload.v_BN_N = sc_in.v_BN_N
         att_payload.sigma_BN = mrp
         self.att_state_out_msg.write(att_payload, sim_nanos)
 
-        viz_payload = messaging.SCStatesMsgPayload()
-        viz_payload.r_BN_N = sc_in.r_BN_N
-        viz_payload.v_BN_N = sc_in.v_BN_N
-        viz_payload.r_CN_N = sc_in.r_CN_N
-        viz_payload.v_CN_N = sc_in.v_CN_N
-        viz_payload.sigma_BN = mrp
-        self.viz_state_out_msg.write(viz_payload, sim_nanos)
-
     def _command_component_sinks(self, cmd: _StepCommand, in_eclipse: bool) -> None:
         sinks = self._msgs["component_sinks"]
-        is_dead = self._runtime.state.dead
         for comp_name, comp_spec in self._cfg.spacecraft_cfg.components.items():
-            if is_dead:
-                watts = 0.0
-            else:
-                mode_name = cmd.modes[comp_name]
-                if (
-                    self._cfg.scenario_cfg.auto_eclipse_heaters
-                    and in_eclipse
-                    and comp_spec.eclipse_mode is not None
-                    and comp_name not in cmd.explicit_set
-                ):
-                    mode_name = comp_spec.eclipse_mode
-                watts = comp_spec.power_for_mode(mode_name)
-            sinks[comp_name].nodePowerOut = -watts
+            mode_name = cmd.modes[comp_name]
+            if (
+                self._cfg.scenario_cfg.auto_eclipse_heaters
+                and in_eclipse
+                and comp_spec.eclipse_mode is not None
+                and comp_name not in cmd.explicit_set
+            ):
+                mode_name = comp_spec.eclipse_mode
+            sinks[comp_name].nodePowerOut = -comp_spec.power_for_mode(mode_name)
 
     def _record_step(self, cmd: _StepCommand, panel_B: np.ndarray) -> None:
         panel_N = normalize(cmd.dcm_BN.T @ panel_B)
@@ -324,18 +274,17 @@ class MissionActivityController(sysModel.SysModel):
         self.logs.cosine_factor_log.append(max(0.0, cos_clamped))
 
     def UpdateState(self, CurrentSimNanos: int) -> None:  # pylint: disable=invalid-name
-        """Update spacecraft pointing MRP, component power sinks, and Vizard state at one sim step."""
+        """Update spacecraft pointing MRP and component power sinks at one simulation step."""
         sc_in = self._msgs["sc_reader"]()
         ecl_in = self._msgs["ecl_reader"]()
         r_BN_N = np.asarray(sc_in.r_BN_N, dtype=float)
         if np.linalg.norm(r_BN_N) < 1.0:
             r_BN_N = np.asarray(self._cfg.initial_r_BN_N, dtype=float)
 
-        self._check_breach_latch()
         panel_B = np.asarray(self._cfg.spacecraft_cfg.solar_array.panel_normal_B, dtype=float)
-        cmd = self._compute_attitude_and_modes(CurrentSimNanos * macros.NANO2SEC, r_BN_N, panel_B)
+        cmd = self._compute_attitude_and_modes(CurrentSimNanos * macros.NANO2SEC, r_BN_N)
 
-        self._write_state_messages(sc_in, cmd.mrp, CurrentSimNanos)
-        self._command_component_sinks(cmd, float(ecl_in.shadowFactor) < 0.5)
+        self._write_attitude_message(sc_in, cmd.mrp, CurrentSimNanos)
+        self._command_component_sinks(cmd, float(ecl_in.shadowFactor) < ECLIPSE_SHADOW_THRESHOLD)
         if not self._runtime.state.in_reset:
             self._record_step(cmd, panel_B)

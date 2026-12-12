@@ -7,10 +7,10 @@ import sys
 from pathlib import Path
 
 from .capacity import CapacitySweepConfig, format_capacity_sweep_report, run_pass_capacity_sweep
-from .models import VALID_SOLAR_MODES, OrbitSpec, SpacecraftConfig, load_scenario, load_spacecraft
+from .models import OrbitSpec, SpacecraftConfig, load_scenario, load_spacecraft
 from .paths import default_spacecraft_path, scenarios_dir
-from .simulation import SimulationResult, run_simulation
-from .telemetry_utils import export_timeseries_csv
+from .results import SimulationResult
+from .simulation import run_simulation
 from .verification import format_verification_report, verify_constant_load_single_orbit
 
 
@@ -23,17 +23,6 @@ def _load_plotting():
             'Plotting requires UI extras. Install them with: pip install -e ".[ui]"'
         ) from exc
     return plotting
-
-
-def _load_visualizer():
-    """Import Plotly 3D visualizer helpers lazily so headless core installs work without [ui]."""
-    try:
-        from . import visualizer  # pylint: disable=import-outside-toplevel
-    except ImportError as exc:
-        raise RuntimeError(
-            '3D HTML visualizer requires UI extras. Install them with: pip install -e ".[ui]"'
-        ) from exc
-    return visualizer
 
 
 def format_summary_report(result: SimulationResult) -> str:
@@ -64,7 +53,7 @@ def format_summary_report(result: SimulationResult) -> str:
             f"Sunlight / Eclipse      : {summary.sunlight_fraction * 100:.1f}% sunlight | "
             f"{summary.eclipse_duration_min_per_orbit:.2f} min eclipse/orbit"
         ),
-        f"Solar Array Model       : {summary.solar_mode} (Max {result.spacecraft.solar_array.max_power_w:.0f} W)",
+        f"Solar Array             : Max {result.spacecraft.solar_array.max_power_w:.0f} W (3D cosine loss)",
         "-" * 72,
         f"Initial Battery SoC     : {summary.initial_soc_pct:.2f}% ({initial_energy_wh:.1f} Wh)",
         (
@@ -134,12 +123,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override right ascension of ascending node (RAAN) in degrees (90 = dawn-dusk plane)",
     )
     parser.add_argument(
-        "--solar-mode",
-        choices=sorted(VALID_SOLAR_MODES),
-        default=None,
-        help="Override off-sun solar array model: cosine_3d, fixed_fraction, or zero_off_sun",
-    )
-    parser.add_argument(
         "--initial-soc",
         type=float,
         default=None,
@@ -150,18 +133,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="Override number of orbits to simulate",
-    )
-    parser.add_argument(
-        "--halt-on-breach",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Shut down all bus loads and disconnect solar array once battery drops below survival limit",
-    )
-    parser.add_argument(
-        "--auto-slew",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Automatically insert transition slews between pointing changes in free schedule gaps",
     )
     parser.add_argument(
         "--capacity-sweep",
@@ -179,21 +150,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         default=None,
         help="Output PNG path (or output directory when running multiple scenarios). Default: outputs/<scenario>.png",
-    )
-    parser.add_argument(
-        "--csv",
-        default=None,
-        help="Optional path to export full simulation telemetry as CSV",
-    )
-    parser.add_argument(
-        "--viz-html",
-        default=None,
-        help="Optional path to export interactive 3D orbit visualizer as standalone HTML",
-    )
-    parser.add_argument(
-        "--vizard-bin",
-        default=None,
-        help="Optional path (.bin) to export native Basilisk Vizard 3D playback binary",
     )
     parser.add_argument("--no-plot", action="store_true", help="Skip saving plot files")
     parser.add_argument("--show", action="store_true", help="Display interactive Matplotlib plot window")
@@ -215,12 +171,8 @@ def _run_scenarios(spacecraft_cfg: SpacecraftConfig, args: argparse.Namespace) -
             altitude_km=args.altitude_km,
             inclination_deg=args.inclination_deg,
             raan_deg=args.raan_deg,
-            solar_mode=args.solar_mode,
             initial_soc_pct=args.initial_soc,
             num_orbits=args.orbits,
-            halt_on_breach=args.halt_on_breach,
-            auto_slew=args.auto_slew,
-            vizard_save_path=args.vizard_bin if single else None,
         )
         results.append(result)
         print(format_summary_report(result))
@@ -234,14 +186,6 @@ def _run_scenarios(spacecraft_cfg: SpacecraftConfig, args: argparse.Namespace) -
             )
             _load_plotting().plot_simulation_result(result, output_path=plot_path, show=args.show and single)
             print(f"Saved telemetry plot: {plot_path}")
-
-        if args.csv and single:
-            print(f"Exported CSV telemetry: {export_timeseries_csv(result, args.csv)}")
-        if args.viz_html and single:
-            html_out = _load_visualizer().save_3d_visualizer_html(result, args.viz_html, animate=True)
-            print(f"Saved 3D interactive HTML visualizer: {html_out}")
-        if args.vizard_bin and single:
-            print(f"Saved Basilisk Vizard binary: {args.vizard_bin}")
 
     if not single and not args.no_plot:
         comparison_path = (Path(args.output) if args.output else Path("outputs")) / "scenario_comparison.png"
@@ -276,7 +220,6 @@ def _execute_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
                     num_orbits=args.orbits if args.orbits is not None else 3.0,
                     time_step_sec=10.0,
                 ),
-                solar_mode=args.solar_mode if args.solar_mode is not None else "cosine_3d",
                 initial_soc_pct=args.initial_soc,
                 max_passes=args.max_passes,
             ),
@@ -286,9 +229,6 @@ def _execute_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
 
     if not args.scenario:
         parser.error("Please provide --scenario <file.yaml> (or --verify / --capacity-sweep).")
-
-    if len(args.scenario) > 1 and any((args.csv, args.viz_html, args.vizard_bin)):
-        parser.error("--csv, --viz-html, and --vizard-bin are only supported with a single --scenario.")
 
     _run_scenarios(spacecraft_cfg, args)
     return 0

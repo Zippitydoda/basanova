@@ -6,7 +6,6 @@ import math
 from functools import lru_cache
 
 import numpy as np
-from Basilisk.utilities import RigidBodyKinematics as rbk
 
 _AXIS_Z = np.array([0.0, 0.0, 1.0], dtype=float)
 _AXIS_Y = np.array([0.0, 1.0, 0.0], dtype=float)
@@ -147,17 +146,75 @@ def smoothstep(u: float) -> float:
     return x * x * (3.0 - 2.0 * x)
 
 
+def dcm_to_quat(dcm_BN: np.ndarray) -> np.ndarray:
+    """Convert passive DCM [BN] into a scalar-first unit quaternion ``[b0, b1, b2, b3]`` with ``b0 >= 0``."""
+    tr = float(dcm_BN[0, 0] + dcm_BN[1, 1] + dcm_BN[2, 2])
+    b2_sq = (
+        0.25 * (1.0 + tr),
+        0.25 * (1.0 + 2.0 * float(dcm_BN[0, 0]) - tr),
+        0.25 * (1.0 + 2.0 * float(dcm_BN[1, 1]) - tr),
+        0.25 * (1.0 + 2.0 * float(dcm_BN[2, 2]) - tr),
+    )
+    k = max(range(4), key=lambda idx: b2_sq[idx])
+    denom = 4.0 * math.sqrt(max(0.0, b2_sq[k]))
+    if k == 0:
+        b0 = denom * 0.25
+        b1 = float(dcm_BN[1, 2] - dcm_BN[2, 1]) / denom
+        b2 = float(dcm_BN[2, 0] - dcm_BN[0, 2]) / denom
+        b3 = float(dcm_BN[0, 1] - dcm_BN[1, 0]) / denom
+    elif k == 1:
+        b1 = denom * 0.25
+        b0 = float(dcm_BN[1, 2] - dcm_BN[2, 1]) / denom
+        b2 = float(dcm_BN[0, 1] + dcm_BN[1, 0]) / denom
+        b3 = float(dcm_BN[2, 0] + dcm_BN[0, 2]) / denom
+    elif k == 2:
+        b2 = denom * 0.25
+        b0 = float(dcm_BN[2, 0] - dcm_BN[0, 2]) / denom
+        b1 = float(dcm_BN[0, 1] + dcm_BN[1, 0]) / denom
+        b3 = float(dcm_BN[1, 2] + dcm_BN[2, 1]) / denom
+    else:
+        b3 = denom * 0.25
+        b0 = float(dcm_BN[0, 1] - dcm_BN[1, 0]) / denom
+        b1 = float(dcm_BN[2, 0] + dcm_BN[0, 2]) / denom
+        b2 = float(dcm_BN[1, 2] + dcm_BN[2, 1]) / denom
+
+    quat = normalize(np.array([b0, b1, b2, b3], dtype=float))
+    return -quat if quat[0] < 0.0 else quat
+
+
+def quat_to_mrp(quat: np.ndarray) -> np.ndarray:
+    """Convert scalar-first unit quaternion into the short-rotation MRP vector ``|sigma| <= 1``."""
+    q = -quat if float(quat[0]) < 0.0 else quat
+    return np.asarray(q[1:4] / (1.0 + float(q[0])), dtype=float)
+
+
+def mrp_to_dcm(mrp: np.ndarray) -> np.ndarray:
+    """Convert Modified Rodrigues Parameter vector into passive inertial-to-body DCM [BN]."""
+    s1, s2, s3 = float(mrp[0]), float(mrp[1]), float(mrp[2])
+    s_sq = s1 * s1 + s2 * s2 + s3 * s3
+    skew = np.array(
+        (
+            (0.0, -s3, s2),
+            (s3, 0.0, -s1),
+            (-s2, s1, 0.0),
+        ),
+        dtype=float,
+    )
+    denom = (1.0 + s_sq) ** 2
+    return np.eye(3, dtype=float) + (8.0 * (skew @ skew) - 4.0 * (1.0 - s_sq) * skew) / denom
+
+
 def dcm_to_mrp(dcm_BN: np.ndarray) -> list[float]:
     """Convert inertial-to-body DCM [BN] into a 3-element Modified Rodrigues Parameter list."""
-    mrp = rbk.C2MRP(dcm_BN)
+    mrp = quat_to_mrp(dcm_to_quat(dcm_BN))
     return [float(mrp[0]), float(mrp[1]), float(mrp[2])]
 
 
 def slerp_dcm_to_mrp(dcm_from: np.ndarray, dcm_to: np.ndarray, fraction: float) -> tuple[list[float], np.ndarray]:
     """Smoothstep SLERP between two DCMs, returning ``(mrp_list, dcm_interp)``."""
-    q_interp = slerp_quat(rbk.C2EP(dcm_from), rbk.C2EP(dcm_to), smoothstep(fraction))
-    mrp = rbk.EP2MRP(q_interp)
-    return [float(mrp[0]), float(mrp[1]), float(mrp[2])], rbk.MRP2C(mrp)
+    q_interp = slerp_quat(dcm_to_quat(dcm_from), dcm_to_quat(dcm_to), smoothstep(fraction))
+    mrp = quat_to_mrp(q_interp)
+    return [float(mrp[0]), float(mrp[1]), float(mrp[2])], mrp_to_dcm(mrp)
 
 
 def circular_position_N(
