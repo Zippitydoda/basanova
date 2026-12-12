@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .constants import MU_EARTH_M3_S2, REQ_EARTH_M
+from .constants import REQ_EARTH_M, compute_orbit_parameters
 from .models import OrbitSpec, ScenarioConfig, SpacecraftConfig
 from .results import SimulationResult
 
@@ -93,8 +93,7 @@ def _compute_hand_benchmark(
     load_power_w: float,
     soc_tolerance_pct: float,
 ) -> HandCalcBenchmark:
-    orbit_radius_m = REQ_EARTH_M + result.altitude_km * 1e3
-    period_sec = 2.0 * math.pi * math.sqrt((orbit_radius_m**3) / MU_EARTH_M3_S2)
+    _, _, orbit_radius_m, period_sec, _ = compute_orbit_parameters(altitude_km=result.altitude_km)
     eclipse_fraction = math.asin(REQ_EARTH_M / orbit_radius_m) / math.pi
     sunlight_fraction = 1.0 - eclipse_fraction
 

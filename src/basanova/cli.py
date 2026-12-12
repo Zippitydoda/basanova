@@ -9,7 +9,7 @@ from pathlib import Path
 from .capacity import CapacitySweepConfig, format_capacity_sweep_report, run_pass_capacity_sweep
 from .models import OrbitSpec, SpacecraftConfig, load_scenario, load_spacecraft
 from .paths import default_spacecraft_path, scenarios_dir
-from .results import SimulationResult
+from .results import SimulationOverrides, SimulationResult
 from .simulation import run_simulation
 from .verification import format_verification_report, verify_constant_load_single_orbit
 
@@ -168,11 +168,13 @@ def _run_scenarios(spacecraft_cfg: SpacecraftConfig, args: argparse.Namespace) -
         result = run_simulation(
             spacecraft_cfg,
             load_scenario(scenario_file),
-            altitude_km=args.altitude_km,
-            inclination_deg=args.inclination_deg,
-            raan_deg=args.raan_deg,
-            initial_soc_pct=args.initial_soc,
-            num_orbits=args.orbits,
+            overrides=SimulationOverrides(
+                altitude_km=args.altitude_km,
+                inclination_deg=args.inclination_deg,
+                raan_deg=args.raan_deg,
+                initial_soc_pct=args.initial_soc,
+                num_orbits=args.orbits,
+            ),
         )
         results.append(result)
         print(format_summary_report(result))

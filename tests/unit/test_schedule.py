@@ -131,21 +131,21 @@ def test_compute_pointing_dcm_and_explicit_ground_target(
     # Sun pointing aligns panel normal with sun vector
     dcm_sun = compute_pointing_dcm(
         spacecraft_cfg,
-        PointingRequest("sun", "panel", 1.0, 0.0, r_sc, sun_N, None),
+        PointingRequest("sun", "panel", 0.0, r_sc, sun_N, None),
     )
     assert float(np.dot(dcm_sun.T @ panel_B, sun_N)) > 0.9999
 
     # Off-sun tilts panel normal by the requested off_sun_deg angle
     dcm_off = compute_pointing_dcm(
         spacecraft_cfg,
-        PointingRequest("off_sun", "camera", 0.5, 60.0, r_sc, sun_N, None),
+        PointingRequest("off_sun", "camera", 60.0, r_sc, sun_N, None),
     )
     assert abs(float(np.dot(dcm_off.T @ panel_B, sun_N)) - math.cos(math.radians(60.0))) < 1e-6
 
     # Nadir aligns camera boresight to -r_hat
     dcm_nadir = compute_pointing_dcm(
         spacecraft_cfg,
-        PointingRequest("nadir", "camera", 0.5, 0.0, r_sc, sun_N, None),
+        PointingRequest("nadir", "camera", 0.0, r_sc, sun_N, None),
     )
     assert np.allclose(
         dcm_nadir.T @ np.asarray(spacecraft_cfg.geometry.camera_boresight_B, dtype=float),
@@ -156,7 +156,7 @@ def test_compute_pointing_dcm_and_explicit_ground_target(
     # ground_target with antenna boresight aligns antenna to (tgt_N - r_sc)
     dcm_gt = compute_pointing_dcm(
         spacecraft_cfg,
-        PointingRequest("ground_target", "antenna", 0.4, 0.0, r_sc, sun_N, tgt_N),
+        PointingRequest("ground_target", "antenna", 0.0, r_sc, sun_N, tgt_N),
     )
     assert np.allclose(
         dcm_gt.T @ np.asarray(spacecraft_cfg.geometry.antenna_boresight_B, dtype=float),

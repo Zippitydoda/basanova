@@ -8,6 +8,7 @@ import streamlit as st
 from ..capacity import (
     CapacitySweepConfig,
     PassTimingSpec,
+    usable_orbit_min,
 )
 from ..dashboard_helpers import config_cache_key
 from ..models import SpacecraftConfig
@@ -29,11 +30,13 @@ def _render_capacity_truncation_notice(
 ) -> None:
     if tested_max >= max_passes:
         return
-    cycle_min = 4.0 * timing.slew_min + timing.imaging_min + timing.processing_min + timing.downlink_min
+    cycle_min = timing.cycle_duration_min
+    usable_min = usable_orbit_min(orbital_period_min)
     st.info(
         f"Stopped at **{tested_max} passes/orbit**: {tested_max + 1} cycles require "
-        f"{(tested_max + 1) * cycle_min:.1f} min, which exceeds the {orbital_period_min:.1f} min "
-        f"orbital period ({cycle_min:.1f} min/cycle including {4.0 * timing.slew_min:.1f} min of slews). "
+        f"{(tested_max + 1) * cycle_min:.1f} min, which exceeds the {usable_min:.1f} min "
+        f"usable window of the {orbital_period_min:.1f} min orbital period "
+        f"({cycle_min:.1f} min/cycle including {4.0 * timing.slew_min:.1f} min of slews). "
         "Shorten pass durations or raise orbit altitude to test more passes.",
         title="Orbital period limit reached",
         icon=":material/schedule:",

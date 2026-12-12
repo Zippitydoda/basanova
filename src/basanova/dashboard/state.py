@@ -136,9 +136,6 @@ def detect_orbit_type(inclination_deg: float, raan_deg: float) -> str:
     return "custom"
 
 
-_detect_orbit_type = detect_orbit_type
-
-
 class StateKeys:  # pylint: disable=too-few-public-methods
     """Canonical Streamlit session-state and widget keys for the dashboard."""
 

@@ -125,7 +125,7 @@ def test_canvas_visualizer_separates_orbit_colors_per_orbit(
     assert "imaging" in by_orb[1] and "downlinking" not in by_orb[1]
     assert "imaging" not in by_orb[2] and "downlinking" not in by_orb[2]
     assert "downlinking" in by_orb[3] and "imaging" not in by_orb[3]
-    assert {pt[5] for pt in scene_obj["track2d"]} == {1, 2, 3}
+    assert {pt["orb"] for pt in scene_obj["track2d"]} == {1, 2, 3}
 
 
 def test_eclipse_standby_label_in_visualizer_and_charts(
@@ -220,7 +220,6 @@ def test_realtime_visualizer_performance_optimizations(
     assert "canvas3d" in html_doc
     assert "canvas2d" in html_doc
     assert "sampleFrameAtTime" in html_doc
-    assert "pendingIdx" in html_doc
     assert "cockpit-main" in html_doc
     assert "btnToggle2d" in html_doc
     assert "btnZoomIn" in html_doc

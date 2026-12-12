@@ -216,7 +216,6 @@ def _row_to_scheduled_event(
         pointing=matched.pointing if matched else None,
         boresight=matched.boresight if matched else None,
         off_sun_deg=matched.off_sun_deg if matched else None,
-        solar_fraction=matched.solar_fraction if matched else None,
         target_lon_deg=matched.target_lon_deg if matched else None,
         target_lat_deg=matched.target_lat_deg if matched else 0.0,
         component_modes=dict(matched.component_modes) if matched else {},
@@ -231,8 +230,8 @@ def dataframe_to_events(
     """Convert edited DataFrame rows back into ScheduledEvent instances.
 
     When ``base_events`` is provided, optional per-event overrides (pointing,
-    boresight, off_sun_deg, solar_fraction, target_lon_deg, target_lat_deg,
-    component_modes) are preserved across edits and exports.
+    boresight, off_sun_deg, target_lon_deg, target_lat_deg, component_modes)
+    are preserved across edits and exports.
     """
     if df is None or df.empty:
         return []

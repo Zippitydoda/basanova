@@ -156,11 +156,10 @@ def test_spacecraft_validate_rejects_invalid_components_and_activities(
     with pytest.raises(ValueError, match="negative power draw"):
         dataclasses.replace(spacecraft_cfg, components={**spacecraft_cfg.components, "bad": neg_power}).validate()
 
-    # Activity invalid pointing, boresight, solar_fraction, unknown component, and unknown mode
+    # Activity invalid pointing, boresight, unknown component, and unknown mode
     bad_activities = [
         (ActivityTemplate(name="x", pointing="invalid"), "pointing"),
         (ActivityTemplate(name="x", boresight="thruster"), "boresight"),
-        (ActivityTemplate(name="x", solar_fraction=1.2), "solar_fraction"),
         (ActivityTemplate(name="x", component_modes={"nonexistent": "low"}), "unknown component"),
         (ActivityTemplate(name="x", component_modes={"camera": "turbo"}), "has no mode"),
     ]
@@ -203,10 +202,6 @@ def test_scenario_validate_rejects_invalid_scalar_fields(
         (ScheduledEvent(activity="imaging", start_sec=-10.0, duration_sec=60.0), "start time must be >= 0"),
         (ScheduledEvent(activity="imaging", start_sec=60.0, duration_sec=60.0, pointing="bad"), "invalid pointing"),
         (ScheduledEvent(activity="imaging", start_sec=60.0, duration_sec=60.0, boresight="bad"), "invalid boresight"),
-        (
-            ScheduledEvent(activity="imaging", start_sec=60.0, duration_sec=60.0, solar_fraction=-0.1),
-            "solar_fraction",
-        ),
         (
             ScheduledEvent(activity="imaging", start_sec=60.0, duration_sec=60.0, component_modes={"ghost": "on"}),
             "unknown component",

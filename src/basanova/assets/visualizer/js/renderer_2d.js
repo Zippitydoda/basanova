@@ -61,9 +61,10 @@
     ctx2d.stroke();
 
     for (let i = 0; i < track.length; i++) {
-      if (track[i][5] !== undefined && track[i][5] !== activeOrb) continue;
-      ctx2d.fillStyle = track[i][4];
-      ctx2d.fillRect(cxL + track[i][0] * scL - 1.5, cyL - track[i][1] * scL - 1.5, 3, 3);
+      const pt = track[i];
+      if (pt.orb !== undefined && pt.orb !== activeOrb) continue;
+      ctx2d.fillStyle = pt.col;
+      ctx2d.fillRect(cxL + pt.x * scL - 1.5, cyL - pt.y * scL - 1.5, 3, 3);
     }
 
     ctx2d.fillStyle = "#facc15";
@@ -119,9 +120,10 @@
     }
 
     for (let i = 0; i < track.length; i++) {
-      if (track[i][5] !== undefined && track[i][5] !== activeOrb) continue;
-      ctx2d.fillStyle = track[i][4];
-      ctx2d.fillRect(mapLon(track[i][2]) - 1.5, mapLat(track[i][3]) - 1.5, 3, 3);
+      const pt = track[i];
+      if (pt.orb !== undefined && pt.orb !== activeOrb) continue;
+      ctx2d.fillStyle = pt.col;
+      ctx2d.fillRect(mapLon(pt.lon) - 1.5, mapLat(pt.lat) - 1.5, 3, 3);
     }
 
     ctx2d.fillStyle = "#facc15";

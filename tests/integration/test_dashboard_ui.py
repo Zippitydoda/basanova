@@ -14,11 +14,11 @@ from basanova.dashboard import (
     VISUAL_TELEMETRY,
 )
 from basanova.dashboard.state import (
-    _detect_orbit_type,
     cached_load_scenario,
     cached_load_spacecraft,
     cached_realtime_viz_html,
     cached_run_simulation,
+    detect_orbit_type,
     discover_presets,
 )
 from basanova.dashboard_helpers import config_cache_key
@@ -246,11 +246,11 @@ def test_vertical_sections_and_analysis_drawer_interactions(project_root: Path) 
 
 def test_orbit_type_detection_and_invalid_schedule_error_boundary(project_root: Path) -> None:
     """Verify all orbit_type presets, bad schedule st.error handling, and one-click Revert recovery."""
-    assert _detect_orbit_type(0.0, 0.0) == "equatorial"
-    assert _detect_orbit_type(51.6, 0.0) == "iss"
-    assert _detect_orbit_type(90.0, 0.0) == "polar_noon"
-    assert _detect_orbit_type(97.4, 90.0) == "sso_dawn_dusk"
-    assert _detect_orbit_type(63.4, 45.0) == "custom"
+    assert detect_orbit_type(0.0, 0.0) == "equatorial"
+    assert detect_orbit_type(51.6, 0.0) == "iss"
+    assert detect_orbit_type(90.0, 0.0) == "polar_noon"
+    assert detect_orbit_type(97.4, 90.0) == "sso_dawn_dusk"
+    assert detect_orbit_type(63.4, 45.0) == "custom"
 
     at = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
     at.run()

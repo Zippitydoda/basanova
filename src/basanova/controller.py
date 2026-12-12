@@ -189,7 +189,6 @@ class MissionActivityController(sysModel.SysModel):
             pointing_request = PointingRequest(
                 pointing=defaults.activity.pointing,
                 boresight=defaults.activity.boresight,
-                solar_fraction=defaults.activity.solar_fraction,
                 off_sun_deg=defaults.activity.off_sun_deg,
                 r_BN_N=r_BN_N,
                 sun_hat_N=self._cfg.sun_hat_N,
@@ -216,7 +215,6 @@ class MissionActivityController(sysModel.SysModel):
             pointing_request = PointingRequest(
                 pointing=active_event.pointing,
                 boresight=active_event.boresight,
-                solar_fraction=active_event.solar_fraction,
                 off_sun_deg=active_event.off_sun_deg,
                 r_BN_N=r_BN_N,
                 sun_hat_N=self._cfg.sun_hat_N,

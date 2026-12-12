@@ -6,6 +6,7 @@ from collections.abc import Sequence
 import html
 import json
 import math
+from typing import TypedDict
 
 import numpy as np
 
@@ -20,6 +21,73 @@ from .telemetry_utils import (
     display_activity_label,
     display_activity_series,
 )
+
+
+class OrbitSegmentPayload(TypedDict):
+    """Per-orbit contiguous activity polyline segment for 3D scene rendering."""
+
+    orb: int
+    act: str
+    col: str
+    pts: list[list[float]]
+
+
+class Track2dPoint(TypedDict):
+    """Named-field subsampled 2D ground-track and ecliptic-plane point."""
+
+    x: float
+    y: float
+    lon: float
+    lat: float
+    col: str
+    orb: int
+
+
+class RealtimeFramePayload(TypedDict):
+    """Compact telemetry and attitude frame sent to the Canvas browser player."""
+
+    t: float
+    orb: float
+    ecl: int
+    dead: int
+    act: str
+    col: str
+    rim: str
+    tilt: float
+    cos: float
+    sol: float
+    load: float
+    soc: float
+    wh: float
+    r: list[float]
+    p: list[float]
+    b: list[float]
+    bt: int
+    bc: str
+    lon: float
+    lat: float
+
+
+class ScenePayload(TypedDict):
+    """Static orbital scene geometry, ground tracks, and surface target pins."""
+
+    reqKm: float
+    rViewKm: float
+    orbitSegments: list[OrbitSegmentPayload]
+    legend: list[list[str]]
+    track2d: list[Track2dPoint]
+    imagingPins: list[list[float]]
+    stationPins: list[list[float]]
+
+
+class MetaPayload(TypedDict):
+    """Player metadata and mission limits for the Canvas runtime."""
+
+    minSocLimit: float
+    scName: str
+    maxTimeMin: float
+    maxOrbit: int
+    renderer: str
 
 
 def _json_default(obj: object) -> object:
@@ -74,14 +142,14 @@ def _build_orbit_segments_payload(
     result: SimulationResult,
     orb_indices: np.ndarray,
     max_orbit: int,
-) -> tuple[list[dict[str, object]], list[list[str]]]:
+) -> tuple[list[OrbitSegmentPayload], list[list[str]]]:
     r_km = result.r_BN_N_m / 1000.0
     n_total = len(r_km)
     if n_total < 2:
         return [], []
 
     stride = max(1, (n_total // max(1, max_orbit)) // 180)
-    segments: list[dict[str, object]] = []
+    segments: list[OrbitSegmentPayload] = []
     legend_seen: dict[str, str] = {}
     for seg_start, seg_end, orb_num, act in _iter_orbit_activity_segments(
         orb_indices, display_activity_series(result)
@@ -105,7 +173,7 @@ def _build_orbit_segments_payload(
     return segments, [[act, col] for act, col in legend_seen.items()]
 
 
-def _build_track2d_payload(result: SimulationResult, orb_indices: np.ndarray) -> list[list[object]]:
+def _build_track2d_payload(result: SimulationResult, orb_indices: np.ndarray) -> list[Track2dPoint]:
     r_km = result.r_BN_N_m / 1000.0
     n_total = len(r_km)
     if n_total == 0:
@@ -118,14 +186,14 @@ def _build_track2d_payload(result: SimulationResult, orb_indices: np.ndarray) ->
     lats = np.degrees(np.arcsin(np.clip(pts[:, 2] / norms, -1.0, 1.0)))
     activities = display_activity_series(result)
     return [
-        [
-            round(float(pts[k, 0]), 1),
-            round(float(pts[k, 1]), 1),
-            round(float(lons[k]), 1),
-            round(float(lats[k]), 1),
-            ACTIVITY_COLORS.get(activities[int(idx)], "#64748b"),
-            int(orb_indices[int(idx)]),
-        ]
+        {
+            "x": round(float(pts[k, 0]), 1),
+            "y": round(float(pts[k, 1]), 1),
+            "lon": round(float(lons[k]), 1),
+            "lat": round(float(lats[k]), 1),
+            "col": ACTIVITY_COLORS.get(activities[int(idx)], "#64748b"),
+            "orb": int(orb_indices[int(idx)]),
+        }
         for k, idx in enumerate(idx_arr)
     ]
 
@@ -162,7 +230,7 @@ def _build_realtime_frame_entry(
     is_dead: bool,
     vec_len_km: float,
     req_km: float,
-) -> dict[str, object]:
+) -> RealtimeFramePayload:
     r_km = result.r_BN_N_m[idx] / 1000.0
     in_ecl = bool(result.in_eclipse[idx])
     act = display_activity_label(
@@ -218,7 +286,7 @@ def _build_realtime_frames_payload(
     indices: list[int],
     vec_len_km: float,
     req_km: float,
-) -> list[dict[str, object]]:
+) -> list[RealtimeFramePayload]:
     dead_mask = dead_mask_for_result(result)
     return [
         _build_realtime_frame_entry(result, idx, bool(dead_mask[idx]), vec_len_km, req_km)
@@ -239,7 +307,7 @@ def build_realtime_visualizer_html(
     orb_indices, max_orbit = _orbit_indices(result)
     orbit_segments, legend = _build_orbit_segments_payload(result, orb_indices, max_orbit)
     imaging_pins, station_pins = _build_surface_pins_payload(result)
-    scene_payload = {
+    scene_payload: ScenePayload = {
         "reqKm": round(req_km, 3),
         "rViewKm": round(r_view_km, 1),
         "orbitSegments": orbit_segments,
@@ -259,7 +327,7 @@ def build_realtime_visualizer_html(
         if indices[-1] != n_total - 1:
             indices.append(n_total - 1)
 
-    meta_payload = {
+    meta_payload: MetaPayload = {
         "minSocLimit": float(result.summary.min_soc_limit_pct),
         "scName": str(result.spacecraft.name),
         "maxTimeMin": round(float(result.time_min[-1]) if n_total > 0 else 1.0, 2),

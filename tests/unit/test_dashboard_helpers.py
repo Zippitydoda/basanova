@@ -111,7 +111,6 @@ def test_lossless_event_roundtrip_preserves_optional_fields(
             pointing="ground_target",
             boresight="camera",
             off_sun_deg=25.0,
-            solar_fraction=0.55,
             target_lon_deg=42.5,
             target_lat_deg=12.0,
             component_modes={"camera": "high", "radio": "idle"},
@@ -127,7 +126,6 @@ def test_lossless_event_roundtrip_preserves_optional_fields(
     assert rebuilt[0].pointing == "ground_target"
     assert rebuilt[0].boresight == "camera"
     assert rebuilt[0].off_sun_deg == 25.0
-    assert rebuilt[0].solar_fraction == 0.55
     assert rebuilt[0].target_lon_deg == 42.5
     assert rebuilt[0].target_lat_deg == 12.0
     assert rebuilt[0].component_modes == {"camera": "high", "radio": "idle"}

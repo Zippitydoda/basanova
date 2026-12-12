@@ -93,14 +93,12 @@ activities:
     description: Arrays pointed directly at the sun; bus in quiet nominal state
     pointing: sun
     boresight: panel
-    solar_fraction: 1.0
     component_modes: {}
 
   warmup:
     description: Pre-heating camera optics while keeping arrays pointed at the sun
     pointing: sun
     boresight: panel
-    solar_fraction: 1.0
     component_modes:
       camera: low
 
@@ -108,7 +106,6 @@ activities:
     description: Moderate-rate attitude slew between pointing targets
     pointing: slew
     boresight: panel
-    solar_fraction: 0.65
     component_modes:
       flight_computer: medium
       reaction_wheels: medium
@@ -117,7 +114,6 @@ activities:
     description: Agile high-rate attitude slew between pointing targets
     pointing: slew
     boresight: panel
-    solar_fraction: 0.60
     component_modes:
       flight_computer: medium
       reaction_wheels: high
@@ -126,7 +122,6 @@ activities:
     description: Whole spacecraft turns to track a ground target and capture imagery
     pointing: ground_target
     boresight: camera
-    solar_fraction: 0.45
     component_modes:
       flight_computer: high
       reaction_wheels: low
@@ -137,7 +132,6 @@ activities:
     description: Camera off; onboard processor compresses/processes raw imagery while sun-pointing
     pointing: sun
     boresight: panel
-    solar_fraction: 1.0
     component_modes:
       flight_computer: medium
       camera: off
@@ -147,7 +141,6 @@ activities:
     description: Antenna tracks ground station while high-power radio transmits data
     pointing: ground_target
     boresight: antenna
-    solar_fraction: 0.40
     component_modes:
       flight_computer: medium
       reaction_wheels: low

@@ -8,6 +8,14 @@ from .constants import compute_orbit_parameters
 from .models import OrbitSpec, ScenarioConfig, ScheduledEvent, SpacecraftConfig
 
 
+ORBIT_CYCLE_MARGIN_MIN = 1.0
+
+
+def usable_orbit_min(period_min: float) -> float:
+    """Return usable per-orbit schedule window (minutes) after reserving buffer margin."""
+    return period_min - ORBIT_CYCLE_MARGIN_MIN
+
+
 @dataclass(frozen=True)
 class PassActivityNames:
     """Activity template names used to construct per-orbit pass-capacity cycles."""
@@ -27,6 +35,11 @@ class PassTimingSpec:
     processing_min: float = 5.0
     downlink_min: float = 5.0
     slew_min: float = 1.0
+
+    @property
+    def cycle_duration_min(self) -> float:
+        """Total duration (minutes) of one full slew+imaging+processing+downlink pass cycle."""
+        return 4.0 * self.slew_min + self.imaging_min + self.processing_min + self.downlink_min
 
 
 @dataclass(frozen=True)
@@ -104,13 +117,8 @@ def build_pass_cycle_events(
 
     effective_timing = timing or PassTimingSpec()
     names = activities or PassActivityNames()
-    cycle_min = (
-        4.0 * effective_timing.slew_min
-        + effective_timing.imaging_min
-        + effective_timing.processing_min
-        + effective_timing.downlink_min
-    )
-    usable_min = period_min - 1.0
+    cycle_min = effective_timing.cycle_duration_min
+    usable_min = usable_orbit_min(period_min)
     if cycle_min <= 0.0 or num_passes * cycle_min > usable_min:
         return None
 

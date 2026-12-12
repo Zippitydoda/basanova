@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import yaml
 
-from .constants import MU_EARTH_M3_S2, REQ_EARTH_KM, iter_event_intervals
+from .constants import compute_orbit_parameters, iter_event_intervals
 
 VALID_POINTING_MODES = {"sun", "nadir", "ground_target", "off_sun", "slew"}
 VALID_BORESIGHTS = {"panel", "camera", "antenna"}
@@ -108,7 +108,6 @@ class ActivityTemplate:
     pointing: str = "sun"
     boresight: str = "panel"
     component_modes: dict[str, str] = field(default_factory=dict)
-    solar_fraction: float = 1.0
     off_sun_deg: float = 0.0
     description: str = ""
 
@@ -170,7 +169,7 @@ class SpacecraftConfig:  # pylint: disable=too-many-instance-attributes
                 )
 
     def validate_activity(self, act: ActivityTemplate) -> None:
-        """Validate pointing, boresight, solar_fraction, and component modes of one activity."""
+        """Validate pointing, boresight, and component modes of one activity."""
         if act.pointing not in VALID_POINTING_MODES:
             raise ValueError(
                 f"Activity '{act.name}' pointing '{act.pointing}' must be one of {sorted(VALID_POINTING_MODES)}"
@@ -178,10 +177,6 @@ class SpacecraftConfig:  # pylint: disable=too-many-instance-attributes
         if act.boresight not in VALID_BORESIGHTS:
             raise ValueError(
                 f"Activity '{act.name}' boresight '{act.boresight}' must be one of {sorted(VALID_BORESIGHTS)}"
-            )
-        if not 0.0 <= act.solar_fraction <= 1.0:
-            raise ValueError(
-                f"Activity '{act.name}' solar_fraction must be in [0, 1], got {act.solar_fraction}"
             )
         for comp_name, mode_name in act.component_modes.items():
             if comp_name not in self.components:
@@ -215,7 +210,6 @@ class ScheduledEvent:  # pylint: disable=too-many-instance-attributes
     pointing: str | None = None
     boresight: str | None = None
     off_sun_deg: float | None = None
-    solar_fraction: float | None = None
     target_lon_deg: float | None = None
     target_lat_deg: float = 0.0
     component_modes: dict[str, str] = field(default_factory=dict)
@@ -264,8 +258,7 @@ class ScenarioConfig:  # pylint: disable=too-many-instance-attributes
         if self.initial_soc_pct is not None and not 0.0 <= self.initial_soc_pct <= 100.0:
             raise ValueError(f"initial_soc_pct must be in [0, 100], got {self.initial_soc_pct}")
 
-        r_orb_m = (REQ_EARTH_KM + self.orbit.altitude_km) * 1000.0
-        period_sec = float(2.0 * np.pi * np.sqrt((r_orb_m**3) / MU_EARTH_M3_S2))
+        _, _, _, period_sec, _ = compute_orbit_parameters(altitude_km=self.orbit.altitude_km)
         total_duration_sec = self.orbit.num_orbits * period_sec
         est_steps = total_duration_sec / self.orbit.time_step_sec
         if est_steps > max_steps:
@@ -309,10 +302,6 @@ class ScenarioConfig:  # pylint: disable=too-many-instance-attributes
         if ev.boresight is not None and ev.boresight not in VALID_BORESIGHTS:
             raise ValueError(
                 f"Event #{idx + 1} invalid boresight '{ev.boresight}'; must be one of {sorted(VALID_BORESIGHTS)}"
-            )
-        if ev.solar_fraction is not None and not 0.0 <= ev.solar_fraction <= 1.0:
-            raise ValueError(
-                f"Event #{idx + 1} solar_fraction must be in [0, 1], got {ev.solar_fraction}"
             )
         for comp_name, mode_name in ev.component_modes.items():
             if comp_name not in spacecraft.components:
@@ -375,7 +364,6 @@ def _parse_activity(name: str, raw: dict[str, Any]) -> ActivityTemplate:
         pointing=_mode_str(raw.get("pointing", "sun")),
         boresight=_mode_str(raw.get("boresight", "panel")),
         component_modes={_mode_str(k): _mode_str(v) for k, v in raw.get("component_modes", {}).items()},
-        solar_fraction=float(raw.get("solar_fraction", 1.0)),
         off_sun_deg=float(raw.get("off_sun_deg", 0.0)),
         description=str(raw.get("description", "")),
     )
@@ -496,7 +484,6 @@ def _parse_events(raw_events: list[dict[str, Any]]) -> list[ScheduledEvent]:
                 pointing=str(raw_event["pointing"]) if "pointing" in raw_event else None,
                 boresight=str(raw_event["boresight"]) if "boresight" in raw_event else None,
                 off_sun_deg=float(raw_event["off_sun_deg"]) if "off_sun_deg" in raw_event else None,
-                solar_fraction=float(raw_event["solar_fraction"]) if "solar_fraction" in raw_event else None,
                 target_lon_deg=float(raw_event["target_lon_deg"]) if "target_lon_deg" in raw_event else None,
                 target_lat_deg=float(raw_event.get("target_lat_deg", 0.0)),
                 component_modes={

@@ -26,7 +26,6 @@ class ResolvedEvent:  # pylint: disable=too-many-instance-attributes
     end_sec: float
     pointing: str
     boresight: str
-    solar_fraction: float
     off_sun_deg: float
     component_modes: dict[str, str]
     explicit_components: set[str]

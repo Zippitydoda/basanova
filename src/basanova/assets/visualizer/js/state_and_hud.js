@@ -42,7 +42,6 @@
   let show2d = true;
   let lastTs = null;
   let rafId = null;
-  let pendingIdx = null;
   let currentSample = FRAMES.length > 0 ? FRAMES[0] : null;
   let dragState = null;
 

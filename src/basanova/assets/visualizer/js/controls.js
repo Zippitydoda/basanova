@@ -147,12 +147,7 @@
     setPlaying(false);
     const idx = parseInt(scrubber.value, 10) || 0;
     if (FRAMES[idx]) simTimeMin = FRAMES[idx].t;
-    pendingIdx = idx;
-    if (pendingIdx !== null) {
-      const target = pendingIdx;
-      pendingIdx = null;
-      applyFrame(target);
-    }
+    applyFrame(idx);
   });
 
   window.addEventListener("resize", redrawCurrent);

@@ -33,7 +33,6 @@ class PointingRequest:
 
     pointing: str
     boresight: str
-    solar_fraction: float
     off_sun_deg: float
     r_BN_N: np.ndarray
     sun_hat_N: np.ndarray
@@ -124,7 +123,6 @@ def _expand_single_event(
                 end_sec=t_end,
                 pointing=pointing,
                 boresight=event.boresight if event.boresight is not None else template.boresight,
-                solar_fraction=event.solar_fraction if event.solar_fraction is not None else template.solar_fraction,
                 off_sun_deg=event.off_sun_deg if event.off_sun_deg is not None else template.off_sun_deg,
                 component_modes=component_modes,
                 explicit_components=explicit_components,
@@ -166,7 +164,6 @@ def _attach_slew_boundaries(
             PointingRequest(
                 pointing=attitude_source.pointing,
                 boresight=attitude_source.boresight,
-                solar_fraction=attitude_source.solar_fraction,
                 off_sun_deg=attitude_source.off_sun_deg,
                 r_BN_N=query_pos_N,
                 sun_hat_N=params.sun_hat_N,
