@@ -142,6 +142,20 @@ def _build_surface_pins_payload(result: SimulationResult) -> tuple[list[list[flo
     return _serialize(imaging_pts), _serialize(station_pts)
 
 
+def _resolve_active_boresight(result: SimulationResult, idx: int) -> str:
+    """Determine the active boresight name at frame index ``idx`` from resolved events or templates."""
+    t_sec = float(result.time_sec[idx])
+    active_boresight: str | None = None
+    for event in result.resolved_events:
+        if event.start_sec - 1e-6 <= t_sec < event.end_sec + 1e-6:
+            active_boresight = event.boresight
+    if active_boresight is not None:
+        return active_boresight
+    raw_act = str(result.activity_series[idx])
+    template = result.scenario.activities.get(raw_act) or result.spacecraft.activities.get(raw_act)
+    return template.boresight if template is not None else "panel"
+
+
 def _build_realtime_frame_entry(
     result: SimulationResult,
     idx: int,
@@ -151,7 +165,12 @@ def _build_realtime_frame_entry(
 ) -> dict[str, object]:
     r_km = result.r_BN_N_m[idx] / 1000.0
     in_ecl = bool(result.in_eclipse[idx])
-    act = display_activity_label(str(result.activity_series[idx]), in_ecl, is_dead=is_dead)
+    act = display_activity_label(
+        str(result.activity_series[idx]),
+        in_ecl,
+        is_dead=is_dead,
+        default_activity=result.scenario.default_activity,
+    )
     tip_panel = r_km + vec_len_km * result.panel_normal_N[idx]
 
     tgt_m = result.target_pos_N_m[idx]
@@ -159,7 +178,7 @@ def _build_realtime_frame_entry(
     if (not is_dead) and np.all(np.isfinite(tgt_m)):
         beam_end = tgt_m / 1000.0
         beam_target = 1
-        beam_color = "#f87171" if act == "downlinking" else "#38bdf8"
+        beam_color = "#f87171" if _resolve_active_boresight(result, idx) == "antenna" else "#38bdf8"
     else:
         beam_end = req_km * 1.005 * (r_km / r_norm)
         beam_target = 0

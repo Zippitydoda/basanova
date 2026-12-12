@@ -16,6 +16,12 @@ from .state import (
 
 
 def _schedule_column_config(base_spacecraft: SpacecraftConfig) -> dict[str, Any]:
+    activity_options = list(base_spacecraft.activities.keys())
+    default_activity = (
+        "imaging"
+        if "imaging" in activity_options
+        else (activity_options[0] if activity_options else None)
+    )
     return {
         "orbit": st.column_config.TextColumn(
             "Orbit ('all', '1', '1,2', 'absolute')",
@@ -40,8 +46,8 @@ def _schedule_column_config(base_spacecraft: SpacecraftConfig) -> dict[str, Any]
         ),
         "activity": st.column_config.SelectboxColumn(
             "Activity",
-            options=list(base_spacecraft.activities.keys()),
-            default="imaging",
+            options=activity_options,
+            default=default_activity,
             required=True,
         ),
         "label": st.column_config.TextColumn("Label", default="Custom pass"),

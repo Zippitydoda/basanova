@@ -86,11 +86,17 @@ def dead_mask_for_result(result: SimulationResult) -> np.ndarray:
     return result.time_min >= (result.summary.first_breach_time_min - 1e-9)
 
 
-def display_activity_label(activity: str, in_eclipse: bool, is_dead: bool = False) -> str:
+def display_activity_label(
+    activity: str,
+    in_eclipse: bool,
+    is_dead: bool = False,
+    *,
+    default_activity: str = "charging",
+) -> str:
     """Return user-facing activity label accounting for breach state and eclipse standby."""
     if is_dead or activity == "dead (low battery)":
         return "dead (low battery)"
-    if in_eclipse and activity == "charging":
+    if in_eclipse and activity == default_activity:
         return "eclipse standby"
     return activity
 
@@ -98,8 +104,14 @@ def display_activity_label(activity: str, in_eclipse: bool, is_dead: bool = Fals
 def display_activity_series(result: SimulationResult) -> list[str]:
     """Return per-timestep user-facing activity labels accounting for eclipse and breach state."""
     dead_mask = dead_mask_for_result(result)
+    default_activity = result.scenario.default_activity
     return [
-        display_activity_label(activity, bool(in_eclipse), bool(is_dead))
+        display_activity_label(
+            activity,
+            bool(in_eclipse),
+            bool(is_dead),
+            default_activity=default_activity,
+        )
         for activity, in_eclipse, is_dead in zip(result.activity_series, result.in_eclipse, dead_mask)
     ]
 
@@ -124,10 +136,10 @@ def collect_surface_target_points_km(result: SimulationResult) -> tuple[list[np.
         if event.target_pos_N is None:
             continue
         point_km = event.target_pos_N / 1000.0
-        if event.activity == "downlinking":
+        if event.boresight == "antenna":
             if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in ground_station_pts):
                 ground_station_pts.append(point_km)
-        elif event.activity == "imaging":
+        elif event.boresight == "camera":
             if not any(np.linalg.norm(point_km - existing) < 25.0 for existing in imaging_target_pts):
                 imaging_target_pts.append(point_km)
     return imaging_target_pts, ground_station_pts

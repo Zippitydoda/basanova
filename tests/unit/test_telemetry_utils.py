@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import dataclasses
 
 import numpy as np
 
-from basanova.simulation import SimulationResult
+from basanova._viz_player import _build_realtime_frame_entry
+from basanova.capacity import PassActivityNames, build_pass_cycle_events
+from basanova.results import ResolvedEvent, SimulationResult
 from basanova.telemetry_utils import (
+    collect_surface_target_points_km,
     dead_mask_for_result,
     display_activity_label,
     display_activity_series,
@@ -69,3 +73,87 @@ def test_find_true_spans_and_iter_activity_segments_edge_cases() -> None:
     assert not iter_activity_segments([])
     assert iter_activity_segments(["charging"]) == [(0, 1, "charging")]
     assert iter_activity_segments(["a", "a", "b", "c", "c"]) == [(0, 2, "a"), (2, 3, "b"), (3, 5, "c")]
+
+
+def test_custom_activity_and_boresight_semantics(
+    make_stub_result: Callable[..., SimulationResult],
+) -> None:
+    """Verify pins, beam colors, eclipse standby, and capacity cycles use config semantics not fixed names."""
+    assert display_activity_label("sun_idle", in_eclipse=True, default_activity="sun_idle") == "eclipse standby"
+    assert display_activity_label("charging", in_eclipse=True, default_activity="sun_idle") == "charging"
+
+    base_res = make_stub_result(
+        time_sec=np.array([0.0, 60.0, 120.0]),
+        activities=["sun_idle", "eo_capture", "xband_tx"],
+        in_eclipse=[True, False, True],
+        breach_min=None,
+    )
+    cam_ev = ResolvedEvent(
+        activity="eo_capture",
+        label="EO",
+        start_sec=50.0,
+        end_sec=90.0,
+        pointing="ground_target",
+        boresight="camera",
+        solar_fraction=0.5,
+        off_sun_deg=0.0,
+        component_modes={},
+        explicit_components=set(),
+        target_pos_N=np.array([6_378_137.0, 0.0, 0.0]),
+    )
+    ant_ev = ResolvedEvent(
+        activity="xband_tx",
+        label="X-Band",
+        start_sec=110.0,
+        end_sec=150.0,
+        pointing="ground_target",
+        boresight="antenna",
+        solar_fraction=0.4,
+        off_sun_deg=0.0,
+        component_modes={},
+        explicit_components=set(),
+        target_pos_N=np.array([0.0, 6_378_137.0, 0.0]),
+    )
+    tgt_arr = np.full((3, 3), np.nan)
+    tgt_arr[1] = cam_ev.target_pos_N
+    tgt_arr[2] = ant_ev.target_pos_N
+    custom_res = dataclasses.replace(
+        base_res,
+        scenario=dataclasses.replace(base_res.scenario, default_activity="sun_idle"),
+        r_BN_N_m=np.full((3, 3), [6_878_137.0, 0.0, 0.0]),
+        target_pos_N_m=tgt_arr,
+        resolved_events=[cam_ev, ant_ev],
+    )
+
+    assert display_activity_series(custom_res) == ["eclipse standby", "eo_capture", "xband_tx"]
+    imaging_pts, station_pts = collect_surface_target_points_km(custom_res)
+    assert len(imaging_pts) == 1 and len(station_pts) == 1
+    assert np.allclose(imaging_pts[0], [6378.137, 0.0, 0.0])
+    assert np.allclose(station_pts[0], [0.0, 6378.137, 0.0])
+
+    cam_frame = _build_realtime_frame_entry(custom_res, 1, False, 2000.0, 6378.137)
+    ant_frame = _build_realtime_frame_entry(custom_res, 2, False, 2000.0, 6378.137)
+    assert cam_frame["bc"] == "#38bdf8"
+    assert ant_frame["bc"] == "#f87171"
+
+
+def test_pass_cycle_events_honor_custom_activity_names() -> None:
+    """Verify build_pass_cycle_events emits user-configured PassActivityNames instead of hardcoded defaults."""
+    custom_names = PassActivityNames(
+        default="sun_idle",
+        slew="retarget",
+        imaging="eo_capture",
+        processing="onboard_proc",
+        downlink="xband_tx",
+    )
+    events = build_pass_cycle_events(1, 95.0, activities=custom_names)
+    assert events is not None
+    assert [ev.activity for ev in events] == [
+        "retarget",
+        "eo_capture",
+        "retarget",
+        "onboard_proc",
+        "retarget",
+        "xband_tx",
+        "retarget",
+    ]

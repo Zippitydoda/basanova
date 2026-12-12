@@ -9,6 +9,17 @@ from .simulation import compute_orbit_parameters, run_simulation
 
 
 @dataclass(frozen=True)
+class PassActivityNames:
+    """Activity template names used to construct per-orbit pass-capacity cycles."""
+
+    default: str = "charging"
+    slew: str = "slew_slow"
+    imaging: str = "imaging"
+    processing: str = "processing"
+    downlink: str = "downlinking"
+
+
+@dataclass(frozen=True)
 class PassTimingSpec:
     """Duration (in minutes) for each phase of an imaging+processing+downlink cycle."""
 
@@ -27,6 +38,7 @@ class CapacitySweepConfig:
     max_passes: int = 6
     auto_eclipse_heaters: bool = True
     timing: PassTimingSpec = field(default_factory=PassTimingSpec)
+    activities: PassActivityNames = field(default_factory=PassActivityNames)
 
 
 @dataclass(frozen=True)
@@ -60,11 +72,28 @@ class CapacitySweepResult:  # pylint: disable=too-many-instance-attributes
     first_failing_passes: int | None
 
 
+def _build_single_cycle_sequence(
+    pass_num: int,
+    timing: PassTimingSpec,
+    names: PassActivityNames,
+) -> list[tuple[str, float, str]]:
+    return [
+        (names.slew, timing.slew_min, f"Slew to target {pass_num}"),
+        (names.imaging, timing.imaging_min, f"Imaging {pass_num}"),
+        (names.slew, timing.slew_min, f"Slew to sun {pass_num}a"),
+        (names.processing, timing.processing_min, f"Processing {pass_num}"),
+        (names.slew, timing.slew_min, f"Slew to GS {pass_num}"),
+        (names.downlink, timing.downlink_min, f"Downlink {pass_num}"),
+        (names.slew, timing.slew_min, f"Slew to sun {pass_num}b"),
+    ]
+
+
 def build_pass_cycle_events(
     num_passes: int,
     period_min: float,
     *,
     timing: PassTimingSpec | None = None,
+    activities: PassActivityNames | None = None,
 ) -> list[ScheduledEvent] | None:
     """Build ``num_passes`` evenly spaced imaging+processing+downlink cycles per orbit.
 
@@ -74,6 +103,7 @@ def build_pass_cycle_events(
         return []
 
     effective_timing = timing or PassTimingSpec()
+    names = activities or PassActivityNames()
     cycle_min = (
         4.0 * effective_timing.slew_min
         + effective_timing.imaging_min
@@ -89,17 +119,9 @@ def build_pass_cycle_events(
     cursor_min = 0.5
 
     for idx in range(num_passes):
-        pass_num = idx + 1
-        sequence = [
-            ("slew_slow", effective_timing.slew_min, f"Slew to target {pass_num}"),
-            ("imaging", effective_timing.imaging_min, f"Imaging {pass_num}"),
-            ("slew_slow", effective_timing.slew_min, f"Slew to sun {pass_num}a"),
-            ("processing", effective_timing.processing_min, f"Processing {pass_num}"),
-            ("slew_slow", effective_timing.slew_min, f"Slew to GS {pass_num}"),
-            ("downlinking", effective_timing.downlink_min, f"Downlink {pass_num}"),
-            ("slew_slow", effective_timing.slew_min, f"Slew to sun {pass_num}b"),
-        ]
-        for activity_name, duration_min, label in sequence:
+        for activity_name, duration_min, label in _build_single_cycle_sequence(
+            idx + 1, effective_timing, names
+        ):
             if duration_min <= 0.0:
                 continue
             events.append(
@@ -124,7 +146,12 @@ def _evaluate_sweep_point(
     period_min: float,
     initial_soc_pct: float,
 ) -> tuple[PassSweepPoint, float, float] | None:
-    events = build_pass_cycle_events(num_passes, period_min, timing=sweep_cfg.timing)
+    events = build_pass_cycle_events(
+        num_passes,
+        period_min,
+        timing=sweep_cfg.timing,
+        activities=sweep_cfg.activities,
+    )
     if events is None:
         return None
 
@@ -132,7 +159,7 @@ def _evaluate_sweep_point(
         name=f"Capacity Sweep ({num_passes} passes/orbit)",
         description="Automated per-orbit pass capacity sweep.",
         orbit=sweep_cfg.orbit,
-        default_activity="charging",
+        default_activity=sweep_cfg.activities.default,
         initial_soc_pct=initial_soc_pct,
         auto_eclipse_heaters=sweep_cfg.auto_eclipse_heaters,
         events=events,
@@ -177,21 +204,29 @@ def _aggregate_sweep_results(
     )
 
 
-def run_pass_capacity_sweep(
+def _validate_sweep_activities(
     spacecraft_cfg: SpacecraftConfig,
-    config: CapacitySweepConfig | None = None,
-) -> CapacitySweepResult:
-    """Sweep 0..max_passes imaging+processing+downlink cycles per orbit and summarize feasibility."""
-    sweep_cfg = config or CapacitySweepConfig()
-    required_acts = ["charging", "imaging", "processing", "downlinking"]
+    sweep_cfg: CapacitySweepConfig,
+) -> None:
+    names = sweep_cfg.activities
+    required_acts = [names.default, names.imaging, names.processing, names.downlink]
     if sweep_cfg.timing.slew_min > 0.0:
-        required_acts.append("slew_slow")
+        required_acts.append(names.slew)
     missing_acts = [act for act in required_acts if act not in spacecraft_cfg.activities]
     if missing_acts:
         raise ValueError(
             "Capacity sweep requires spacecraft activity templates that are missing: "
             + ", ".join(missing_acts)
         )
+
+
+def run_pass_capacity_sweep(
+    spacecraft_cfg: SpacecraftConfig,
+    config: CapacitySweepConfig | None = None,
+) -> CapacitySweepResult:
+    """Sweep 0..max_passes imaging+processing+downlink cycles per orbit and summarize feasibility."""
+    sweep_cfg = config or CapacitySweepConfig()
+    _validate_sweep_activities(spacecraft_cfg, sweep_cfg)
 
     _, _, _, period_sec, _ = compute_orbit_parameters(
         altitude_km=sweep_cfg.orbit.altitude_km,
