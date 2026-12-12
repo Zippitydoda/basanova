@@ -63,6 +63,15 @@ Inside the browser app (http://localhost:8501) you get a slim **Mission controls
 5. **Analysis & verification** *(collapsible drawer at the bottom)*:
    - Switch between **Compare runs** (pin up to 12 runs side by side), **Capacity sweep** (0..N Imaging + Processing + Downlink cycles/orbit), and **Hand-calc verification** (1-orbit constant-load closed-form benchmark).
 
+### 2b. Deploy to Streamlit Community Cloud
+
+Because this repository ships `requirements.txt` (`.[ui]`), you can host the interactive dashboard for free directly from GitHub so anyone with the link can use it in their browser:
+
+1. Push `main` to GitHub (`git push origin main`).
+2. Sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub and click **Create app**.
+3. Select repository `Zippitydoda/Spacecraft_Power_Simulator`, branch `main`, and main file path `app.py`.
+4. Open **Advanced settings**, choose **Python 3.13** (matching `.python-version`), and click **Deploy**.
+
 ### 3. Verify Against Closed-Form Hand Calculations (CLI)
 
 ```powershell
@@ -131,6 +140,7 @@ Both YAML and JSON configuration files are supported:
 ## Project Structure
 
 - `app.py` / `run_power_sim.py` — Root entry points for the Streamlit studio and CLI runner.
+- `requirements.txt` — Non-editable `.[ui]` package specification for Streamlit Community Cloud.
 - `configs/` — Baseline `spacecraft.yaml` and starter mission `scenarios/*.yaml`.
 - `src/basanova/`:
   - `__init__.py` — Headless public library API (`load_spacecraft`, `load_scenario`, `run_simulation`, `verify_constant_load_single_orbit`, `run_pass_capacity_sweep`).

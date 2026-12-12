@@ -1,0 +1,2 @@
+# Install the local basanova package (non-editably) with UI extras for Streamlit Community Cloud
+.[ui]
