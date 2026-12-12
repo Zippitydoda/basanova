@@ -23,6 +23,25 @@ from .state import (
 )
 
 
+def _render_capacity_truncation_notice(
+    tested_max: int,
+    max_passes: int,
+    orbital_period_min: float,
+    timing: PassTimingSpec,
+) -> None:
+    if tested_max >= max_passes:
+        return
+    cycle_min = 4.0 * timing.slew_min + timing.imaging_min + timing.processing_min + timing.downlink_min
+    st.info(
+        f"Stopped at **{tested_max} passes/orbit**: {tested_max + 1} cycles require "
+        f"{(tested_max + 1) * cycle_min:.1f} min, which exceeds the {orbital_period_min:.1f} min "
+        f"orbital period ({cycle_min:.1f} min/cycle including {4.0 * timing.slew_min:.1f} min of slews). "
+        "Shorten pass durations or raise orbit altitude to test more passes.",
+        title="Orbital period limit reached",
+        icon=":material/schedule:",
+    )
+
+
 @st.fragment
 def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig) -> None:
     """Render the interactive per-orbit pass-capacity sweep controls, table, and chart."""
@@ -108,6 +127,13 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
             icon=":material/info:",
         )
         return
+
+    _render_capacity_truncation_notice(
+        sweep.points[-1].passes_per_orbit if sweep.points else 0,
+        max_passes,
+        sweep.orbital_period_min,
+        timing,
+    )
 
     with st.grid(3, min_column_width=220):
         st.metric(

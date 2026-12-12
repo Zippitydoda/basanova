@@ -226,10 +226,15 @@ def test_vertical_sections_and_analysis_drawer_interactions(project_root: Path) 
     assert any(m.label == "1. Quiet orbit recovers?" for m in at.metric)
 
     at.number_input(key="cap_imaging_min").set_value(12.0)
+    at.number_input(key="cap_max_passes").set_value(4)
     _click_button_by_label(at, "Run pass capacity sweep")
     assert not at.exception
     longer_margin = at.session_state["capacity_sweep_result"].points[1].margin_wh_per_orbit
     assert longer_margin < base_margin - 2.0
+    assert any(
+        "Orbital period limit" in (getattr(i.proto, "title", "") or i.value) or "Stopped at" in i.value
+        for i in at.info
+    )
 
     # 4. Analysis & verification -> Hand-calc verification: verify PASS banner and 4-row table
     at.session_state["analysis_view"] = ANALYSIS_VERIFY

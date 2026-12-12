@@ -12,8 +12,8 @@ Each simulation builds and executes a multi-model Basilisk task (`epsSimTask`):
 
 1. **`spacecraft.Spacecraft` + `simIncludeGravBody`** — 3D two-body Earth orbital propagation (`r_BN_N`, `v_BN_N`) at any configurable altitude, inclination, RAAN, and starting orbital phase (`dawn`, `noon`, or custom true anomaly).
 2. **`eclipse.Eclipse`** — Conical Earth shadow calculation against a fixed Sun at 1 AU along +X (`shadowFactor` in [0, 1]).
-3. **`MissionActivityController` (`sysModel.SysModel`)** — Resolves scheduled mission activities, computes 3D kinematic pointing (`sigma_BN` MRPs) with rest-to-rest cubic smoothstep quaternion SLERP during slews, applies automatic eclipse heater logic, optionally latches bus shutdown on `halt_on_breach`, and commands each onboard component's power draw.
-4. **`simpleSolarPanel.SimpleSolarPanel`** — Computes solar power generation from `shadowFactor`, solar flux at 1 AU, and 3D attitude incidence cosine loss (`max(0, n_N · s_N)`). Also supports `fixed_fraction` and `zero_off_sun` modes.
+3. **`MissionActivityController` (`sysModel.SysModel`)** — Resolves scheduled mission activities, computes 3D kinematic pointing (`sigma_BN` MRPs) with rest-to-rest cubic smoothstep quaternion SLERP during slews, applies automatic eclipse heater logic, and commands each onboard component's power draw.
+4. **`simpleSolarPanel.SimpleSolarPanel`** — Computes solar power generation from `shadowFactor`, solar flux at 1 AU, and 3D attitude incidence cosine loss (`max(0, n_N · s_N)`).
 5. **`simplePowerSink.SimplePowerSink` (1 per component; 8 in default EarthScout-100)** — One dedicated Basilisk power sink node per configured component (`flight_computer`, `reaction_wheels`, `star_tracker`, `gps_receiver`, `camera`, `data_processor`, `radio`, `heaters`).
 6. **`simpleBattery.SimpleBattery`** — Sums net bus power across the solar array and all component sinks and integrates stored energy in Joules (default 500 Wh = 1,800,000 J, clamped to [0, E_cap]).
 
