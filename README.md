@@ -144,7 +144,7 @@ Both YAML and JSON configuration files are supported:
   - `verification.py` — Closed-form cylindrical-shadow analytical benchmark vs. Basilisk.
   - `capacity.py` — Per-orbit pass-capacity sweep runner and report formatter.
   - `cli.py` — Argument parser and CLI workflow (with lazy `[ui]` imports for plotting).
-  - `dashboard/` — Modular Streamlit UI package (`__init__.py`, `state.py`, `sidebar.py`, `sections_setup.py`, `tabs_visuals.py`, `tabs_mission.py`, `tabs_analysis.py`) and `dashboard_helpers.py` for pure-Python table transforms.
+  - `dashboard/` — Modular Streamlit UI package (`__init__.py`, `layout.py`, `cache.py`, `state.py`, `sidebar.py`, `sections_setup.py`, `tabs_visuals.py`, `tabs_mission.py`, `tabs_analysis.py`) and `dashboard_helpers.py` for pure-Python table transforms.
   - `plotly_charts.py`, `plotting.py`, `telemetry_utils.py` — Interactive Plotly telemetry/comparison charts, Matplotlib exports, and segment/decimation helpers.
   - `visualizer.py`, `_viz_player.py`, `_visualizer_template.py`, `assets/visualizer/` — Decoupled HTML5 Canvas 3D/2D cockpit serializer and static HTML/CSS/JS assets.
 - `.github/workflows/ci.yml` — Automated GitHub Actions CI running Pylint and `pytest`.

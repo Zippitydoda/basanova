@@ -7,11 +7,8 @@ import streamlit as st
 from ..dashboard_helpers import config_cache_key
 from ..models import ScenarioConfig, SpacecraftConfig
 from ..results import SimulationResult
-from .state import (
-    SidebarConfig,
-    cached_realtime_viz_html,
-    cached_telemetry_figure,
-)
+from .cache import cached_realtime_viz_html, cached_telemetry_figure
+from .state import SidebarConfig, StateKeys
 
 
 def render_viz_tab(
@@ -51,7 +48,7 @@ def render_telemetry_tab(result: SimulationResult) -> None:
         summary = result.summary
         st.plotly_chart(
             cached_telemetry_figure(result, sim_key, "minutes"),
-            key="telemetry_chart",
+            key=StateKeys.TELEMETRY_CHART,
             alt=(
                 f"Telemetry for {result.scenario.name}: lowest SoC {summary.min_soc_pct:.1f}%, "
                 f"final SoC {summary.final_soc_pct:.1f}%, average solar {summary.avg_solar_power_w:.1f} W "

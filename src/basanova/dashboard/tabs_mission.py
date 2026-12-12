@@ -8,11 +8,8 @@ import streamlit as st
 
 from ..dashboard_helpers import comparison_summary_df, config_cache_key
 from ..models import SpacecraftConfig
-from .state import (
-    DASHBOARD_STATE,
-    StateKeys,
-    cached_comparison_figure,
-)
+from .cache import cached_comparison_figure
+from .state import DASHBOARD_STATE, StateKeys
 
 
 def _schedule_column_config(base_spacecraft: SpacecraftConfig) -> dict[str, Any]:
@@ -72,7 +69,7 @@ def render_schedule_section(base_spacecraft: SpacecraftConfig) -> None:
             "Edit scheduled mission activities and component power draws, then apply changes to re-simulate."
         )
 
-        with st.form("schedule_and_components_form", border=False):
+        with st.form(StateKeys.SCHEDULE_FORM, border=False):
             st.markdown("**Mission activity schedule**")
             edited_events_df = st.data_editor(
                 DASHBOARD_STATE.events_df,
@@ -134,7 +131,7 @@ def _render_compare_results() -> None:
             st.dataframe(
                 comparison_summary_df(filtered_runs),
                 hide_index=True,
-                key="compare_summary_df",
+                key=StateKeys.COMPARE_SUMMARY_DF,
                 column_config={
                     "Min SoC (%)": st.column_config.ProgressColumn(
                         "Min SoC", min_value=0.0, max_value=100.0, format="%.1f%%"
@@ -149,7 +146,7 @@ def _render_compare_results() -> None:
             st.markdown("**Overlaid battery & solar comparison**")
             st.plotly_chart(
                 cached_comparison_figure(filtered_runs, compare_key, "orbits"),
-                key="compare_chart",
+                key=StateKeys.COMPARE_CHART,
                 alt=f"Overlaid battery SoC and solar generation comparison across {len(filtered_runs)} pinned runs",
             )
 

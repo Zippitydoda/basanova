@@ -12,15 +12,13 @@ from ..capacity import (
 from ..dashboard_helpers import config_cache_key
 from ..models import SpacecraftConfig
 from ..verification import build_constant_load_benchmark_configs, verification_summary_rows
-from .state import (
-    DASHBOARD_STATE,
-    SidebarConfig,
-    StateKeys,
+from .cache import (
     cached_capacity_sweep_figure,
     cached_pass_capacity_sweep,
     cached_telemetry_figure,
     cached_verify,
 )
+from .state import DASHBOARD_STATE, SidebarConfig, StateKeys
 
 
 def _render_capacity_truncation_notice(
@@ -52,7 +50,7 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
             "current sidebar spacecraft sizing, orbit geometry, and initial SoC."
         )
 
-        with st.form("capacity_sweep_form", border=False):
+        with st.form(StateKeys.CAPACITY_FORM, border=False):
             cols = st.columns(4)
             timing = PassTimingSpec(
                 imaging_min=float(
@@ -189,7 +187,7 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
         st.dataframe(
             sweep_df,
             hide_index=True,
-            key="capacity_sweep_df",
+            key=StateKeys.CAPACITY_SWEEP_DF,
             column_config={
                 "passes": st.column_config.NumberColumn("Passes / orbit", format="%d"),
                 "status": st.column_config.TextColumn("Status"),
@@ -212,7 +210,7 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
         st.markdown("**SoC & margin vs. pass workload**")
         st.plotly_chart(
             cached_capacity_sweep_figure(sweep, sweep_cache_key, active_spacecraft.battery.min_soc_pct),
-            key="capacity_sweep_chart",
+            key=StateKeys.CAPACITY_SWEEP_CHART,
             alt=(
                 f"Minimum and final battery SoC versus passes per orbit; "
                 f"up to {sweep.max_sustainable_passes} passes per orbit stay power positive"
@@ -290,7 +288,7 @@ def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -
             st.dataframe(
                 verification_df,
                 hide_index=True,
-                key="verify_df",
+                key=StateKeys.VERIFY_DF,
                 column_config={
                     "metric": st.column_config.TextColumn("Metric"),
                     "hand": st.column_config.NumberColumn("Closed-form hand formula", format="%.4f"),
@@ -310,7 +308,7 @@ def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -
                     config_cache_key(verify_spacecraft, verify_scenario),
                     "minutes",
                 ),
-                key="verify_chart",
+                key=StateKeys.VERIFY_CHART,
                 alt=(
                     f"Single-orbit verification telemetry at {test_load_w:.0f} W constant load; "
                     f"final SoC reaches {benchmark.bsk_final_soc_pct:.2f}%"

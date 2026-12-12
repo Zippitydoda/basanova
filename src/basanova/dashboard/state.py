@@ -1,41 +1,67 @@
-"""Shared Streamlit session state, cached loaders/runners, and sidebar configuration dataclasses."""
+"""Shared Streamlit session state, widget keys, and configuration DTOs."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pandas as pd
 import streamlit as st
 
-from ..capacity import CapacitySweepConfig, CapacitySweepResult, run_pass_capacity_sweep
+from ..capacity import CapacitySweepResult
 from ..dashboard_helpers import (
     ScenarioUpdate,
     apply_bus_overrides,
     build_updated_scenario,
     components_to_dataframe,
-    config_cache_key,
     dataframe_to_component_overrides,
     dataframe_to_events,
     events_to_dataframe,
 )
-from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig, load_scenario, load_spacecraft
-from ..paths import scenarios_dir
-from ..plotly_charts import (
-    build_capacity_sweep_figure,
-    build_comparison_figure,
-    build_telemetry_figure,
-)
+from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig
 from ..results import SimulationResult
-from ..simulation import run_simulation
-from ..verification import HandCalcBenchmark, verify_constant_load_single_orbit
-from ..visualizer import build_realtime_visualizer_html
+from .cache import (
+    PRESET_ORDER,
+    cached_capacity_sweep_figure,
+    cached_comparison_figure,
+    cached_load_scenario,
+    cached_load_spacecraft,
+    cached_pass_capacity_sweep,
+    cached_realtime_viz_html,
+    cached_run_simulation,
+    cached_telemetry_figure,
+    cached_verify,
+    discover_presets,
+)
 
-if TYPE_CHECKING:
-    import plotly.graph_objects as go
+__all__ = [
+    "DASHBOARD_STATE",
+    "MAX_PINNED_RUNS",
+    "ORBIT_TYPE_PRESETS",
+    "PRESET_ORDER",
+    "BusSizingSettings",
+    "DashboardState",
+    "OrbitSidebarSettings",
+    "OrbitSummaryInfo",
+    "SidebarConfig",
+    "StateKeys",
+    "assemble_active_configs",
+    "cached_capacity_sweep_figure",
+    "cached_comparison_figure",
+    "cached_load_scenario",
+    "cached_load_spacecraft",
+    "cached_pass_capacity_sweep",
+    "cached_realtime_viz_html",
+    "cached_run_simulation",
+    "cached_telemetry_figure",
+    "cached_verify",
+    "detect_orbit_type",
+    "discover_presets",
+    "init_session_state",
+    "load_preset_into_state",
+]
 
-PRESET_ORDER = ["easy", "on_the_edge", "too_much", "basic"]
 MAX_PINNED_RUNS = 12
 
 ORBIT_TYPE_PRESETS: dict[str, tuple[float, float]] = {
@@ -102,108 +128,6 @@ class OrbitSummaryInfo:
     ecl_min: float
 
 
-@st.cache_data(show_spinner=False, max_entries=16)
-def cached_load_spacecraft(path_str: str) -> SpacecraftConfig:
-    """Load and cache SpacecraftConfig by filesystem path."""
-    return load_spacecraft(path_str)
-
-
-@st.cache_data(show_spinner=False, max_entries=16)
-def cached_load_scenario(path_str: str) -> ScenarioConfig:
-    """Load and cache ScenarioConfig by filesystem path."""
-    return load_scenario(path_str)
-
-
-@st.cache_data(
-    show_spinner="Running Basilisk power simulation...",
-    max_entries=64,
-    hash_funcs={SpacecraftConfig: config_cache_key, ScenarioConfig: config_cache_key},
-)
-def cached_run_simulation(
-    spacecraft_cfg: SpacecraftConfig,
-    scenario_cfg: ScenarioConfig,
-) -> SimulationResult:
-    """Run and cache a Basilisk simulation keyed by canonical spacecraft and scenario configs."""
-    return run_simulation(spacecraft_cfg, scenario_cfg)
-
-
-@st.cache_data(
-    show_spinner="Running closed-form verification benchmark...",
-    max_entries=16,
-    hash_funcs={SpacecraftConfig: config_cache_key, ScenarioConfig: config_cache_key},
-)
-def cached_verify(
-    spacecraft_cfg: SpacecraftConfig,
-    scenario_cfg: ScenarioConfig,
-) -> tuple[HandCalcBenchmark, SimulationResult]:
-    """Run and cache the analytical hand-calculation benchmark."""
-    return verify_constant_load_single_orbit(spacecraft_cfg, scenario_cfg)
-
-
-@st.cache_data(
-    show_spinner="Running pass capacity sweep...",
-    max_entries=16,
-    hash_funcs={SpacecraftConfig: config_cache_key, CapacitySweepConfig: config_cache_key},
-)
-def cached_pass_capacity_sweep(
-    spacecraft_cfg: SpacecraftConfig,
-    sweep_cfg: CapacitySweepConfig,
-) -> CapacitySweepResult:
-    """Run and cache a multi-pass per-orbit capacity sweep."""
-    return run_pass_capacity_sweep(spacecraft_cfg, sweep_cfg)
-
-
-@st.cache_data(show_spinner="Building 3D orbit visualizer...", max_entries=24)
-def cached_realtime_viz_html(
-    _result: SimulationResult,
-    sim_key: str,  # pylint: disable=unused-argument
-) -> str:
-    """Build and cache real-time Canvas visualizer HTML keyed by serialized config ``sim_key``."""
-    return build_realtime_visualizer_html(_result)
-
-
-@st.cache_data(show_spinner=False, max_entries=32)
-def cached_telemetry_figure(
-    _result: SimulationResult,
-    sim_key: str,  # pylint: disable=unused-argument
-    x_mode: str,
-) -> go.Figure:
-    """Build and cache the 3-panel telemetry Plotly figure keyed by simulation config and X-axis mode."""
-    return build_telemetry_figure(_result, x_mode=x_mode)
-
-
-@st.cache_data(show_spinner=False, max_entries=16)
-def cached_comparison_figure(
-    _named_runs: list[tuple[str, SimulationResult]],
-    compare_key: str,  # pylint: disable=unused-argument
-    x_mode: str,
-) -> go.Figure:
-    """Build and cache the multi-run comparison figure keyed by selected runs and X-axis mode."""
-    return build_comparison_figure(_named_runs, x_mode=x_mode)
-
-
-@st.cache_data(show_spinner=False, max_entries=16)
-def cached_capacity_sweep_figure(
-    _sweep: CapacitySweepResult,
-    sweep_key: str,  # pylint: disable=unused-argument
-    min_soc_limit_pct: float,
-) -> go.Figure:
-    """Build and cache the pass-capacity sweep chart keyed by sweep parameters."""
-    return build_capacity_sweep_figure(_sweep, min_soc_limit_pct=min_soc_limit_pct)
-
-
-@st.cache_data(show_spinner=False, ttl="5m", max_entries=1)
-def discover_presets() -> dict[str, Path]:
-    """Return ordered starter scenario YAML paths from the resolved scenarios directory."""
-    found = {p.stem: p for p in sorted(scenarios_dir().glob("*.yaml"))}
-    ordered: dict[str, Path] = {}
-    for key in PRESET_ORDER:
-        if key in found:
-            ordered[key] = found.pop(key)
-    ordered.update(found)
-    return ordered
-
-
 def detect_orbit_type(inclination_deg: float, raan_deg: float) -> str:
     """Return matching orbit plane preset key for ``(inclination_deg, raan_deg)`` or ``'custom'``."""
     for preset_key, (preset_inc, preset_raan) in ORBIT_TYPE_PRESETS.items():
@@ -255,6 +179,15 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     CAP_MAX_PASSES = "cap_max_passes"
     VERIFY_LOAD_W = "verify_load_w"
     VERIFY_INIT_SOC = "verify_init_soc"
+    SCHEDULE_FORM = "schedule_and_components_form"
+    CAPACITY_FORM = "capacity_sweep_form"
+    TELEMETRY_CHART = "telemetry_chart"
+    COMPARE_SUMMARY_DF = "compare_summary_df"
+    COMPARE_CHART = "compare_chart"
+    CAPACITY_SWEEP_DF = "capacity_sweep_df"
+    CAPACITY_SWEEP_CHART = "capacity_sweep_chart"
+    VERIFY_DF = "verify_df"
+    VERIFY_CHART = "verify_chart"
 
 
 class DashboardState:
@@ -428,47 +361,34 @@ def init_session_state(base_spacecraft: SpacecraftConfig, presets: dict[str, Pat
     DASHBOARD_STATE.init_if_needed(base_spacecraft, presets)
 
 
-def build_active_simulation(
+def assemble_active_configs(
     base_spacecraft: SpacecraftConfig,
     cfg: SidebarConfig,
-) -> tuple[SpacecraftConfig, ScenarioConfig, SimulationResult]:
-    """Assemble active configs from dashboard/editor state and execute the cached simulation."""
+) -> tuple[SpacecraftConfig, ScenarioConfig]:
+    """Assemble validated active spacecraft and scenario configs from dashboard state."""
     base_scenario = DASHBOARD_STATE.base_scenario
-    try:
-        active_spacecraft = apply_bus_overrides(
-            base_spacecraft,
-            max_solar_power_w=cfg.bus.max_solar_w,
-            battery_capacity_wh=cfg.bus.battery_wh,
-            min_soc_pct=cfg.bus.min_soc_limit,
-            component_watt_overrides=dataframe_to_component_overrides(DASHBOARD_STATE.comp_df),
-        )
-        active_events = dataframe_to_events(
-            DASHBOARD_STATE.events_df,
-            base_events=base_scenario.events,
-        )
-        active_scenario = build_updated_scenario(
-            base_scenario,
-            ScenarioUpdate(
-                orbit=cfg.orbit.to_orbit_spec(
-                    start_at=base_scenario.orbit.start_at,
-                    initial_true_anomaly_deg=base_scenario.orbit.initial_true_anomaly_deg,
-                    time_step_sec=base_scenario.orbit.time_step_sec,
-                ),
-                initial_soc_pct=cfg.bus.initial_soc,
-                auto_eclipse_heaters=base_scenario.auto_eclipse_heaters,
-                events=active_events,
+    active_spacecraft = apply_bus_overrides(
+        base_spacecraft,
+        max_solar_power_w=cfg.bus.max_solar_w,
+        battery_capacity_wh=cfg.bus.battery_wh,
+        min_soc_pct=cfg.bus.min_soc_limit,
+        component_watt_overrides=dataframe_to_component_overrides(DASHBOARD_STATE.comp_df),
+    )
+    active_events = dataframe_to_events(
+        DASHBOARD_STATE.events_df,
+        base_events=base_scenario.events,
+    )
+    active_scenario = build_updated_scenario(
+        base_scenario,
+        ScenarioUpdate(
+            orbit=cfg.orbit.to_orbit_spec(
+                start_at=base_scenario.orbit.start_at,
+                initial_true_anomaly_deg=base_scenario.orbit.initial_true_anomaly_deg,
+                time_step_sec=base_scenario.orbit.time_step_sec,
             ),
-        )
-        result = cached_run_simulation(active_spacecraft, active_scenario)
-    except ValueError as exc:
-        st.error(str(exc), title="Configuration error", icon=":material/error:")
-        st.button(
-            "Revert schedule to preset",
-            icon=":material/undo:",
-            key=StateKeys.REVERT_SCHEDULE_BTN,
-            on_click=DASHBOARD_STATE.update_schedule,
-            args=(events_to_dataframe(base_scenario.events),),
-        )
-        st.stop()
-
-    return active_spacecraft, active_scenario, result
+            initial_soc_pct=cfg.bus.initial_soc,
+            auto_eclipse_heaters=base_scenario.auto_eclipse_heaters,
+            events=active_events,
+        ),
+    )
+    return active_spacecraft, active_scenario
