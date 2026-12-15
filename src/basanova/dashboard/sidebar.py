@@ -11,6 +11,7 @@ from ..models import SpacecraftConfig
 from ..results import SimulationResult
 from .state import (
     DASHBOARD_STATE,
+    MAX_PIN_LABEL_CHARS,
     MAX_PINNED_RUNS,
     OrbitSummaryInfo,
     SidebarConfig,
@@ -79,7 +80,7 @@ def render_sidebar_footer(
         f"{cfg.selected_preset.replace('_', ' ').title()} | "
         f"{cfg.orbit.altitude_km:.0f}km i={cfg.orbit.inclination_deg:.0f}° | "
         f"{cfg.bus.max_solar_w:.0f}W/{cfg.bus.battery_wh:.0f}Wh"
-    )
+    )[:MAX_PIN_LABEL_CHARS]
     DASHBOARD_STATE.sync_default_pin_label(default_pin_label)
 
     with st.sidebar:
@@ -90,6 +91,7 @@ def render_sidebar_footer(
             run_label = st.text_input(
                 "Run label for comparison",
                 key=StateKeys.PIN_RUN_LABEL,
+                max_chars=MAX_PIN_LABEL_CHARS,
                 label_visibility="collapsed",
                 placeholder="Name this run to compare...",
             )

@@ -13,6 +13,7 @@ import subprocess
 import numpy as np
 import pytest
 
+from basanova._viz_player import _safe_json_for_script
 from basanova.capacity import CapacitySweepConfig, run_pass_capacity_sweep
 from basanova.dashboard_helpers import comparison_summary_df
 from basanova.models import OrbitSpec, ScenarioConfig, ScheduledEvent, SpacecraftConfig
@@ -400,3 +401,28 @@ def test_realtime_visualizer_playback_stops_at_end_and_replays_in_node(
 
     proc = subprocess.run([node_exe, str(harness_js), str(player_js)], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"Canvas playback test failed:\n{proc.stderr}\n{proc.stdout}"
+
+
+def test_comparison_hovertemplate_escapes_labels_and_visualizer_enforces_csp(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+) -> None:
+    """Verify Plotly comparison labels are HTML-escaped, template-isolated, and HTML player ships strict CSP."""
+    res = run_simulation(spacecraft_cfg, load_preset("easy"), num_orbits=1.0)
+    evil_label = '<img src=x onerror=alert(1)> %{x} <extra>bad</extra>'
+    fig = build_comparison_figure([(evil_label, res)], x_mode="orbits")
+
+    for trace in fig.data:
+        assert "<img" not in trace.name
+        assert "<img" not in trace.hovertemplate
+        assert "<extra>bad</extra>" not in trace.hovertemplate
+        assert "%{x}" not in trace.hovertemplate
+        assert "%{meta}" in trace.hovertemplate
+        assert "&lt;img src=x onerror=alert(1)&gt;" in trace.meta
+
+    html_doc = build_realtime_visualizer_html(res)
+    assert 'http-equiv="Content-Security-Policy"' in html_doc
+    assert "default-src 'none'" in html_doc
+
+    with pytest.raises(ValueError):
+        _safe_json_for_script({"bad": float("nan")})

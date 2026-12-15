@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,6 +12,8 @@ import numpy as np
 import pandas as pd
 
 from .models import (
+    MAX_EVENTS,
+    MAX_ORBITS,
     ComponentSpec,
     OrbitSpec,
     ScenarioConfig,
@@ -18,6 +21,8 @@ from .models import (
     SpacecraftConfig,
 )
 from .results import SimulationResult
+
+MAX_ORBIT_SELECTOR_ITEMS = 500
 
 
 def config_cache_key(*configs: object) -> str:
@@ -111,6 +116,10 @@ def _parse_orbit_field(raw_val: Any) -> str | int | list[int]:
         return "absolute"
     if "," in text:
         parts = [part.strip() for part in text.split(",")]
+        if len(parts) > MAX_ORBIT_SELECTOR_ITEMS:
+            raise ValueError(
+                f"Invalid orbit selector; at most {MAX_ORBIT_SELECTOR_ITEMS} comma-separated orbits are allowed."
+            )
         if not parts or any(not p for p in parts):
             raise ValueError(
                 f"Invalid orbit selector {raw_val!r}; expected comma-separated positive integers (e.g. '1,2')."
@@ -123,9 +132,9 @@ def _parse_orbit_field(raw_val: Any) -> str | int | list[int]:
                 raise ValueError(
                     f"Invalid orbit selector {raw_val!r}; '{part}' is not a positive integer."
                 ) from exc
-            if num <= 0:
+            if num <= 0 or num > int(MAX_ORBITS):
                 raise ValueError(
-                    f"Invalid orbit selector {raw_val!r}; orbit numbers must be >= 1."
+                    f"Invalid orbit selector {raw_val!r}; orbit numbers must be in [1, {int(MAX_ORBITS)}]."
                 )
             parsed.append(num)
         return parsed
@@ -135,9 +144,9 @@ def _parse_orbit_field(raw_val: Any) -> str | int | list[int]:
         raise ValueError(
             f"Invalid orbit selector {raw_val!r}; expected 'all', 'absolute', a positive integer, or '1,2'."
         ) from exc
-    if not fval.is_integer() or int(fval) <= 0:
+    if not math.isfinite(fval) or not fval.is_integer() or int(fval) <= 0 or int(fval) > int(MAX_ORBITS):
         raise ValueError(
-            f"Invalid orbit selector {raw_val!r}; orbit number must be a positive integer."
+            f"Invalid orbit selector {raw_val!r}; orbit number must be a positive integer in [1, {int(MAX_ORBITS)}]."
         )
     return int(fval)
 
@@ -191,7 +200,11 @@ def _row_to_scheduled_event(
     duration_min = row.get("duration_min", 1.0)
     if pd.isna(start_min) or pd.isna(duration_min):
         return None
-    duration_sec = float(duration_min) * 60.0
+    start_min_f = float(start_min)
+    duration_min_f = float(duration_min)
+    if not math.isfinite(start_min_f) or not math.isfinite(duration_min_f):
+        raise ValueError("Scheduled event start_min and duration_min must be finite numbers.")
+    duration_sec = duration_min_f * 60.0
     if duration_sec <= 0:
         return None
 
@@ -210,7 +223,7 @@ def _row_to_scheduled_event(
 
     return ScheduledEvent(
         activity=activity_name,
-        start_sec=max(0.0, float(start_min) * 60.0),
+        start_sec=max(0.0, start_min_f * 60.0),
         duration_sec=duration_sec,
         orbit=orbit_val,
         pointing=matched.pointing if matched else None,
@@ -235,6 +248,8 @@ def dataframe_to_events(
     """
     if df is None or df.empty:
         return []
+    if len(df) > MAX_EVENTS:
+        raise ValueError(f"Scheduled event row count ({len(df)}) exceeds safety limit of {MAX_EVENTS}")
 
     events: list[ScheduledEvent] = []
     has_base_idx_col = "_base_idx" in df.columns
@@ -272,6 +287,8 @@ def dataframe_to_component_overrides(df: pd.DataFrame) -> dict[tuple[str, str], 
         component_name = str(row["component"])
         mode_name = str(row["mode"])
         watts = float(row["watts"]) if not pd.isna(row["watts"]) else 0.0
+        if not math.isfinite(watts):
+            raise ValueError(f"Component '{component_name}' mode '{mode_name}' wattage must be finite.")
         overrides[(component_name, mode_name)] = max(0.0, watts)
     return overrides
 

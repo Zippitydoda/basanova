@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -89,7 +90,7 @@ def _add_soc_and_power_traces(
     )
 
     display_activities = display_activity_series(result)
-    plot_activities = [display_activities[int(i)] for i in plot_idx]
+    plot_activities = [html.escape(display_activities[int(i)], quote=True) for i in plot_idx]
     fig.add_trace(
         go.Scatter(
             x=x_plot,
@@ -177,6 +178,7 @@ def _add_activity_ribbon_traces(fig: go.Figure, result: SimulationResult, x: np.
         x1 = float(x[min(seg_end, len(x) - 1)])
         show_legend = activity not in seen_activities
         seen_activities.add(activity)
+        safe_activity = html.escape(activity, quote=True)
         fig.add_trace(
             go.Scatter(
                 x=[x0, x1, x1, x0],
@@ -185,7 +187,7 @@ def _add_activity_ribbon_traces(fig: go.Figure, result: SimulationResult, x: np.
                 fillcolor=ACTIVITY_COLORS.get(activity, "#64748b"),
                 line={"width": 0},
                 mode="lines",
-                name=f"Act: {activity}",
+                name=f"Act: {safe_activity}",
                 legendgroup=f"act_{activity}",
                 showlegend=show_legend,
                 hoverinfo="skip",
@@ -314,16 +316,18 @@ def build_comparison_figure(
         x = result.orbit_number if x_mode == "orbits" else result.time_min
         plot_idx = _decimate_plot_indices(result, max_points=1200)
         x_plot = x[plot_idx]
+        safe_label = html.escape(label, quote=True)
 
         fig.add_trace(
             go.Scatter(
                 x=x_plot,
                 y=result.battery_soc_pct[plot_idx],
                 mode="lines",
-                name=f"{label} (min {result.summary.min_soc_pct:.1f}%)",
+                name=f"{safe_label} (min {result.summary.min_soc_pct:.1f}%)",
+                meta=safe_label,
                 legendgroup=label,
                 line={"color": color, "width": 2.5},
-                hovertemplate=f"<b>{label}</b>: %{{y:.2f}}%<extra></extra>",
+                hovertemplate="<b>%{meta}</b>: %{y:.2f}%<extra></extra>",
             ),
             row=1,
             col=1,
@@ -333,11 +337,12 @@ def build_comparison_figure(
                 x=x_plot,
                 y=result.solar_power_w[plot_idx],
                 mode="lines",
-                name=label,
+                name=safe_label,
+                meta=safe_label,
                 legendgroup=label,
                 showlegend=False,
                 line={"color": color, "width": 1.7},
-                hovertemplate=f"<b>{label}</b>: %{{y:.1f}} W<extra></extra>",
+                hovertemplate="<b>%{meta}</b>: %{y:.1f} W<extra></extra>",
             ),
             row=2,
             col=1,
@@ -347,11 +352,12 @@ def build_comparison_figure(
                 x=x_plot,
                 y=result.total_load_w[plot_idx],
                 mode="lines",
-                name=label,
+                name=safe_label,
+                meta=safe_label,
                 legendgroup=label,
                 showlegend=False,
                 line={"color": color, "width": 1.7},
-                hovertemplate=f"<b>{label}</b>: %{{y:.1f}} W<extra></extra>",
+                hovertemplate="<b>%{meta}</b>: %{y:.1f} W<extra></extra>",
             ),
             row=3,
             col=1,

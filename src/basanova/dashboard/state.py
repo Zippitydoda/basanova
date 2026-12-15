@@ -37,6 +37,7 @@ from .cache import (
 
 __all__ = [
     "DASHBOARD_STATE",
+    "MAX_PIN_LABEL_CHARS",
     "MAX_PINNED_RUNS",
     "ORBIT_TYPE_PRESETS",
     "PRESET_ORDER",
@@ -63,6 +64,7 @@ __all__ = [
 ]
 
 MAX_PINNED_RUNS = 12
+MAX_PIN_LABEL_CHARS = 120
 
 ORBIT_TYPE_PRESETS: dict[str, tuple[float, float]] = {
     "equatorial": (0.0, 0.0),
@@ -315,7 +317,7 @@ class DashboardState:
         if len(self.pinned_runs) >= MAX_PINNED_RUNS:
             return None
         existing_names = {label for label, _ in self.pinned_runs}
-        base_label = run_label.strip() or default_label
+        base_label = run_label.strip()[:MAX_PIN_LABEL_CHARS] or default_label[:MAX_PIN_LABEL_CHARS]
         final_label = base_label
         suffix = 2
         while final_label in existing_names:

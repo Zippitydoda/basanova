@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from basanova.dashboard_helpers import (
+    MAX_ORBIT_SELECTOR_ITEMS,
     ScenarioUpdate,
     apply_bus_overrides,
     build_updated_scenario,
@@ -20,6 +21,7 @@ from basanova.dashboard_helpers import (
     events_to_dataframe,
 )
 from basanova.models import (
+    MAX_ORBITS,
     OrbitSpec,
     ScenarioConfig,
     ScheduledEvent,
@@ -285,3 +287,29 @@ def test_comparison_summary_table(
     assert list(comp["Power Positive"]) == ["Yes", "No"]
     assert pd.isna(comp.loc[0, "Breach Time (min)"])
     assert comp.loc[1, "Breach Time (min)"] == pytest.approx(142.3)
+
+
+def test_dashboard_helpers_reject_non_finite_and_oversized_orbit_inputs() -> None:
+    """Reject inf/nan numeric entries, oversized orbit lists, and out-of-bounds orbit indices."""
+    inf_event_df = pd.DataFrame(
+        [{"orbit": "all", "start_min": float("inf"), "duration_min": 5.0, "activity": "imaging"}]
+    )
+    with pytest.raises(ValueError, match="finite"):
+        dataframe_to_events(inf_event_df)
+
+    inf_comp_df = pd.DataFrame([{"component": "radio", "mode": "high", "watts": float("inf")}])
+    with pytest.raises(ValueError, match="finite"):
+        dataframe_to_component_overrides(inf_comp_df)
+
+    oversized_orbits = ",".join("1" for _ in range(MAX_ORBIT_SELECTOR_ITEMS + 1))
+    df_many = pd.DataFrame(
+        [{"orbit": oversized_orbits, "start_min": 1.0, "duration_min": 2.0, "activity": "imaging"}]
+    )
+    with pytest.raises(ValueError, match="Invalid orbit selector"):
+        dataframe_to_events(df_many)
+
+    df_huge_orb = pd.DataFrame(
+        [{"orbit": str(int(MAX_ORBITS) + 1), "start_min": 1.0, "duration_min": 2.0, "activity": "imaging"}]
+    )
+    with pytest.raises(ValueError, match="Invalid orbit selector"):
+        dataframe_to_events(df_huge_orb)

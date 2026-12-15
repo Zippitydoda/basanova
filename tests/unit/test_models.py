@@ -12,6 +12,9 @@ import pytest
 
 from basanova.models import (
     MAX_CONFIG_BYTES,
+    MAX_EVENTS,
+    MAX_EXPANDED_EVENTS,
+    MAX_YAML_ALIASES,
     ActivityTemplate,
     ComponentSpec,
     ScenarioConfig,
@@ -356,3 +359,91 @@ def test_load_scenario_end_time_syntax_and_malformed_events(
     )
     with pytest.raises(ValueError, match="booleans"):
         load_scenario(bool_list_orbit)
+
+
+def test_security_rejects_non_finite_values_and_extreme_dos_bounds(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+    tmp_path: Path,
+) -> None:
+    """Reject NaN/inf inputs, sub-millisecond time steps, unbounded num_orbits, and excessive event counts."""
+    nan_json = tmp_path / "nan_scen.json"
+    nan_json.write_text('{"orbit": {"altitude_km": NaN}}', encoding="utf-8")
+    with pytest.raises(ValueError, match="Non-finite JSON constant"):
+        load_scenario(nan_json)
+
+    inf_yaml = tmp_path / "inf_scen.yaml"
+    inf_yaml.write_text("orbit:\n  altitude_km: .inf\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="finite number"):
+        load_scenario(inf_yaml)
+
+    nan_sc = dataclasses.replace(spacecraft_cfg, mass_kg=float("nan"))
+    with pytest.raises(ValueError, match="mass_kg"):
+        nan_sc.validate()
+
+    nan_vec_sc = dataclasses.replace(
+        spacecraft_cfg,
+        solar_array=dataclasses.replace(spacecraft_cfg.solar_array, panel_normal_B=(float("nan"), 0.0, 1.0)),
+    )
+    with pytest.raises(ValueError, match="finite"):
+        nan_vec_sc.validate()
+
+    basic = load_preset("basic")
+    sub_ns_scen = dataclasses.replace(
+        basic,
+        orbit=dataclasses.replace(basic.orbit, num_orbits=1e-9, time_step_sec=1e-10),
+    )
+    with pytest.raises(ValueError, match="time_step_sec"):
+        sub_ns_scen.validate_against(spacecraft_cfg)
+
+    huge_orbits = dataclasses.replace(
+        basic,
+        orbit=dataclasses.replace(basic.orbit, num_orbits=1e8, time_step_sec=1e8),
+    )
+    with pytest.raises(ValueError, match="exceeds safety limit"):
+        huge_orbits.validate_against(spacecraft_cfg)
+
+    many_events = [
+        ScheduledEvent(activity="imaging", start_sec=float(i), duration_sec=0.5, orbit=1)
+        for i in range(MAX_EVENTS + 1)
+    ]
+    with pytest.raises(ValueError, match="exceeds safety limit"):
+        dataclasses.replace(basic, events=many_events).validate_against(spacecraft_cfg)
+
+    exp_events = [
+        ScheduledEvent(activity="imaging", start_sec=float(i) * 2.0, duration_sec=1.0, orbit="all")
+        for i in range(25)
+    ]
+    with pytest.raises(ValueError, match="exceeds safety limit"):
+        dataclasses.replace(
+            basic,
+            orbit=dataclasses.replace(basic.orbit, num_orbits=MAX_EXPANDED_EVENTS // 20, time_step_sec=1000.0),
+            events=exp_events,
+        ).validate_against(spacecraft_cfg)
+
+
+def test_security_rejects_yaml_alias_bombs_non_regular_paths_and_malformed_types(
+    tmp_path: Path,
+) -> None:
+    """Reject YAML alias expansion bombs, non-regular files, and malformed schema container types."""
+    alias_lines = ["name: Bomb", "a: &a [1, 1]", "b:"]
+    alias_lines.extend("  - *a" for _ in range(MAX_YAML_ALIASES + 5))
+    bomb_yaml = tmp_path / "bomb.yaml"
+    bomb_yaml.write_text("\n".join(alias_lines), encoding="utf-8")
+    with pytest.raises(ValueError, match="alias count"):
+        load_scenario(bomb_yaml)
+
+    subdir = tmp_path / "dir_not_file.yaml"
+    subdir.mkdir()
+    with pytest.raises(ValueError, match="regular file"):
+        load_spacecraft(subdir)
+
+    bad_container = tmp_path / "bad_container.yaml"
+    bad_container.write_text("name: Bad\nsolar_array: [1, 2, 3]\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Expected mapping"):
+        load_spacecraft(bad_container)
+
+    missing_activity = tmp_path / "missing_activity.yaml"
+    missing_activity.write_text("events:\n  - start_min: 5.0\n    duration_min: 1.0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="must specify 'activity'"):
+        load_scenario(missing_activity)
