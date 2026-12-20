@@ -132,3 +132,23 @@ def test_cli_argument_parsing_and_error_exits(
         ]
     )
     assert rc_missing == 2
+
+
+def test_cli_rejects_non_finite_numeric_overrides(
+    spacecraft_yaml: Path,
+    scenarios_dir: Path,
+) -> None:
+    """Verify CLI cleanly rejects nan/inf numeric flags with exit code 2."""
+    for flag, val in (("--altitude-km", "nan"), ("--orbits", "inf")):
+        rc = cli_main(
+            [
+                "--spacecraft",
+                str(spacecraft_yaml),
+                "--scenario",
+                str(scenarios_dir / "basic.yaml"),
+                flag,
+                val,
+                "--no-plot",
+            ]
+        )
+        assert rc == 2

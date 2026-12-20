@@ -99,7 +99,7 @@ def _json_default(obj: object) -> object:
 
 
 def _safe_json_for_script(obj: object) -> str:
-    raw = json.dumps(obj, default=_json_default, separators=(",", ":"))
+    raw = json.dumps(obj, default=_json_default, separators=(",", ":"), allow_nan=False)
     return (
         raw.replace("</", "<\\/")
         .replace("<!--", "<\\!--")

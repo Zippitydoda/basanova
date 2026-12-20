@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 import math
 from dataclasses import dataclass
 
@@ -139,6 +140,13 @@ def _attach_slew_boundaries(
     params: OrbitFrameParams,
 ) -> None:
     mean_motion = 2.0 * math.pi / params.period_sec
+    non_slew = [ev for ev in resolved if ev.pointing != "slew"]
+    starts = [ev.start_sec for ev in non_slew]
+    max_ends: list[float] = []
+    running_max = -math.inf
+    for ev in non_slew:
+        running_max = max(running_max, ev.end_sec)
+        max_ends.append(running_max)
 
     def non_slew_dcm_at(query_time_sec: float, prefer_before: bool) -> np.ndarray:
         query_pos_N = circular_position_N(
@@ -152,9 +160,9 @@ def _attach_slew_boundaries(
             if prefer_before
             else min(params.total_duration_sec, query_time_sec + probe_offset_sec)
         )
-        for candidate in resolved:
-            if candidate.pointing == "slew":
-                continue
+        lo = bisect_left(max_ends, probe_time_sec - 1e-6)
+        hi = bisect_right(starts, probe_time_sec + 1e-6)
+        for candidate in non_slew[lo:hi]:
             if candidate.start_sec - 1e-6 <= probe_time_sec <= candidate.end_sec + 1e-6:
                 chosen_event = candidate
                 if not prefer_before:

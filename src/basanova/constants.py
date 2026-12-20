@@ -8,6 +8,7 @@ Reference frame conventions:
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from typing import Protocol
 
 REQ_EARTH_KM = 6378.1366
@@ -68,6 +69,33 @@ def compute_orbit_parameters(
     return MU_EARTH_M3_S2, REQ_EARTH_M, orbit_radius_m, period_sec, f0_rad
 
 
+def _resolve_orbit_indices(orbit: str | int | list[int], max_orbits: int) -> tuple[Iterable[int], bool]:
+    if orbit == "absolute":
+        return (0,), False
+    if orbit == "all":
+        return range(max_orbits), True
+    if isinstance(orbit, int) and not isinstance(orbit, bool):
+        if orbit <= 0:
+            raise ValueError(f"Invalid orbit selector {orbit!r}; orbit numbers must be >= 1")
+        return (orbit - 1,), True
+    if isinstance(orbit, list):
+        if not orbit:
+            raise ValueError("Invalid orbit selector []; orbit list cannot be empty")
+        if len(orbit) > 10_000:
+            raise ValueError("Invalid orbit selector: orbit list exceeds safety limit")
+        parsed_indices: list[int] = []
+        for orbit_num in orbit:
+            if isinstance(orbit_num, bool) or not isinstance(orbit_num, int) or orbit_num <= 0:
+                raise ValueError(
+                    f"Invalid orbit selector {orbit!r}; orbit numbers must be positive integers >= 1"
+                )
+            parsed_indices.append(orbit_num - 1)
+        return parsed_indices, True
+    raise ValueError(
+        f"Invalid orbit selector {orbit!r}; expected 'all', 'absolute', int, or list[int]"
+    )
+
+
 def iter_event_intervals(
     event: EventIntervalSpec,
     period_sec: float,
@@ -75,35 +103,7 @@ def iter_event_intervals(
     max_orbits: int,
 ) -> list[tuple[float, float]]:
     """Expand a scheduled event's orbit selector into clamped ``(t_start, t_end)`` windows."""
-    if event.orbit == "absolute":
-        orbit_indices = [0]
-        use_offset = False
-    elif event.orbit == "all":
-        orbit_indices = list(range(max_orbits))
-        use_offset = True
-    elif isinstance(event.orbit, int) and not isinstance(event.orbit, bool):
-        if event.orbit <= 0:
-            raise ValueError(
-                f"Invalid orbit selector {event.orbit!r}; orbit numbers must be >= 1"
-            )
-        orbit_indices = [event.orbit - 1]
-        use_offset = True
-    elif isinstance(event.orbit, list):
-        if not event.orbit:
-            raise ValueError("Invalid orbit selector []; orbit list cannot be empty")
-        orbit_indices = []
-        for orbit_num in event.orbit:
-            if isinstance(orbit_num, bool) or not isinstance(orbit_num, int) or orbit_num <= 0:
-                raise ValueError(
-                    f"Invalid orbit selector {event.orbit!r}; orbit numbers must be positive integers >= 1"
-                )
-            orbit_indices.append(orbit_num - 1)
-        use_offset = True
-    else:
-        raise ValueError(
-            f"Invalid orbit selector {event.orbit!r}; expected 'all', 'absolute', int, or list[int]"
-        )
-
+    orbit_indices, use_offset = _resolve_orbit_indices(event.orbit, max_orbits)
     intervals: list[tuple[float, float]] = []
     for orbit_idx in orbit_indices:
         offset_sec = orbit_idx * period_sec if use_offset else 0.0

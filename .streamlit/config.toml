@@ -2,7 +2,7 @@
 gatherUsageStats = false
 
 [server]
-enableStaticServing = true
+enableStaticServing = false
 
 # BI dashboard dual light/dark theme (Geist typography, bold KPI values, refined cards)
 [theme]

@@ -125,6 +125,7 @@ Both YAML and JSON configuration files are supported:
 
 - **Spacecraft file** (`configs/spacecraft.yaml`): Defines mass, solar array power & body normal vector, camera/antenna boresight vectors, battery capacity & minimum survival SoC (30%), component power modes (watts), automatic eclipse heater mode, and reusable activity templates.
 - **Scenario files** (`configs/scenarios/*.yaml`): Define orbit altitude/inclination/RAAN/start phase, number of orbits, initial SoC, scenario flags (`auto_eclipse_heaters`, `normalize_solar_distance`, `default_component_modes`), and scheduled `events` (`orbit: all`, `orbit: 1`, `orbit: [1, 3]`, or `orbit: absolute` with `start_min`/`start_sec` and `duration_min`/`duration_sec`/`end_min`/`end_sec`).
+- **Validation & safety limits**: Loaders enforce regular files <= 5 MB, bounded YAML alias/node expansion (<= 100 aliases, <= 50,000 nodes), finite numbers only, `altitude_km` in `(80, 1,000,000]` km, `time_step_sec >= 1e-3` s, `num_orbits <= 10,000`, <= 200,000 simulation steps, <= 2,000 scheduled events, and <= 20,000 expanded event intervals.
 
 ### Included Scenarios
 
@@ -159,7 +160,7 @@ For a file-by-file breakdown of responsibilities and layer boundaries, see [FILE
   - `dashboard/` — Modular Streamlit UI package (`__init__.py`, `layout.py`, `cache.py`, `state.py`, `sidebar.py`, `sections_setup.py`, `tabs_visuals.py`, `tabs_mission.py`, `tabs_analysis.py`) and `dashboard_helpers.py` for pure-Python table transforms.
   - `plotly_charts.py`, `plotting.py`, `telemetry_utils.py` — Interactive Plotly telemetry/comparison charts, Matplotlib exports, and segment/decimation helpers.
   - `visualizer.py`, `_viz_player.py`, `_visualizer_template.py`, `assets/visualizer/` — Decoupled HTML5 Canvas 3D/2D cockpit serializer and static HTML/CSS/JS assets.
-- `.github/workflows/ci.yml` — Automated GitHub Actions CI running Pylint and `pytest`.
+- `.github/workflows/ci.yml` — Automated GitHub Actions CI (read-only `contents: read` permissions) running Pylint, Mypy, and `pytest`.
 - `tests/` — `conftest.py` plus `unit/`, `physics/`, and `integration/` pytest suites.
 
 ---
