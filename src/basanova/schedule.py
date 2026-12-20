@@ -145,6 +145,7 @@ def _attach_slew_boundaries(
             params.r_orb_m, params.inc_rad, params.f0_rad + mean_motion * query_time_sec, raan_rad=params.raan_rad
         )
         chosen_event: ResolvedEvent | None = None
+        # Probe 1 ms outside the slew window to capture the neighboring non-slew attitude on entry/exit.
         probe_offset_sec = 1e-3
         probe_time_sec = (
             max(0.0, query_time_sec - probe_offset_sec)

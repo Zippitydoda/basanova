@@ -146,11 +146,14 @@ class MissionActivityController(sysModel.SysModel):
         )
         self.logs.clear()
         try:
+            # Publish a valid t=0 attitude message for SimpleSolarPanel initialization;
+            # in_reset=True suppresses _record_step so step 0 is not logged twice.
             self.UpdateState(CurrentSimNanos)
         finally:
             self._runtime.state.in_reset = False
 
     def _find_active_event(self, t_sec: float) -> ResolvedEvent | None:
+        # resolved_events is sorted and non-overlapping, so event_cursor advances in O(1) amortized time.
         state = self._runtime.state
         if t_sec < state.last_t_sec:
             state.event_cursor = 0
@@ -251,6 +254,7 @@ class MissionActivityController(sysModel.SysModel):
                 and comp_name not in cmd.explicit_set
             ):
                 mode_name = comp_spec.eclipse_mode
+            # Basilisk SimplePowerSink expects negative Watts for load draw.
             sinks[comp_name].nodePowerOut = -comp_spec.power_for_mode(mode_name)
 
     def _record_step(self, cmd: _StepCommand, panel_B: np.ndarray) -> None:
@@ -277,6 +281,7 @@ class MissionActivityController(sysModel.SysModel):
         ecl_in = self._msgs["ecl_reader"]()
         r_BN_N = np.asarray(sc_in.r_BN_N, dtype=float)
         if np.linalg.norm(r_BN_N) < 1.0:
+            # During Reset(), Spacecraft has not yet published its initial state message.
             r_BN_N = np.asarray(self._cfg.initial_r_BN_N, dtype=float)
 
         panel_B = np.asarray(self._cfg.spacecraft_cfg.solar_array.panel_normal_B, dtype=float)

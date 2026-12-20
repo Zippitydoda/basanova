@@ -1,3 +1,7 @@
+  // Part 1 of 4 in the single-IIFE visualizer bundle (_visualizer_template.py concatenates:
+  // state_and_hud.js -> renderer_3d.js -> renderer_2d.js -> controls.js).
+  // Defines shared SCENE/FRAMES/META payloads, DOM handles, camera/playback state,
+  // DPR-aware canvas resizing, HUD updates, and linear frame interpolation.
   const SCENE = __SCENE_JSON__;
   const FRAMES = __FRAMES_JSON__;
   const META = __META_JSON__;
@@ -84,6 +88,7 @@
     return { w: w, h: h };
   }
 
+  // Use textContent exclusively so spacecraft/activity labels cannot inject HTML or script nodes.
   function updateHud(f) {
     if (!f) return;
     timeCounter.textContent = "t = " + f.t.toFixed(1) + " / " + META.maxTimeMin.toFixed(1) + " min";
@@ -129,6 +134,8 @@
     return lo;
   }
 
+  // Binary-search FRAMES by time, linearly interpolate continuous vectors/SoC,
+  // snap discrete modes at alpha = 0.5, and avoid interpolating across ±180° longitude wraps.
   function sampleFrameAtTime(targetMin) {
     if (FRAMES.length === 0) return null;
     const hiIdx = findIndexForTime(targetMin);

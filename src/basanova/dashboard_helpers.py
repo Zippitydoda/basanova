@@ -148,6 +148,11 @@ def _find_matching_base(
     match_key: tuple[str | int | list[int], str, str],
     state: tuple[list[ScheduledEvent] | None, set[int]],
 ) -> ScheduledEvent | None:
+    """Match an edited table row back to its original ScheduledEvent to preserve hidden YAML overrides.
+
+    Uses the hidden ``_base_idx`` column when present so deleting an earlier row never leaks its
+    metadata onto shifted rows; falls back to ``(orbit, activity, label)`` matching otherwise.
+    """
     base_events, used_base = state
     if not base_events:
         return None

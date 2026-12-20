@@ -1,4 +1,9 @@
-"""Shared physical constants, orbital parameter math, and schedule interval helpers."""
+"""Shared physical constants, orbital parameter math, and schedule interval helpers.
+
+Reference frame conventions:
+  - Inertial frame ``N`` is Earth-centered with fixed Sun along ``+X`` and ``+Z`` north.
+  - Units are explicit in constant suffixes (``_KM``, ``_M``, ``_M3_S2``, ``_W_M2``).
+"""
 
 from __future__ import annotations
 
@@ -40,6 +45,8 @@ def compute_orbit_parameters(
     orbit_radius_m = REQ_EARTH_M + altitude_km * 1e3
     period_sec = 2.0 * math.pi * math.sqrt((orbit_radius_m**3) / MU_EARTH_M3_S2)
 
+    # Project the +X Sun direction into the orbit's perifocal (p, q) plane to find subsolar noon
+    # (f_noon) and compare against the cylindrical Earth shadow limit sqrt(1 - (R_E / r)^2).
     sun_perifocal_p = math.cos(math.radians(raan_deg))
     sun_perifocal_q = -math.sin(math.radians(raan_deg)) * math.cos(math.radians(inclination_deg))
     cos_beta = math.hypot(sun_perifocal_p, sun_perifocal_q)
@@ -48,6 +55,7 @@ def compute_orbit_parameters(
 
     if start_at == "dawn":
         if cos_beta > cos_eclipse_limit + 1e-12:
+            # Start exactly at shadow exit so sunlight charging precedes eclipse discharge.
             eclipse_half_angle_rad = math.acos(min(1.0, cos_eclipse_limit / cos_beta))
             f0_rad = f_noon - (math.pi - eclipse_half_angle_rad)
         else:

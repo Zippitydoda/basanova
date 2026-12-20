@@ -1,3 +1,7 @@
+  // Part 3 of 4 in the visualizer IIFE bundle (depends on state_and_hud.js globals:
+  // SCENE, show2d, canvas2d, ctx2d, resizeCanvas, activeOrbitForFrame). Exports draw2d().
+  // Left panel: ecliptic X-Y projection (-X shadow band).
+  // Right panel: inertial subsolar lon/lat ground track (night bands beyond ±90°).
   function draw2d(f) {
     if (!show2d || !f) return;
     const size = resizeCanvas(canvas2d, ctx2d);

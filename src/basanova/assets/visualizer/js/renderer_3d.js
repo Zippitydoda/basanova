@@ -1,3 +1,8 @@
+  // Part 2 of 4 in the visualizer IIFE bundle (depends on state_and_hud.js globals:
+  // SCENE, cam, canvas3d, ctx3d, resizeCanvas, activeOrbitForFrame). Exports draw3d().
+  //
+  // Build a weak-perspective camera basis in Earth-centered inertial coords (+X toward Sun).
+  // Right-handed screen axes: right (+x), up (+y), toCam (+z toward viewer).
   function makeProjector(w, h) {
     const cy = Math.cos(cam.yaw);
     const sy = Math.sin(cam.yaw);
@@ -34,6 +39,8 @@
     };
   }
 
+  // Split orbit polylines into back-half (occluded behind Earth disc) and front-half passes
+  // using a slightly shrunk disc radius (0.97) to prevent edge flicker along the limb.
   function isBehindEarth(projPt, proj, earthR) {
     if (projPt.z >= 0) return false;
     const dx = projPt.x - proj.cx;
@@ -354,6 +361,8 @@
     const rView = SCENE.rViewKm || 10000.0;
     const proj = makeProjector(w, h);
     const earthR = reqKm * proj.baseScale;
+    // Painter's-algorithm depth order: when the camera faces the sunlit side (toCam[0] >= 0),
+    // the -X shadow cylinder lies behind Earth; from the night side (toCam[0] < 0), draw it on top.
     const shadowAfterEarth = proj.toCam[0] < 0;
     const activeOrb = activeOrbitForFrame(f);
 

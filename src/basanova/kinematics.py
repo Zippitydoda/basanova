@@ -1,4 +1,11 @@
-"""3D spacecraft attitude pointing, ground-target tracking, and smooth rest-to-rest SLERP."""
+"""3D spacecraft attitude pointing, ground-target tracking, and smooth rest-to-rest SLERP.
+
+Frame and attitude conventions (matching Basilisk ``RigidBodyKinematics``):
+  - ``_B``: spacecraft body frame; ``_N``: Earth-centered inertial frame (Sun along ``+X``).
+  - ``dcm_BN``: passive inertial-to-body direction cosine matrix (``v_B = dcm_BN @ v_N``).
+  - Quaternions are scalar-first unit vectors ``[b0, b1, b2, b3]`` with ``b0 >= 0``.
+  - ``sigma_BN``: short-rotation Modified Rodrigues Parameters ``q[1:4] / (1 + q[0])`` (``|sigma| <= 1``).
+"""
 
 from __future__ import annotations
 
@@ -148,6 +155,7 @@ def smoothstep(u: float) -> float:
 
 def dcm_to_quat(dcm_BN: np.ndarray) -> np.ndarray:
     """Convert passive DCM [BN] into a scalar-first unit quaternion ``[b0, b1, b2, b3]`` with ``b0 >= 0``."""
+    # Sheppard's method: pick the largest squared component to avoid dividing by ~0 near 180° rotations.
     tr = float(dcm_BN[0, 0] + dcm_BN[1, 1] + dcm_BN[2, 2])
     b2_sq = (
         0.25 * (1.0 + tr),

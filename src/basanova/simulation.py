@@ -92,6 +92,8 @@ def _integrate_energies(
 
     dt_arr = np.diff(time_sec)
     total_sim_sec = max(1e-9, float(time_sec[-1] - time_sec[0]))
+    # Right-hand Riemann sum ([1:]) matches Basilisk SimpleBattery's stepwise integration over
+    # (t_{k-1}, t_k), keeping reported Wh totals consistent with exact battery energy conservation.
     energy_gen_wh = float(np.sum(solar_power_w[1:] * dt_arr) / 3600.0)
     energy_load_wh = float(np.sum(total_load_w[1:] * dt_arr) / 3600.0)
     sun_frac = float(np.sum(shadow_factor[1:] * dt_arr) / total_sim_sec)
@@ -119,6 +121,8 @@ def _is_power_positive(
         and len(time_sec) > 1
         and time_sec[-1] > meta.period_sec
     ):
+        # When saturated near 100% SoC (e.g. starting full and ending in eclipse), compare against
+        # one full orbit earlier instead of initial_soc_pct to avoid false deficit flags.
         prev_orbit_soc = float(np.interp(float(time_sec[-1]) - meta.period_sec, time_sec, battery_soc_pct))
         steady_state_ok = final_soc >= prev_orbit_soc - 0.05
     else:
@@ -211,7 +215,9 @@ class _SceneHandles:
     sc_sim: SimulationBaseClass.SimBaseClass
     controller: MissionActivityController
     recorders: dict[str, Any]
-    keepalive: tuple[Any, ...] = ()  # Retain Basilisk SWIG objects across helper return
+    # Basilisk SWIG wrappers hold non-owning C++ pointers; keep Python references alive until
+    # ExecuteSimulation() finishes so GC cannot free active models or tasks mid-run.
+    keepalive: tuple[Any, ...] = ()
 
 
 def _setup_spacecraft_and_bodies(
@@ -273,6 +279,7 @@ def _build_power_subsystem(
     for comp_name, comp_spec in ctx.spacecraft_cfg.components.items():
         sink = simplePowerSink.SimplePowerSink()
         sink.ModelTag = f"sink_{comp_name}"
+        # Basilisk SimplePowerSink uses negative Watts for load draw (negated back to +W on extract).
         sink.nodePowerOut = -comp_spec.power_for_mode(comp_spec.default_mode)
         component_sinks[comp_name] = sink
 
@@ -349,7 +356,10 @@ def _build_basilisk_scene(ctx: _SceneContext) -> _SceneHandles:
     bodies = _setup_spacecraft_and_bodies(ctx.spacecraft_cfg, ctx.mu, ctx.params)
     power = _build_power_subsystem(ctx, bodies)
 
-    # All sinks share priority 70 (> battery 40) so >30 sinks never push priority negative
+    # Causal execution order per timestep:
+    #   100 Spacecraft -> 90 Eclipse -> 80 MissionActivityController
+    #   -> 70 SimpleSolarPanel & SimplePowerSinks -> 40 SimpleBattery -> 10 Recorders.
+    # All sinks share priority 70 so >30 components never push priority negative below the battery.
     sc_sim.AddModelToTask("epsSimTask", bodies.sc_obj, ModelPriority=100)
     sc_sim.AddModelToTask("epsSimTask", bodies.eclipse_obj, ModelPriority=90)
     sc_sim.AddModelToTask("epsSimTask", power.controller, ModelPriority=80)
@@ -376,6 +386,7 @@ def _extract_telemetry(ctx: _SceneContext, scene: _SceneHandles) -> SimulationRe
     component_power_w: dict[str, np.ndarray] = {}
     total_load_w = np.zeros(n_steps, dtype=float)
     for name, s_rec in scene.recorders["sink_recs"].items():
+        # Convert Basilisk's negative load sign back to positive Watts consumed.
         comp_draw = -np.asarray(s_rec.netPower, dtype=float)[:n_steps]
         component_power_w[name] = comp_draw
         total_load_w += comp_draw
@@ -477,7 +488,11 @@ def run_simulation(  # pylint: disable=too-many-arguments
     initial_soc_pct: float | None = None,
     num_orbits: float | None = None,
 ) -> SimulationResult:
-    """Execute a full Basilisk orbital & electrical power simulation."""
+    """Execute a full Basilisk orbital & electrical power simulation.
+
+    Explicit keyword overrides (``altitude_km``, ``inclination_deg``, ``raan_deg``,
+    ``initial_soc_pct``, ``num_orbits``) take precedence over matching fields in ``overrides``.
+    """
     effective_overrides = _merge_overrides(
         overrides,
         {

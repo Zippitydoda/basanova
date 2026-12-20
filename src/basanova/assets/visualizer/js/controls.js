@@ -1,3 +1,6 @@
+  // Part 4 of 4 in the visualizer IIFE bundle (depends on state_and_hud.js, renderer_3d.js,
+  // and renderer_2d.js). Wires playback loop, scrubber, 2D map toggle, drag rotation,
+  // and Ctrl/Cmd+wheel zoom, then initializes the legend and frame 0.
   function applySample(f, idx) {
     if (!f) return;
     currentIdx = idx;
@@ -39,6 +42,7 @@
 
     const speed = parseFloat(selSpeed.value) || 6.0;
     simTimeMin += dtSec * speed;
+    // Clamp and stop cleanly on the final simulation frame (no automatic loop).
     if (simTimeMin >= META.maxTimeMin) {
       simTimeMin = META.maxTimeMin;
       stopPlayback();
@@ -58,6 +62,7 @@
       playing = true;
       btnPlay.textContent = "Pause";
       lastTs = null;
+      // Clicking Play while stopped at the end restarts playback from t = 0.
       if (simTimeMin >= META.maxTimeMin - 1e-6) {
         simTimeMin = 0.0;
         applyFrame(0);

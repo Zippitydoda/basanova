@@ -139,6 +139,8 @@ Both YAML and JSON configuration files are supported:
 
 ## Project Structure
 
+For a file-by-file breakdown of responsibilities and layer boundaries, see [FILE_GUIDE.md](FILE_GUIDE.md).
+
 - `app.py` / `run_power_sim.py` — Root entry points for the Streamlit studio and CLI runner.
 - `requirements.txt` — Non-editable `.[ui]` package specification for Streamlit Community Cloud.
 - `configs/` — Baseline `spacecraft.yaml` and starter mission `scenarios/*.yaml`.
