@@ -1,86 +1,92 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
-<meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>__TITLE__ — 3D Orbit &amp; Attitude Visualizer</title>
-<style>
-__STYLES__
-</style>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>__TITLE__ — 3D Orbit &amp; Attitude Visualizer</title>
+  <style>
+    __STYLES__
+  </style>
 </head>
+
 <body>
-<div class="viz-shell">
-  <div class="cockpit-main">
-    <div class="stage-col">
-      <div class="plot-wrap stage-3d">
-        <canvas id="canvas3d" class="viz-canvas" aria-label="Interactive 3D spacecraft orbit and attitude"></canvas>
-        <div id="legend3d" class="stage-legend"></div>
-        <div class="stage-cam-bar">
-          <button id="btnZoomIn" class="cam-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
-          <button id="btnZoomOut" class="cam-btn" type="button" title="Zoom out" aria-label="Zoom out">-</button>
-          <button id="btnResetView" class="cam-btn" type="button">Reset view</button>
+  <div class="viz-shell">
+    <div class="cockpit-main">
+      <div class="stage-col">
+        <div class="plot-wrap stage-3d">
+          <canvas id="canvas3d" class="viz-canvas" aria-label="Interactive 3D spacecraft orbit and attitude"></canvas>
+          <div id="legend3d" class="stage-legend"></div>
+          <div class="stage-cam-bar">
+            <button id="btnZoomIn" class="cam-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+            <button id="btnZoomOut" class="cam-btn" type="button" title="Zoom out" aria-label="Zoom out">-</button>
+            <button id="btnResetView" class="cam-btn" type="button">Reset view</button>
+          </div>
+          <div class="stage-hint">Drag to rotate · Ctrl+scroll to zoom</div>
         </div>
-        <div class="stage-hint">Drag to rotate · Ctrl+scroll to zoom</div>
+        <div class="controls">
+          <button id="btnPlay" class="ctrl-btn" type="button">Play</button>
+          <button id="btnReset" class="ctrl-btn secondary" type="button">Reset</button>
+          <select id="selSpeed" class="ctrl-select" aria-label="Playback Speed">
+            <option value="3">3 min/s</option>
+            <option value="6" selected>6 min/s</option>
+            <option value="15">15 min/s</option>
+            <option value="30">30 min/s</option>
+          </select>
+          <input id="scrubber" class="scrubber" type="range" min="0" max="0" step="1" value="0"
+            aria-label="Simulation timeline" />
+          <span id="timeCounter" class="time-readout">t = 0.0 / 0.0 min</span>
+          <button id="btnToggle2d" class="ctrl-btn secondary" type="button" aria-expanded="true">Hide 2D map</button>
+        </div>
       </div>
-      <div class="controls">
-        <button id="btnPlay" class="ctrl-btn" type="button">Play</button>
-        <button id="btnReset" class="ctrl-btn secondary" type="button">Reset</button>
-        <select id="selSpeed" class="ctrl-select" aria-label="Playback Speed">
-          <option value="3">3 min/s</option>
-          <option value="6" selected>6 min/s</option>
-          <option value="15">15 min/s</option>
-          <option value="30">30 min/s</option>
-        </select>
-        <input id="scrubber" class="scrubber" type="range" min="0" max="0" step="1" value="0" aria-label="Simulation timeline" />
-        <span id="timeCounter" class="time-readout">t = 0.0 / 0.0 min</span>
-        <button id="btnToggle2d" class="ctrl-btn secondary" type="button" aria-expanded="true">Hide 2D map</button>
+
+      <div class="hud-col">
+        <div class="hud-grid">
+          <div class="hud-card">
+            <div class="hud-label">Time / Orbit</div>
+            <div id="hudTime" class="hud-val">-</div>
+            <div id="hudOrb" class="hud-sub">-</div>
+          </div>
+          <div class="hud-card">
+            <div class="hud-label">Illumination</div>
+            <div id="hudEcl" class="hud-val">-</div>
+            <div id="hudEclSub" class="hud-sub">Earth Shadow Check</div>
+          </div>
+          <div class="hud-card">
+            <div class="hud-label">Activity</div>
+            <div id="hudAct" class="hud-val">-</div>
+            <div id="hudActSub" class="hud-sub">Active Mode</div>
+          </div>
+          <div class="hud-card">
+            <div class="hud-label">Solar Array Sun-Tilt</div>
+            <div id="hudTilt" class="hud-val">-</div>
+            <div id="hudCos" class="hud-sub">-</div>
+          </div>
+          <div class="hud-card">
+            <div class="hud-label">Power Balance</div>
+            <div id="hudPower" class="hud-val">-</div>
+            <div id="hudNet" class="hud-sub">-</div>
+          </div>
+          <div class="hud-card">
+            <div class="hud-label">Battery SoC</div>
+            <div id="hudSoc" class="hud-val">-</div>
+            <div id="hudWh" class="hud-sub">-</div>
+          </div>
+        </div>
       </div>
     </div>
 
-    <div class="hud-col">
-      <div class="hud-grid">
-        <div class="hud-card">
-          <div class="hud-label">Time / Orbit</div>
-          <div id="hudTime" class="hud-val">-</div>
-          <div id="hudOrb" class="hud-sub">-</div>
-        </div>
-        <div class="hud-card">
-          <div class="hud-label">Illumination</div>
-          <div id="hudEcl" class="hud-val">-</div>
-          <div id="hudEclSub" class="hud-sub">Earth Shadow Check</div>
-        </div>
-        <div class="hud-card">
-          <div class="hud-label">Activity</div>
-          <div id="hudAct" class="hud-val">-</div>
-          <div id="hudActSub" class="hud-sub">Active Mode</div>
-        </div>
-        <div class="hud-card">
-          <div class="hud-label">Array Sun-Tilt</div>
-          <div id="hudTilt" class="hud-val">-</div>
-          <div id="hudCos" class="hud-sub">-</div>
-        </div>
-        <div class="hud-card">
-          <div class="hud-label">Power Balance</div>
-          <div id="hudPower" class="hud-val">-</div>
-          <div id="hudNet" class="hud-sub">-</div>
-        </div>
-        <div class="hud-card">
-          <div class="hud-label">Battery SoC</div>
-          <div id="hudSoc" class="hud-val">-</div>
-          <div id="hudWh" class="hud-sub">-</div>
-        </div>
-      </div>
+    <div id="wrap2d" class="plot-wrap map-2d">
+      <canvas id="canvas2d" class="viz-canvas"
+        aria-label="2D ecliptic projection and sub-satellite ground track"></canvas>
     </div>
   </div>
 
-  <div id="wrap2d" class="plot-wrap map-2d">
-    <canvas id="canvas2d" class="viz-canvas" aria-label="2D ecliptic projection and sub-satellite ground track"></canvas>
-  </div>
-</div>
-
-<script>
-__SCRIPTS__
-</script>
+  <script>
+    __SCRIPTS__
+  </script>
 </body>
+
 </html>

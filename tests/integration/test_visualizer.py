@@ -133,22 +133,22 @@ def test_eclipse_standby_label_in_visualizer_and_charts(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
-    """Ensure idle 'charging' renders as eclipse standby in shadow while active downlinks keep downlinking."""
+    """Ensure idle 'charging' renders as standby in shadow while active downlinks keep downlinking."""
     res = run_simulation(spacecraft_cfg, load_preset("easy"), num_orbits=1.0)
     html_doc = build_realtime_visualizer_html(res)
     frames = _extract_embedded_json(html_doc, "FRAMES")
-    assert any(frame["act"] == "eclipse standby" and frame["ecl"] == 1 for frame in frames)
+    assert any(frame["act"] == "standby" and frame["ecl"] == 1 for frame in frames)
     assert any(frame["act"] == "charging" and frame["ecl"] == 0 for frame in frames)
 
     fig_tel = build_telemetry_figure(res)
-    assert any(trace.name == "Act: eclipse standby" for trace in fig_tel.data)
+    assert any(trace.name == "Act: standby" for trace in fig_tel.data)
 
     # Scheduled eclipse activities (downlinking) must keep their own activity label
     res_edge = run_simulation(spacecraft_cfg, load_preset("on_the_edge"), num_orbits=1.0)
     edge_frames = _extract_embedded_json(build_realtime_visualizer_html(res_edge), "FRAMES")
     assert any(frame["act"] == "downlinking" and frame["ecl"] == 1 for frame in edge_frames)
     assert not any(
-        frame["act"] == "eclipse standby" and frame["bt"] == 1
+        frame["act"] == "standby" and frame["bt"] == 1
         for frame in edge_frames
     )
 
@@ -199,7 +199,7 @@ def test_realtime_visualizer_xss_escaping_and_self_contained_html(
     assert "<\\/script><script>alert(1)<\\/script>" in html_doc
     assert raw_xss not in html_doc
     # Line/paragraph separators must be escaped inside the <script> block so JSON literals stay valid JS
-    script_match = re.search(r"<script>\n(.*?)\n</script>", html_doc, re.DOTALL)
+    script_match = re.search(r"<script>\n(.*?)\n[ \t]*</script>", html_doc, re.DOTALL)
     assert script_match is not None
     assert "\u2028" not in script_match.group(1)
     assert "\u2029" not in script_match.group(1)
@@ -276,7 +276,7 @@ def test_realtime_visualizer_js_syntax_with_node(
     html_doc = build_realtime_visualizer_html(
         run_simulation(spacecraft_cfg, load_preset("basic")),
     )
-    script_match = re.search(r"<script>\n(.*?)\n</script>", html_doc, re.DOTALL)
+    script_match = re.search(r"<script>\n(.*?)\n[ \t]*</script>", html_doc, re.DOTALL)
     assert script_match is not None
 
     js_file = tmp_path / "player_check.js"
@@ -391,7 +391,7 @@ def test_realtime_visualizer_playback_stops_at_end_and_replays_in_node(
     html_doc = build_realtime_visualizer_html(
         run_simulation(spacecraft_cfg, load_preset("basic")),
     )
-    script_match = re.search(r"<script>\n(.*?)\n</script>", html_doc, re.DOTALL)
+    script_match = re.search(r"<script>\n(.*?)\n[ \t]*</script>", html_doc, re.DOTALL)
     assert script_match is not None
 
     player_js = tmp_path / "player.js"

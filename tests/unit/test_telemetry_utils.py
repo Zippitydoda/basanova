@@ -23,9 +23,9 @@ from basanova.telemetry_utils import (
 def test_display_activity_label_and_series_states(
     make_stub_result: Callable[..., SimulationResult],
 ) -> None:
-    """Verify user-facing label overrides for eclipse standby, dead string passthrough, and breach timestamps."""
+    """Verify user-facing label overrides for standby, dead string passthrough, and breach timestamps."""
     assert display_activity_label("charging", in_eclipse=False) == "charging"
-    assert display_activity_label("charging", in_eclipse=True) == "eclipse standby"
+    assert display_activity_label("charging", in_eclipse=True) == "standby"
     assert display_activity_label("downlinking", in_eclipse=True) == "downlinking"
     assert display_activity_label("charging", in_eclipse=False, is_dead=True) == "dead (low battery)"
     assert display_activity_label("imaging", in_eclipse=True, is_dead=True) == "dead (low battery)"
@@ -39,7 +39,7 @@ def test_display_activity_label_and_series_states(
         breach_min=None,
     )
     assert not np.any(dead_mask_for_result(res_healthy))
-    assert display_activity_series(res_healthy) == ["charging", "eclipse standby", "downlinking"]
+    assert display_activity_series(res_healthy) == ["charging", "standby", "downlinking"]
 
     # Breached at t = 2.0 min: timesteps at or after 2.0 min become "dead (low battery)"
     res_breached = make_stub_result(
@@ -51,7 +51,7 @@ def test_display_activity_label_and_series_states(
     assert list(dead_mask_for_result(res_breached)) == [False, False, True, True]
     assert display_activity_series(res_breached) == [
         "charging",
-        "eclipse standby",
+        "standby",
         "dead (low battery)",
         "dead (low battery)",
     ]
@@ -78,8 +78,8 @@ def test_find_true_spans_and_iter_activity_segments_edge_cases() -> None:
 def test_custom_activity_and_boresight_semantics(
     make_stub_result: Callable[..., SimulationResult],
 ) -> None:
-    """Verify pins, beam colors, eclipse standby, and capacity cycles use config semantics not fixed names."""
-    assert display_activity_label("sun_idle", in_eclipse=True, default_activity="sun_idle") == "eclipse standby"
+    """Verify pins, beam colors, standby, and capacity cycles use config semantics not fixed names."""
+    assert display_activity_label("sun_idle", in_eclipse=True, default_activity="sun_idle") == "standby"
     assert display_activity_label("charging", in_eclipse=True, default_activity="sun_idle") == "charging"
 
     base_res = make_stub_result(
@@ -123,7 +123,7 @@ def test_custom_activity_and_boresight_semantics(
         resolved_events=[cam_ev, ant_ev],
     )
 
-    assert display_activity_series(custom_res) == ["eclipse standby", "eo_capture", "xband_tx"]
+    assert display_activity_series(custom_res) == ["standby", "eo_capture", "xband_tx"]
     imaging_pts, station_pts = collect_surface_target_points_km(custom_res)
     assert len(imaging_pts) == 1 and len(station_pts) == 1
     assert np.allclose(imaging_pts[0], [6378.137, 0.0, 0.0])

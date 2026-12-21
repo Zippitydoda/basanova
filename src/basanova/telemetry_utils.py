@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 ACTIVITY_COLORS: dict[str, str] = {
     "charging": "#22c55e",
-    "eclipse standby": "#94a3b8",
+    "standby": "#94a3b8",
     "dead (low battery)": "#991b1b",
     "warmup": "#86efac",
     "slew_slow": "#fdba74",
@@ -93,11 +93,11 @@ def display_activity_label(
     *,
     default_activity: str = "charging",
 ) -> str:
-    """Return user-facing activity label accounting for breach state and eclipse standby."""
+    """Return user-facing activity label accounting for breach state and standby."""
     if is_dead or activity == "dead (low battery)":
         return "dead (low battery)"
     if in_eclipse and activity == default_activity:
-        return "eclipse standby"
+        return "standby"
     return activity
 
 
