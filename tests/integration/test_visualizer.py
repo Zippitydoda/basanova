@@ -129,7 +129,7 @@ def test_canvas_visualizer_separates_orbit_colors_per_orbit(
     assert {pt["orb"] for pt in scene_obj["track2d"]} == {1, 2, 3}
 
 
-def test_eclipse_standby_label_in_visualizer_and_charts(
+def test_standby_label_in_visualizer_and_charts(
     spacecraft_cfg: SpacecraftConfig,
     load_preset: Callable[[str], ScenarioConfig],
 ) -> None:
