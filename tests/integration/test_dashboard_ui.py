@@ -320,3 +320,46 @@ def test_custom_out_of_range_scenario_expands_slider_bounds(
     at.selectbox(key="preset_selector").select("easy").run()
     assert not at.exception
     assert at.slider(key="altitude_km").max == 2000.0
+
+
+def test_dashboard_catches_runtime_and_malformed_preset_errors(
+    project_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify runtime simulation failures and malformed YAML presets render clean st.error banners."""
+    import basanova.dashboard.layout as dash_layout  # pylint: disable=import-outside-toplevel
+
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("Basilisk integrator failure")
+
+    monkeypatch.setattr(dash_layout, "cached_run_simulation", _boom)
+    at_rt = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
+    at_rt.run()
+    assert not at_rt.exception
+    assert any(
+        "Simulation runtime error" in (getattr(err.proto, "title", "") or err.value)
+        for err in at_rt.error
+    )
+    assert any(btn.key == "error_reset_preset_btn" for btn in at_rt.button)
+    monkeypatch.undo()
+
+    cfg_dir = tmp_path / "configs_bad_preset"
+    scen_dir = cfg_dir / "scenarios"
+    scen_dir.mkdir(parents=True)
+    shutil.copy2(project_root / "configs" / "spacecraft.yaml", cfg_dir / "spacecraft.yaml")
+    shutil.copy2(project_root / "configs" / "scenarios" / "easy.yaml", scen_dir / "easy.yaml")
+    (scen_dir / "z_broken.yaml").write_text("name: Broken\norbit: [not, valid\n", encoding="utf-8")
+    monkeypatch.setenv("BASANOVA_CONFIG_DIR", str(cfg_dir))
+
+    at_bad = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
+    at_bad.run()
+    assert not at_bad.exception
+    at_bad.selectbox(key="preset_selector").select("z_broken").run()
+    assert not at_bad.exception
+    assert any(
+        "Scenario file error" in (getattr(err.proto, "title", "") or err.value)
+        for err in at_bad.error
+    )
+    assert at_bad.session_state["active_preset"] == "easy"
+    assert _metric_value_by_label(at_bad, "Mission verdict") == "HEALTHY"

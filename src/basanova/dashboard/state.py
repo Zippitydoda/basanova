@@ -170,6 +170,8 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     SCHEDULE_EDITOR = "schedule_editor"
     COMPONENT_EDITOR = "component_editor"
     RESET_PRESET_BTN = "reset_preset_btn"
+    ERROR_RESET_PRESET_BTN = "error_reset_preset_btn"
+    PRESET_LOAD_ERROR = "preset_load_error"
     QUIET_ORBIT_BTN = "quiet_orbit_btn"
     SAVE_RUN_BTN = "save_run_btn"
     REVERT_SCHEDULE_BTN = "revert_schedule_btn"
@@ -238,9 +240,28 @@ class DashboardState:
     def init_if_needed(self, base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> None:
         """Initialize required session_state entries on first render."""
         st.session_state.setdefault(StateKeys.PINNED_RUNS, [])
-        if StateKeys.ACTIVE_PRESET not in st.session_state:
-            first_key = next(iter(presets.keys()))
-            self.load_preset(first_key, presets[first_key], base_spacecraft)
+        if StateKeys.ACTIVE_PRESET in st.session_state:
+            return
+        if not presets:
+            raise OSError("No scenario YAML files found in configs/scenarios/.")
+
+        first_error: tuple[str, Exception] | None = None
+        for preset_key, preset_path in presets.items():
+            try:
+                self.load_preset(preset_key, preset_path, base_spacecraft)
+                if first_error is not None:
+                    st.session_state[StateKeys.PRESET_LOAD_ERROR] = first_error[0]
+                return
+            except (ValueError, OSError) as exc:
+                if first_error is None:
+                    first_error = (f"Could not load scenario '{preset_path.name}': {exc}", exc)
+        assert first_error is not None
+        raise first_error[1]
+
+    def pop_preset_error(self) -> str | None:
+        """Return and clear any pending preset-load error message."""
+        err: str | None = st.session_state.pop(StateKeys.PRESET_LOAD_ERROR, None)
+        return err
 
     def load_preset(self, preset_key: str, path: Path, base_spacecraft: SpacecraftConfig) -> None:
         """Populate session_state from a selected scenario YAML file."""
@@ -272,6 +293,7 @@ class DashboardState:
         }
         st.session_state[StateKeys.EVENTS_DF] = events_to_dataframe(scenario.events)
         st.session_state[StateKeys.COMP_DF] = components_to_dataframe(base_spacecraft)
+        st.session_state.pop(StateKeys.PRESET_LOAD_ERROR, None)
 
     def slider_bounds(self, key: str) -> tuple[float, float]:
         """Return ``(min_value, max_value)`` expanded to fit both preset and current session value."""
@@ -295,7 +317,14 @@ class DashboardState:
             st.session_state[StateKeys.PRESET_SELECTOR] if use_selector else self.active_preset
         )
         if target in presets:
-            self.load_preset(target, presets[target], base_spacecraft)
+            try:
+                self.load_preset(target, presets[target], base_spacecraft)
+            except (ValueError, OSError) as exc:
+                st.session_state[StateKeys.PRESET_LOAD_ERROR] = (
+                    f"Could not load scenario '{presets[target].name}': {exc}"
+                )
+                if StateKeys.ACTIVE_PRESET in st.session_state:
+                    st.session_state[StateKeys.PRESET_SELECTOR] = self.active_preset
 
     def update_schedule(
         self,

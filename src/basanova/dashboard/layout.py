@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import streamlit as st
 
@@ -229,21 +231,31 @@ def _render_analysis_drawer(active_spacecraft: SpacecraftConfig, cfg: SidebarCon
 def build_active_simulation(
     base_spacecraft: SpacecraftConfig,
     cfg: SidebarConfig,
+    presets: dict[str, Path],
 ) -> tuple[SpacecraftConfig, ScenarioConfig, SimulationResult]:
     """Assemble active configs from dashboard state, execute Basilisk, and guard UI errors."""
     base_scenario = DASHBOARD_STATE.base_scenario
     try:
         active_spacecraft, active_scenario = assemble_active_configs(base_spacecraft, cfg)
         result = cached_run_simulation(active_spacecraft, active_scenario)
-    except ValueError as exc:
-        st.error(str(exc), title="Configuration error", icon=":material/error:")
-        st.button(
-            "Revert schedule to preset",
-            icon=":material/undo:",
-            key=StateKeys.REVERT_SCHEDULE_BTN,
-            on_click=DASHBOARD_STATE.update_schedule,
-            args=(events_to_dataframe(base_scenario.events),),
-        )
+    except (ValueError, RuntimeError, OSError) as exc:
+        err_title = "Configuration error" if isinstance(exc, ValueError) else "Simulation runtime error"
+        st.error(str(exc), title=err_title, icon=":material/error:")
+        with st.container(horizontal=True):
+            st.button(
+                "Revert schedule to preset",
+                icon=":material/undo:",
+                key=StateKeys.REVERT_SCHEDULE_BTN,
+                on_click=DASHBOARD_STATE.update_schedule,
+                args=(events_to_dataframe(base_scenario.events),),
+            )
+            st.button(
+                "Reset preset",
+                icon=":material/restart_alt:",
+                key=StateKeys.ERROR_RESET_PRESET_BTN,
+                on_click=DASHBOARD_STATE.select_preset,
+                args=(base_spacecraft, presets),
+            )
         st.stop()
 
     return active_spacecraft, active_scenario, result
@@ -257,11 +269,18 @@ def run_dashboard() -> None:
         layout="wide",
     )
 
-    base_spacecraft = cached_load_spacecraft(str(default_spacecraft_path()))
-    presets = discover_presets()
-    init_session_state(base_spacecraft, presets)
+    try:
+        base_spacecraft = cached_load_spacecraft(str(default_spacecraft_path()))
+        presets = discover_presets()
+        init_session_state(base_spacecraft, presets)
+    except (ValueError, RuntimeError, OSError) as exc:
+        st.error(str(exc), title="Startup configuration error", icon=":material/error:")
+        st.stop()
 
     selected_preset = render_sidebar(base_spacecraft, presets)
+    preset_error = DASHBOARD_STATE.pop_preset_error()
+    if preset_error:
+        st.error(preset_error, title="Scenario file error", icon=":material/error:")
 
     st.title(
         "B.A.S.A. Nova — Mission Studio",
@@ -275,7 +294,7 @@ def run_dashboard() -> None:
     cfg = SidebarConfig(selected_preset=selected_preset, orbit=orbit_cfg, bus=bus_cfg)
 
     with st.skeleton(height=360):
-        active_spacecraft, active_scenario, result = build_active_simulation(base_spacecraft, cfg)
+        active_spacecraft, active_scenario, result = build_active_simulation(base_spacecraft, cfg, presets)
         period_min = result.orbital_period_sec / 60.0
         orbit_info = OrbitSummaryInfo(
             period_min=period_min,
