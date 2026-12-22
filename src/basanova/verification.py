@@ -35,6 +35,7 @@ class HandCalcBenchmark:  # pylint: disable=too-many-instance-attributes
     bsk_energy_consumed_wh: float
     bsk_peak_soc_pct: float
     bsk_final_soc_pct: float
+    peak_soc_diff_pct: float
     final_soc_diff_pct: float
     energy_gen_diff_wh: float
     energy_load_diff_wh: float
@@ -92,6 +93,7 @@ def _compute_hand_benchmark(
     result: SimulationResult,
     load_power_w: float,
     soc_tolerance_pct: float,
+    energy_tolerance_wh: float | None = None,
 ) -> HandCalcBenchmark:
     _, _, orbit_radius_m, period_sec, _ = compute_orbit_parameters(altitude_km=result.altitude_km)
     eclipse_fraction = math.asin(REQ_EARTH_M / orbit_radius_m) / math.pi
@@ -108,6 +110,22 @@ def _compute_hand_benchmark(
         initial_energy_wh,
         result.scenario.orbit.num_orbits,
         (sunlight_fraction * period_sec / 3600.0, eclipse_fraction * period_sec / 3600.0),
+    )
+
+    peak_soc_diff = abs(sim_summary.max_soc_pct - hand_peak_soc)
+    final_soc_diff = abs(sim_summary.final_soc_pct - hand_final_soc)
+    energy_gen_diff = abs(sim_summary.total_energy_generated_wh - hand_gen_wh)
+    energy_load_diff = abs(sim_summary.total_energy_consumed_wh - hand_load_wh)
+    eff_energy_tol = (
+        energy_tolerance_wh
+        if energy_tolerance_wh is not None
+        else (soc_tolerance_pct / 100.0) * spacecraft_cfg.battery.capacity_wh
+    )
+    passed = (
+        final_soc_diff <= soc_tolerance_pct
+        and peak_soc_diff <= soc_tolerance_pct
+        and energy_gen_diff <= eff_energy_tol
+        and energy_load_diff <= eff_energy_tol
     )
 
     return HandCalcBenchmark(
@@ -130,10 +148,11 @@ def _compute_hand_benchmark(
         bsk_energy_consumed_wh=sim_summary.total_energy_consumed_wh,
         bsk_peak_soc_pct=sim_summary.max_soc_pct,
         bsk_final_soc_pct=sim_summary.final_soc_pct,
-        final_soc_diff_pct=abs(sim_summary.final_soc_pct - hand_final_soc),
-        energy_gen_diff_wh=abs(sim_summary.total_energy_generated_wh - hand_gen_wh),
-        energy_load_diff_wh=abs(sim_summary.total_energy_consumed_wh - hand_load_wh),
-        passed=abs(sim_summary.final_soc_pct - hand_final_soc) <= soc_tolerance_pct,
+        peak_soc_diff_pct=peak_soc_diff,
+        final_soc_diff_pct=final_soc_diff,
+        energy_gen_diff_wh=energy_gen_diff,
+        energy_load_diff_wh=energy_load_diff,
+        passed=passed,
     )
 
 
@@ -208,6 +227,7 @@ def verify_constant_load_single_orbit(
     scenario_cfg: ScenarioConfig,
     *,
     soc_tolerance_pct: float = 0.15,
+    energy_tolerance_wh: float | None = None,
 ) -> tuple[HandCalcBenchmark, SimulationResult]:
     """Compare a constant-load, integer-orbit sun-pointing equatorial Basilisk simulation
     against exact closed-form cylindrical-shadow orbital mechanics equations by hand.
@@ -221,7 +241,9 @@ def verify_constant_load_single_orbit(
     if not np.allclose(sim_res.total_load_w, p_load, atol=1e-3):
         raise ValueError("Verification benchmark requires constant bus load across the entire orbit")
 
-    benchmark = _compute_hand_benchmark(spacecraft_cfg, sim_res, p_load, soc_tolerance_pct)
+    benchmark = _compute_hand_benchmark(
+        spacecraft_cfg, sim_res, p_load, soc_tolerance_pct, energy_tolerance_wh
+    )
     return benchmark, sim_res
 
 
@@ -244,7 +266,7 @@ def verification_summary_rows(bench: HandCalcBenchmark) -> list[tuple[str, float
             "Peak Battery SoC (%)",
             bench.hand_peak_soc_pct,
             bench.bsk_peak_soc_pct,
-            abs(bench.bsk_peak_soc_pct - bench.hand_peak_soc_pct),
+            bench.peak_soc_diff_pct,
         ),
         (
             "Final Battery SoC (%)",

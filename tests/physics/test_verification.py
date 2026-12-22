@@ -30,6 +30,7 @@ def test_hand_calculation_benchmark_peak_multi_orbit_and_reporting(
     assert bench.passed
     assert bench.final_soc_diff_pct < 0.05
     # Peak SoC check verifies sunlit charging occurs BEFORE eclipse discharge (catches dawn/dusk inversion)
+    assert bench.peak_soc_diff_pct < 0.05
     assert abs(bench.bsk_peak_soc_pct - bench.hand_peak_soc_pct) < 0.05
     assert bench.energy_gen_diff_wh < 0.15
     assert bench.energy_load_diff_wh < 0.05
@@ -47,6 +48,15 @@ def test_hand_calculation_benchmark_peak_multi_orbit_and_reporting(
     strict_bench, _ = verify_constant_load_single_orbit(spacecraft_cfg, basic_cfg, soc_tolerance_pct=1e-9)
     assert strict_bench.passed is False
     assert "[FAIL]" in format_verification_report(strict_bench)
+
+    # Energy tolerance must independently fail even when SoC tolerance is loose (catches cancelling errors)
+    strict_energy_bench, _ = verify_constant_load_single_orbit(
+        spacecraft_cfg,
+        basic_cfg,
+        soc_tolerance_pct=1.0,
+        energy_tolerance_wh=1e-9,
+    )
+    assert strict_energy_bench.passed is False
 
     # Multi-orbit saturated run (initial SoC = 95% over 2 orbits) must also match hand clamping
     sat_2orb = dataclasses.replace(
@@ -117,3 +127,18 @@ def test_build_constant_load_benchmark_configs_produces_exact_constant_load(
         for comp_name, mode_name in v_scen.default_component_modes.items()
     )
     assert total_load_w == pytest.approx(75.0)
+
+
+def test_basic_benchmark_matches_independent_textbook_literals(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+) -> None:
+    """Compare basic.yaml against hard-coded WGS-84 textbook literals independent of basanova.constants."""
+    bench, _ = verify_constant_load_single_orbit(spacecraft_cfg, load_preset("basic"))
+    assert bench.orbital_period_min == pytest.approx(94.6163, abs=0.02)
+    assert bench.eclipse_duration_min == pytest.approx(35.7538, abs=0.05)
+    assert bench.sunlight_duration_min == pytest.approx(58.8625, abs=0.05)
+    assert bench.bsk_energy_generated_wh == pytest.approx(196.21, abs=0.25)
+    assert bench.bsk_energy_consumed_wh == pytest.approx(78.85, abs=0.10)
+    assert bench.bsk_peak_soc_pct == pytest.approx(89.43, abs=0.05)
+    assert bench.bsk_final_soc_pct == pytest.approx(83.47, abs=0.05)
