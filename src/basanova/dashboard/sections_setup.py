@@ -28,15 +28,13 @@ def render_solar_battery_section() -> BusSizingSettings:
         row1 = st.columns(2)
         max_solar_w = row1[0].slider(
             "Solar array max power (W)",
-            50.0,
-            600.0,
+            *DASHBOARD_STATE.slider_bounds(StateKeys.MAX_SOLAR_W),
             step=10.0,
             key=StateKeys.MAX_SOLAR_W,
         )
         battery_wh = row1[1].slider(
             "Battery capacity (Wh)",
-            100.0,
-            1500.0,
+            *DASHBOARD_STATE.slider_bounds(StateKeys.BATTERY_WH),
             step=25.0,
             key=StateKeys.BATTERY_WH,
         )
@@ -44,15 +42,13 @@ def render_solar_battery_section() -> BusSizingSettings:
         row2 = st.columns(2)
         initial_soc = row2[0].slider(
             "Initial battery SoC (%)",
-            5.0,
-            100.0,
+            *DASHBOARD_STATE.slider_bounds(StateKeys.INITIAL_SOC),
             step=0.5,
             key=StateKeys.INITIAL_SOC,
         )
         min_soc_limit = row2[1].slider(
             "Min safe SoC limit (%)",
-            5.0,
-            60.0,
+            *DASHBOARD_STATE.slider_bounds(StateKeys.MIN_SOC_LIMIT),
             step=5.0,
             key=StateKeys.MIN_SOC_LIMIT,
         )
@@ -75,8 +71,7 @@ def render_orbit_geometry_section() -> tuple[OrbitSidebarSettings, Any]:
         row1 = st.columns(3, vertical_alignment="bottom")
         altitude_km = row1[0].slider(
             "Orbit altitude (km)",
-            200.0,
-            2000.0,
+            *DASHBOARD_STATE.slider_bounds(StateKeys.ALTITUDE_KM),
             step=25.0,
             key=StateKeys.ALTITUDE_KM,
         )
@@ -96,8 +91,7 @@ def render_orbit_geometry_section() -> tuple[OrbitSidebarSettings, Any]:
         )
         num_orbits = row1[2].slider(
             "Number of orbits",
-            1.0,
-            12.0,
+            *DASHBOARD_STATE.slider_bounds(StateKeys.NUM_ORBITS),
             step=1.0,
             key=StateKeys.NUM_ORBITS,
         )
@@ -105,15 +99,13 @@ def render_orbit_geometry_section() -> tuple[OrbitSidebarSettings, Any]:
         row2 = st.columns(2)
         inclination_deg = row2[0].slider(
             "Inclination i (°)",
-            0.0,
-            110.0,
+            *DASHBOARD_STATE.slider_bounds(StateKeys.INCLINATION_DEG),
             step=0.5,
             key=StateKeys.INCLINATION_DEG,
         )
         raan_deg = row2[1].slider(
             "RAAN Ω (°)",
-            0.0,
-            180.0,
+            *DASHBOARD_STATE.slider_bounds(StateKeys.RAAN_DEG),
             step=5.0,
             key=StateKeys.RAAN_DEG,
         )

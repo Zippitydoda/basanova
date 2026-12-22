@@ -117,13 +117,18 @@ def cached_capacity_sweep_figure(
     return build_capacity_sweep_figure(_sweep, min_soc_limit_pct=min_soc_limit_pct)
 
 
-@st.cache_data(show_spinner=False, ttl="5m", max_entries=1)
-def discover_presets() -> dict[str, Path]:
-    """Return ordered starter scenario YAML paths from the resolved scenarios directory."""
-    found = {p.stem: p for p in sorted(scenarios_dir().glob("*.yaml"))}
+@st.cache_data(show_spinner=False, ttl="5m", max_entries=4)
+def _discover_presets_in_dir(dir_str: str) -> dict[str, Path]:
+    """Return ordered starter scenario YAML paths from ``dir_str``."""
+    found = {p.stem: p for p in sorted(Path(dir_str).glob("*.yaml"))}
     ordered: dict[str, Path] = {}
     for key in PRESET_ORDER:
         if key in found:
             ordered[key] = found.pop(key)
     ordered.update(found)
     return ordered
+
+
+def discover_presets() -> dict[str, Path]:
+    """Return ordered starter scenario YAML paths from the resolved scenarios directory."""
+    return _discover_presets_in_dir(str(scenarios_dir()))

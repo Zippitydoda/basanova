@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+import shutil
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 from basanova.dashboard import (
@@ -271,3 +273,50 @@ def test_orbit_type_detection_and_invalid_schedule_error_boundary(project_root: 
     assert not at.exception
     assert not at.error
     assert _metric_value_by_label(at, "Mission verdict") == "HEALTHY"
+
+
+def test_custom_out_of_range_scenario_expands_slider_bounds(
+    project_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify loading a YAML outside default slider ranges expands bounds and resets on starter presets."""
+    cfg_dir = tmp_path / "configs"
+    scen_dir = cfg_dir / "scenarios"
+    scen_dir.mkdir(parents=True)
+    shutil.copy2(project_root / "configs" / "spacecraft.yaml", cfg_dir / "spacecraft.yaml")
+    shutil.copy2(project_root / "configs" / "scenarios" / "easy.yaml", scen_dir / "easy.yaml")
+    (scen_dir / "custom_extreme.yaml").write_text(
+        "\n".join(
+            [
+                "name: Custom Extreme Orbit",
+                "orbit:",
+                "  altitude_km: 35786.0",
+                "  inclination_deg: 140.0",
+                "  raan_deg: 270.0",
+                "  num_orbits: 15.0",
+                "  start_at: dawn",
+                "  time_step_sec: 600.0",
+                "initial_soc_pct: 2.0",
+                "events: []",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("BASANOVA_CONFIG_DIR", str(cfg_dir))
+
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=35)
+    at.run()
+    assert not at.exception
+
+    at.selectbox(key="preset_selector").select("custom_extreme").run()
+    assert not at.exception
+    assert at.session_state["raan_deg"] == 270.0
+    assert at.session_state["inclination_deg"] == 140.0
+    assert at.session_state["altitude_km"] == 35786.0
+    assert at.session_state["num_orbits"] == 15.0
+    assert at.slider(key="altitude_km").max == 35786.0
+
+    at.selectbox(key="preset_selector").select("easy").run()
+    assert not at.exception
+    assert at.slider(key="altitude_km").max == 2000.0

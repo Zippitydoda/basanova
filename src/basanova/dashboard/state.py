@@ -37,6 +37,7 @@ from .cache import (
 
 __all__ = [
     "DASHBOARD_STATE",
+    "DEFAULT_SLIDER_BOUNDS",
     "MAX_PIN_LABEL_CHARS",
     "MAX_PINNED_RUNS",
     "ORBIT_TYPE_PRESETS",
@@ -154,6 +155,7 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     MAX_SOLAR_W = "max_solar_w"
     BATTERY_WH = "battery_wh"
     MIN_SOC_LIMIT = "min_soc_limit"
+    PRESET_BOUNDS = "preset_bounds"
     EVENTS_DF = "events_df"
     COMP_DF = "comp_df"
     PINNED_RUNS = "pinned_runs"
@@ -187,6 +189,18 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     CAPACITY_SWEEP_CHART = "capacity_sweep_chart"
     VERIFY_DF = "verify_df"
     VERIFY_CHART = "verify_chart"
+
+
+DEFAULT_SLIDER_BOUNDS: dict[str, tuple[float, float]] = {
+    StateKeys.MAX_SOLAR_W: (50.0, 600.0),
+    StateKeys.BATTERY_WH: (100.0, 1500.0),
+    StateKeys.INITIAL_SOC: (0.0, 100.0),
+    StateKeys.MIN_SOC_LIMIT: (0.0, 95.0),
+    StateKeys.ALTITUDE_KM: (200.0, 2000.0),
+    StateKeys.NUM_ORBITS: (1.0, 12.0),
+    StateKeys.INCLINATION_DEG: (0.0, 180.0),
+    StateKeys.RAAN_DEG: (0.0, 360.0),
+}
 
 
 class DashboardState:
@@ -232,7 +246,9 @@ class DashboardState:
         """Populate session_state from a selected scenario YAML file."""
         scenario = cached_load_scenario(str(path))
         inc_deg = float(scenario.orbit.inclination_deg)
-        raan_deg = float(scenario.orbit.raan_deg)
+        raan_deg = float(scenario.orbit.raan_deg) % 360.0
+        if abs(raan_deg - 360.0) < 1e-9:
+            raan_deg = 0.0
         st.session_state[StateKeys.ACTIVE_PRESET] = preset_key
         st.session_state[StateKeys.PRESET_SELECTOR] = preset_key
         st.session_state[StateKeys.BASE_SCENARIO] = scenario
@@ -250,8 +266,22 @@ class DashboardState:
         st.session_state[StateKeys.MAX_SOLAR_W] = float(base_spacecraft.solar_array.max_power_w)
         st.session_state[StateKeys.BATTERY_WH] = float(base_spacecraft.battery.capacity_wh)
         st.session_state[StateKeys.MIN_SOC_LIMIT] = float(base_spacecraft.battery.min_soc_pct)
+        st.session_state[StateKeys.PRESET_BOUNDS] = {
+            key: (min(d_lo, float(st.session_state[key])), max(d_hi, float(st.session_state[key])))
+            for key, (d_lo, d_hi) in DEFAULT_SLIDER_BOUNDS.items()
+        }
         st.session_state[StateKeys.EVENTS_DF] = events_to_dataframe(scenario.events)
         st.session_state[StateKeys.COMP_DF] = components_to_dataframe(base_spacecraft)
+
+    def slider_bounds(self, key: str) -> tuple[float, float]:
+        """Return ``(min_value, max_value)`` expanded to fit both preset and current session value."""
+        preset_bounds: dict[str, tuple[float, float]] = st.session_state.get(StateKeys.PRESET_BOUNDS, {})
+        lo, hi = preset_bounds.get(key, DEFAULT_SLIDER_BOUNDS[key])
+        if key in st.session_state:
+            cur = float(st.session_state[key])
+            lo = min(lo, cur)
+            hi = max(hi, cur)
+        return float(lo), float(hi)
 
     def select_preset(
         self,
