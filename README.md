@@ -133,7 +133,7 @@ Both YAML and JSON configuration files are supported:
 | :--- | :--- | :--- |
 | **Basic** | `configs/scenarios/basic.yaml` | 1 orbit, constant 50 W load, sun-pointing from 60% SoC. Final SoC 83.47% (83.468% Basilisk vs. 83.472% hand formula, < 0.01% difference). |
 | **Easy** | `configs/scenarios/easy.yaml` | 5 orbits from 80% SoC: 1 warmup + imaging pass + processing + 1 downlink per orbit. Reaches 100.0% SoC every orbit and stays >= 80.0% (+99.4 Wh/orbit unclamped margin). |
-| **On the Edge** | `configs/scenarios/on_the_edge.yaml` | 5 orbits from 31.5% SoC: 3 daytime imaging/processing passes + 1 daytime downlink + 2 eclipse downlinks (9.5 min and 9.0 min) per orbit. Skims 31.50% min SoC and finishes at 32.46% with +0.96 Wh/orbit net margin. |
+| **On the Edge** | `configs/scenarios/on_the_edge.yaml` | 5 orbits from 31.5% SoC: 3 daytime imaging/processing passes + 1 daytime downlink + 2 eclipse downlinks (9.5 min and 8.25 min) per orbit. Skims 31.50% min SoC and finishes at 33.79% with +2.29 Wh/orbit net margin (consistent across `dt` = 2, 5, 10 s). |
 | **Too Much** | `configs/scenarios/too_much.yaml` | 6 orbits from 80% SoC: prolonged off-sun swaths + heavy day/night downlinks and night processing starve recovery (-47.1 Wh/orbit), breaching the 30% survival limit at t = 552.4 min (23.47% min SoC). |
 
 ---

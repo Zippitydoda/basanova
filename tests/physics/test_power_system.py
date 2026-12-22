@@ -226,7 +226,19 @@ def test_four_starter_scenarios_outcomes(
     assert edge.summary.power_positive is True
     assert 30.0 <= edge.summary.min_soc_pct <= 34.0
     net_per_orbit = edge.summary.net_energy_generated_minus_load_wh / edge.summary.num_orbits
-    assert 0.0 < net_per_orbit < 4.0
+    assert 1.0 < net_per_orbit < 4.0
+
+    # Confirm on_the_edge remains healthy and power-positive across coarse and fine timesteps
+    edge_base = load_preset("on_the_edge")
+    for dt_sec in (2.0, 5.0, 10.0):
+        edge_dt = run_simulation(
+            spacecraft_cfg,
+            dataclasses.replace(edge_base, orbit=dataclasses.replace(edge_base.orbit, time_step_sec=dt_sec)),
+        )
+        assert edge_dt.summary.healthy is True
+        assert edge_dt.summary.power_positive is True
+        dt_net_per_orbit = edge_dt.summary.net_energy_generated_minus_load_wh / edge_dt.summary.num_orbits
+        assert 1.0 < dt_net_per_orbit < 4.0
 
     too_much = run_simulation(spacecraft_cfg, load_preset("too_much"))
     assert too_much.summary.healthy is False

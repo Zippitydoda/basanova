@@ -3,8 +3,9 @@ description: >
   Five-orbit maximum sustainable duty cycle at 500 km starting at 31.5% SoC to
   probe the 30% survival boundary: three daytime imaging collections (including a
   noon pass with steep cosine loss), onboard processing, one daytime downlink, and
-  two realistic (~9 min) eclipse ground-station passes per orbit. Skims just above
-  the 30% limit (~31.5% min SoC) while staying barely power positive (~+1 to +3 Wh/orbit).
+  two realistic (~8-9.5 min) eclipse ground-station passes per orbit. Skims just above
+  the 30% limit (~31.5% min SoC) while staying barely power positive (~+2 Wh/orbit)
+  across simulation timesteps (dt = 2, 5, 10 s).
 
 orbit:
   altitude_km: 500.0
@@ -94,7 +95,7 @@ events:
     activity: processing
     label: Processing 3
 
-  # Two realistic ~9.5-min LEO Eclipse Ground Station Downlinks
+  # Two realistic ~8.25-9.5 min LEO Eclipse Ground Station Downlinks
   - orbit: all
     start_min: 63.0
     duration_min: 1.0
@@ -112,11 +113,11 @@ events:
     label: Slew to night GS 2
   - orbit: all
     start_min: 74.5
-    duration_min: 9.0
+    duration_min: 8.25
     activity: downlinking
     label: Eclipse downlink 2
   - orbit: all
-    start_min: 83.5
+    start_min: 82.75
     duration_min: 1.0
     activity: slew_fast
     label: Slew to dawn sun
