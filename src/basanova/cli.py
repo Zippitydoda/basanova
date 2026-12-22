@@ -6,7 +6,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from .capacity import CapacitySweepConfig, format_capacity_sweep_report, run_pass_capacity_sweep
+from .capacity import (
+    CapacitySweepConfig,
+    PassActivityNames,
+    format_capacity_sweep_report,
+    run_pass_capacity_sweep,
+)
 from .models import OrbitSpec, SpacecraftConfig, load_scenario, load_spacecraft
 from .paths import default_spacecraft_path, scenarios_dir
 from .results import SimulationOverrides, SimulationResult
@@ -101,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-c",
         "--scenario",
         nargs="+",
-        help="One or more scenario YAML/JSON files to simulate (supply multiple to compare)",
+        help="One or more scenario YAML/JSON files (or a single baseline scenario with --capacity-sweep)",
     )
     parser.add_argument(
         "--altitude-km",
@@ -136,7 +141,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--capacity-sweep",
         action="store_true",
-        help="Sweep 0..N imaging+processing+downlink cycles/orbit to find max sustainable capacity",
+        help=(
+            "Sweep 0..N imaging+processing+downlink cycles/orbit to find max sustainable capacity "
+            "(optionally pass one --scenario file as baseline orbit/SoC/heater config)"
+        ),
+    )
+    parser.add_argument(
+        "--fail-on-breach",
+        action="store_true",
+        help="Exit with status code 1 if any simulated scenario breaches the minimum SoC limit",
     )
     parser.add_argument(
         "--max-passes",
@@ -160,10 +173,50 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run_scenarios(spacecraft_cfg: SpacecraftConfig, args: argparse.Namespace) -> None:
+def _build_cli_capacity_sweep_config(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+) -> CapacitySweepConfig:
+    if args.scenario:
+        if len(args.scenario) > 1:
+            parser.error("--capacity-sweep accepts at most one --scenario file as a baseline.")
+        base = load_scenario(args.scenario[0])
+        orbit = OrbitSpec(
+            altitude_km=args.altitude_km if args.altitude_km is not None else base.orbit.altitude_km,
+            inclination_deg=(
+                args.inclination_deg if args.inclination_deg is not None else base.orbit.inclination_deg
+            ),
+            raan_deg=args.raan_deg if args.raan_deg is not None else base.orbit.raan_deg,
+            num_orbits=args.orbits if args.orbits is not None else base.orbit.num_orbits,
+            start_at=base.orbit.start_at,
+            initial_true_anomaly_deg=base.orbit.initial_true_anomaly_deg,
+            time_step_sec=base.orbit.time_step_sec,
+        )
+        return CapacitySweepConfig(
+            orbit=orbit,
+            initial_soc_pct=args.initial_soc if args.initial_soc is not None else base.initial_soc_pct,
+            max_passes=args.max_passes,
+            auto_eclipse_heaters=base.auto_eclipse_heaters,
+            activities=PassActivityNames(default=base.default_activity),
+        )
+    return CapacitySweepConfig(
+        orbit=OrbitSpec(
+            altitude_km=args.altitude_km if args.altitude_km is not None else 500.0,
+            inclination_deg=args.inclination_deg if args.inclination_deg is not None else 0.0,
+            raan_deg=args.raan_deg if args.raan_deg is not None else 0.0,
+            num_orbits=args.orbits if args.orbits is not None else 3.0,
+            time_step_sec=10.0,
+        ),
+        initial_soc_pct=args.initial_soc,
+        max_passes=args.max_passes,
+    )
+
+
+def _run_scenarios(spacecraft_cfg: SpacecraftConfig, args: argparse.Namespace) -> list[SimulationResult]:
     from .simulation import run_simulation  # pylint: disable=import-outside-toplevel
 
     single = len(args.scenario) == 1
+    output_dir = Path(args.output) if args.output else Path("outputs")
     results: list[SimulationResult] = []
     for scenario_file in args.scenario:
         result = run_simulation(
@@ -185,15 +238,16 @@ def _run_scenarios(spacecraft_cfg: SpacecraftConfig, args: argparse.Namespace) -
             plot_path = (
                 Path(args.output)
                 if single and args.output
-                else (Path(args.output) if args.output else Path("outputs")) / f"{Path(scenario_file).stem}.png"
+                else output_dir / f"{Path(scenario_file).stem}.png"
             )
             _load_plotting().plot_simulation_result(result, output_path=plot_path, show=args.show and single)
             print(f"Saved telemetry plot: {plot_path}")
 
     if not single and not args.no_plot:
-        comparison_path = (Path(args.output) if args.output else Path("outputs")) / "scenario_comparison.png"
+        comparison_path = output_dir / "scenario_comparison.png"
         _load_plotting().plot_scenario_comparison(results, output_path=comparison_path, show=args.show)
         print(f"Saved multi-scenario comparison plot: {comparison_path}")
+    return results
 
 
 def _execute_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
@@ -215,17 +269,7 @@ def _execute_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
     if args.capacity_sweep:
         sweep = run_pass_capacity_sweep(
             spacecraft_cfg,
-            CapacitySweepConfig(
-                orbit=OrbitSpec(
-                    altitude_km=args.altitude_km if args.altitude_km is not None else 500.0,
-                    inclination_deg=args.inclination_deg if args.inclination_deg is not None else 0.0,
-                    raan_deg=args.raan_deg if args.raan_deg is not None else 0.0,
-                    num_orbits=args.orbits if args.orbits is not None else 3.0,
-                    time_step_sec=10.0,
-                ),
-                initial_soc_pct=args.initial_soc,
-                max_passes=args.max_passes,
-            ),
+            _build_cli_capacity_sweep_config(parser, args),
         )
         print(format_capacity_sweep_report(sweep))
         return 0
@@ -233,7 +277,9 @@ def _execute_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
     if not args.scenario:
         parser.error("Please provide --scenario <file.yaml> (or --verify / --capacity-sweep).")
 
-    _run_scenarios(spacecraft_cfg, args)
+    results = _run_scenarios(spacecraft_cfg, args)
+    if args.fail_on_breach and any(not res.summary.healthy for res in results):
+        return 1
     return 0
 
 

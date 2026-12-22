@@ -152,3 +152,124 @@ def test_cli_rejects_non_finite_numeric_overrides(
             ]
         )
         assert rc == 2
+
+
+def test_cli_fail_on_breach_and_capacity_sweep_scenario_baseline(
+    spacecraft_yaml: Path,
+    scenarios_dir: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify --fail-on-breach gating and --capacity-sweep baseline inheritance from --scenario."""
+    # Default exit code remains 0 on DEAD scenarios; --fail-on-breach returns 1.
+    rc_default = cli_main(
+        [
+            "--spacecraft",
+            str(spacecraft_yaml),
+            "--scenario",
+            str(scenarios_dir / "too_much.yaml"),
+            "--orbits",
+            "2",
+            "--initial-soc",
+            "45",
+            "--no-plot",
+        ]
+    )
+    assert rc_default == 0
+    capsys.readouterr()
+
+    rc_fail = cli_main(
+        [
+            "--spacecraft",
+            str(spacecraft_yaml),
+            "--scenario",
+            str(scenarios_dir / "too_much.yaml"),
+            "--orbits",
+            "2",
+            "--initial-soc",
+            "45",
+            "--no-plot",
+            "--fail-on-breach",
+        ]
+    )
+    assert rc_fail == 1
+    capsys.readouterr()
+
+    rc_pass = cli_main(
+        [
+            "--spacecraft",
+            str(spacecraft_yaml),
+            "--scenario",
+            str(scenarios_dir / "easy.yaml"),
+            "--orbits",
+            "1",
+            "--no-plot",
+            "--fail-on-breach",
+        ]
+    )
+    assert rc_pass == 0
+    capsys.readouterr()
+
+    # --capacity-sweep honors a single --scenario baseline and allows CLI flag overrides.
+    custom_scen = tmp_path / "sweep_base.yaml"
+    custom_scen.write_text(
+        "\n".join(
+            [
+                "name: Sweep Baseline",
+                "orbit:",
+                "  altitude_km: 800.0",
+                "  inclination_deg: 51.6",
+                "  raan_deg: 0.0",
+                "  num_orbits: 1.0",
+                "  time_step_sec: 10.0",
+                "initial_soc_pct: 65.0",
+                "events: []",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    rc_sweep = cli_main(
+        [
+            "--spacecraft",
+            str(spacecraft_yaml),
+            "--capacity-sweep",
+            "--scenario",
+            str(custom_scen),
+            "--max-passes",
+            "2",
+        ]
+    )
+    assert rc_sweep == 0
+    sweep_out = capsys.readouterr().out
+    assert "800 km" in sweep_out
+    assert "51.6" in sweep_out
+
+    rc_sweep_override = cli_main(
+        [
+            "--spacecraft",
+            str(spacecraft_yaml),
+            "--capacity-sweep",
+            "--scenario",
+            str(custom_scen),
+            "--altitude-km",
+            "650",
+            "--max-passes",
+            "2",
+        ]
+    )
+    assert rc_sweep_override == 0
+    assert "650 km" in capsys.readouterr().out
+
+    # Passing multiple scenarios to --capacity-sweep is rejected with parser error code 2.
+    with pytest.raises(SystemExit) as multi_scen_exc:
+        cli_main(
+            [
+                "--spacecraft",
+                str(spacecraft_yaml),
+                "--capacity-sweep",
+                "--scenario",
+                str(scenarios_dir / "easy.yaml"),
+                str(scenarios_dir / "too_much.yaml"),
+            ]
+        )
+    assert multi_scen_exc.value.code == 2
