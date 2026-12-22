@@ -33,10 +33,10 @@ uv venv --seed
 py -3.13 -m venv .venv
 .venv\Scripts\python --version
 
-# Full interactive dashboard, 3D visualizer, plots, and test suite
-.venv\Scripts\pip install -e ".[ui,dev]"
+# Full interactive dashboard, 3D visualizer, plots, and test suite (add -c constraints.txt for verified pins)
+.venv\Scripts\pip install -c constraints.txt -e ".[ui,dev]"
 
-# Or core headless physics library / --no-plot CLI only (without Streamlit, Plotly, or Matplotlib)
+# Or core headless physics library / --no-plot CLI only (without Streamlit, Pandas, Plotly, or Matplotlib)
 .venv\Scripts\pip install -e .
 ```
 

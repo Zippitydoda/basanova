@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import numpy as np
-import pandas as pd
 import pytest
 
+pd = pytest.importorskip("pandas")
+
+# pylint: disable=wrong-import-position
 from basanova.dashboard_helpers import (
     MAX_ORBIT_SELECTOR_ITEMS,
     ScenarioUpdate,
@@ -28,6 +30,7 @@ from basanova.models import (
     SpacecraftConfig,
 )
 from basanova.simulation import SimulationResult
+# pylint: enable=wrong-import-position
 
 
 def test_dashboard_helpers_roundtrip_and_overrides(

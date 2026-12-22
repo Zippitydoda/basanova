@@ -39,7 +39,7 @@ CORE_AND_CLI_MODULES = (
     "basanova.cli",
 )
 
-UI_PACKAGES = ("streamlit", "plotly", "matplotlib")
+UI_PACKAGES = ("streamlit", "plotly", "matplotlib", "pandas")
 
 
 def _loaded_modules_after_import(*module_names: str) -> set[str]:
