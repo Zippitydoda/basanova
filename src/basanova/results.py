@@ -47,7 +47,15 @@ class SimulationOverrides:
 
 @dataclass(frozen=True)
 class SimulationSummary:  # pylint: disable=too-many-instance-attributes
-    """High-level EPS mission KPIs, energy totals, and battery health verdict."""
+    """High-level EPS mission KPIs, energy totals, and battery health verdict.
+
+    Crossing below ``min_soc_limit_pct`` latches the mission verdict (``healthy=False``,
+    ``limit_broken=True``, ``first_breach_time_min``) and switches visualizer/chart labels to
+    ``dead (low battery)``. Basilisk power integration intentionally continues unlatched down
+    to the ``0%`` clamp (``depleted_zero``) so energy conservation holds and telemetry reveals
+    full post-breach deficit severity (distinguishing a brief dip below the limit from total
+    battery exhaustion).
+    """
 
     spacecraft_name: str
     scenario_name: str

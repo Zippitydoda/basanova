@@ -492,6 +492,12 @@ def run_simulation(  # pylint: disable=too-many-arguments
 
     Explicit keyword overrides (``altitude_km``, ``inclination_deg``, ``raan_deg``,
     ``initial_soc_pct``, ``num_orbits``) take precedence over matching fields in ``overrides``.
+
+    Post-breach contract: crossing below ``min_soc_pct`` latches ``healthy=False``,
+    ``limit_broken=True``, and ``first_breach_time_min`` in the summary (and triggers the
+    ``dead (low battery)`` display state), while Basilisk's ``SimpleBattery`` intentionally
+    continues integrating net bus power clamped to ``[0, E_cap]`` so telemetry exposes the
+    full deficit severity through ``depleted_zero``.
     """
     effective_overrides = _merge_overrides(
         overrides,

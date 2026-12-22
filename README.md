@@ -94,6 +94,14 @@ Because this repository ships `requirements.txt` (`.[ui]`), you can host the int
 # Sweep 0..5 imaging+processing+downlink cycles/orbit to find max sustainable capacity
 .venv\Scripts\python run_power_sim.py --spacecraft configs/spacecraft.yaml --capacity-sweep --max-passes 5
 
+# Optionally seed --capacity-sweep from a scenario file's orbit/SoC/heater baseline
+.venv\Scripts\python run_power_sim.py --spacecraft configs/spacecraft.yaml --capacity-sweep `
+  --scenario configs/scenarios/easy.yaml --max-passes 5
+
+# Fail CI/scripts with exit code 1 if any simulated scenario breaches min_soc_pct (DEAD)
+.venv\Scripts\python run_power_sim.py --spacecraft configs/spacecraft.yaml `
+  --scenario configs/scenarios/too_much.yaml --no-plot --fail-on-breach
+
 # Override orbit geometry and initial SoC from the CLI
 .venv\Scripts\python run_power_sim.py `
   --spacecraft configs/spacecraft.yaml `
@@ -171,4 +179,5 @@ For a file-by-file breakdown of responsibilities and layer boundaries, see [FILE
 - **Sun & Eclipse Geometry:** Fixed Sun at 1 AU along $+X$ (with `normalize_solar_distance: true` by default so LEO solar flux stays normalized to exact 1 AU). Basilisk `Eclipse` computes a 3D conical umbra/penumbra `shadowFactor` $\in [0, 1]$, compared against the idealized cylindrical shadow fraction $f_{\text{ecl}} = \frac{1}{\pi}\arcsin(R_E / r)$ in `--verify`.
 - **3D Attitude & Solar Cosine Loss:** Off-sun activities orient the camera/antenna boresight to the nadir or ground target via TRIAD and interpolate slews via rest-to-rest S-curve quaternion SLERP. `SimpleSolarPanel` computes $P_{\text{solar}} = \text{shadowFactor} \cdot P_{\max} \cdot \max(0, \hat{n}_N \cdot \hat{s}_N)$.
 - **Battery Energy Integration:** `SimpleBattery` integrates net bus power $P_{\text{net}} = P_{\text{solar}} - \sum_i P_i$ over each timestep, clamped to $[0, E_{\text{cap}}]$.
+- **Post-Breach Survival Verdict vs. Continuous Telemetry:** Crossing below `min_soc_pct` (default 30%) immediately latches the mission verdict (`healthy=False`, `limit_broken=True`, `first_breach_time_min`) and switches charts and the 3D cockpit to `dead (low battery)`. However, Basilisk intentionally continues integrating solar generation and component loads unlatched down to `[0, E_cap]` (`depleted_zero`) rather than flatlining at 30%. This preserves exact energy conservation and lets you distinguish a shallow transient dip (e.g., 29.5%) from complete battery exhaustion at 0%.
 - **Key Simplifications:** 100% battery charge/discharge efficiency (no Coulombic or DC-DC converter loss), no solar cell thermal/degradation derating, circular orbit without $J_2$ or atmospheric drag, fixed inertial Sun direction and non-rotating inertial Earth surface ground-target pins, and kinematic attitude slews (reaction wheel power is modeled in the power budget without torque-saturation dynamics).
