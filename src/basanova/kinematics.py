@@ -218,11 +218,15 @@ def dcm_to_mrp(dcm_BN: np.ndarray) -> list[float]:
     return [float(mrp[0]), float(mrp[1]), float(mrp[2])]
 
 
+def slerp_quat_to_mrp(q_from: np.ndarray, q_to: np.ndarray, fraction: float) -> tuple[list[float], np.ndarray]:
+    """Smoothstep SLERP between two unit quaternions, returning ``(mrp_list, dcm_interp)``."""
+    mrp = quat_to_mrp(slerp_quat(q_from, q_to, smoothstep(fraction)))
+    return [float(mrp[0]), float(mrp[1]), float(mrp[2])], mrp_to_dcm(mrp)
+
+
 def slerp_dcm_to_mrp(dcm_from: np.ndarray, dcm_to: np.ndarray, fraction: float) -> tuple[list[float], np.ndarray]:
     """Smoothstep SLERP between two DCMs, returning ``(mrp_list, dcm_interp)``."""
-    q_interp = slerp_quat(dcm_to_quat(dcm_from), dcm_to_quat(dcm_to), smoothstep(fraction))
-    mrp = quat_to_mrp(q_interp)
-    return [float(mrp[0]), float(mrp[1]), float(mrp[2])], mrp_to_dcm(mrp)
+    return slerp_quat_to_mrp(dcm_to_quat(dcm_from), dcm_to_quat(dcm_to), fraction)
 
 
 def circular_position_N(

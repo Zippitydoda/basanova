@@ -6,8 +6,7 @@ import streamlit as st
 
 from .._studio_component import mount_studio_component
 from ..dashboard_helpers import comparison_summary_df, config_cache_key
-from ..studio_compiler import compute_orbit_lighting_bands
-from .cache import cached_comparison_figure
+from .cache import cached_comparison_figure, cached_orbit_lighting_bands
 from .state import DASHBOARD_STATE, OrbitSidebarSettings, StateKeys
 
 
@@ -23,7 +22,7 @@ def render_schedule_section(orbit_cfg: OrbitSidebarSettings | None = None) -> No
         if orbit_cfg is not None
         else base_scenario.orbit
     )
-    orbit_context = compute_orbit_lighting_bands(active_orbit)
+    orbit_context = cached_orbit_lighting_bands(active_orbit)
     with st.container(border=True):
         st.subheader("3. Spacecraft component & macro studio", icon=":material/account_tree:", anchor=False)
         st.caption(
@@ -36,7 +35,7 @@ def render_schedule_section(orbit_cfg: OrbitSidebarSettings | None = None) -> No
             data={
                 "presetKey": DASHBOARD_STATE.active_preset,
                 "presetRevision": DASHBOARD_STATE.studio_revision,
-                "workspace": DASHBOARD_STATE.studio_workspace.to_dict(),
+                "workspace": DASHBOARD_STATE.studio_workspace_dict,
                 "orbitContext": orbit_context,
             },
             on_apply_ts_change=DASHBOARD_STATE.handle_studio_component_apply,

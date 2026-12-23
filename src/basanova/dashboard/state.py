@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import dataclasses
 import json
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
@@ -13,15 +14,16 @@ from ..capacity import CapacitySweepResult
 from ..dashboard_helpers import apply_bus_overrides
 from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig
 from ..results import SimulationResult
-from ..studio_compiler import compile_studio_workspace
 from ..studio_models import StudioWorkspace
 from ..studio_seed import build_studio_workspace
 from .cache import (
     PRESET_ORDER,
     cached_capacity_sweep_figure,
     cached_comparison_figure,
+    cached_compile_studio_workspace,
     cached_load_scenario,
     cached_load_spacecraft,
+    cached_orbit_lighting_bands,
     cached_pass_capacity_sweep,
     cached_realtime_viz_html,
     cached_run_simulation,
@@ -46,8 +48,10 @@ __all__ = [
     "assemble_active_configs",
     "cached_capacity_sweep_figure",
     "cached_comparison_figure",
+    "cached_compile_studio_workspace",
     "cached_load_scenario",
     "cached_load_spacecraft",
+    "cached_orbit_lighting_bands",
     "cached_pass_capacity_sweep",
     "cached_realtime_viz_html",
     "cached_run_simulation",
@@ -152,6 +156,7 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     MIN_SOC_LIMIT = "min_soc_limit"
     PRESET_BOUNDS = "preset_bounds"
     STUDIO_WORKSPACE = "studio_workspace"
+    STUDIO_WORKSPACE_DICT_CACHE = "studio_workspace_dict_cache"
     STUDIO_REVISION = "studio_revision"
     STUDIO_COMPONENT = "studio_component"
     PINNED_RUNS = "pinned_runs"
@@ -217,6 +222,18 @@ class DashboardState:
         """Return the active Three-Pane Studio workspace state."""
         ws: StudioWorkspace = st.session_state[StateKeys.STUDIO_WORKSPACE]
         return ws
+
+    @property
+    def studio_workspace_dict(self) -> dict[str, Any]:
+        """Return the cached JSON-serializable dict representation of the active studio workspace."""
+        ws = self.studio_workspace
+        cached = st.session_state.get(StateKeys.STUDIO_WORKSPACE_DICT_CACHE)
+        if cached is not None and cached[0] is ws:
+            result: dict[str, Any] = cached[1]
+            return result
+        payload = ws.to_dict()
+        st.session_state[StateKeys.STUDIO_WORKSPACE_DICT_CACHE] = (ws, payload)
+        return payload
 
     @property
     def studio_revision(self) -> int:
@@ -439,12 +456,12 @@ def assemble_active_configs(
         initial_true_anomaly_deg=base_scenario.orbit.initial_true_anomaly_deg,
         time_step_sec=base_scenario.orbit.time_step_sec,
     )
-    compiled_spacecraft, compiled_scenario, _issues = compile_studio_workspace(
+    compiled_spacecraft, compiled_scenario, _issues = cached_compile_studio_workspace(
         DASHBOARD_STATE.studio_workspace,
         base_spacecraft,
         base_scenario,
-        orbit=active_orbit,
-        initial_soc_pct=cfg.bus.initial_soc,
+        active_orbit,
+        cfg.bus.initial_soc,
     )
     active_spacecraft = apply_bus_overrides(
         compiled_spacecraft,

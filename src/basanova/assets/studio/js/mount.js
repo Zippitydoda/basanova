@@ -33,6 +33,20 @@ function mountStudio(component) {
   };
 
   let toastTimer = null;
+  let draftTimer = null;
+  const cancelDraftSave = () => {
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+    }
+  };
+  const scheduleDraftSave = () => {
+    cancelDraftSave();
+    draftTimer = setTimeout(() => {
+      draftTimer = null;
+      safeWriteDraft(ctrl.draftKey(), { rev: state.presetRevision, workspace: state.workspace });
+    }, 200);
+  };
   const initData = data || {};
   const initPresetKey = initData.presetKey || "default";
   const initRev = initData.presetRevision || 0;
@@ -79,10 +93,12 @@ function mountStudio(component) {
       if (toastTimer) clearTimeout(toastTimer);
       toastTimer = setTimeout(() => dom.toast.classList.add("hidden"), 2400);
     },
-    markDirty() {
+    markDirty(opts) {
       state.dirty = true;
-      safeWriteDraft(ctrl.draftKey(), { rev: state.presetRevision, workspace: state.workspace });
-      ctrl.updateStatusAndOutputs();
+      scheduleDraftSave();
+      if (!(opts && opts.deferStatus)) {
+        ctrl.updateStatusAndOutputs();
+      }
     },
     computeOutputText(fmt) {
       if (fmt === "seq") return buildFlightSeqText(state.workspace, state.orbitContext);
@@ -189,7 +205,7 @@ function mountStudio(component) {
       macro.steps.splice(pos, 0, step);
       state.selection = { kind: "step", macroId: macro.id, stepId: step.stepId };
       state.rightTab = "inspector";
-      ctrl.markDirty();
+      ctrl.markDirty({ deferStatus: true });
       ctrl.render();
     },
     insertMacroStep(subMacroId, insertIdx) {
@@ -215,7 +231,7 @@ function mountStudio(component) {
       const pos = insertIdx === undefined ? macro.steps.length : Math.max(0, Math.min(macro.steps.length, insertIdx));
       macro.steps.splice(pos, 0, step);
       state.selection = { kind: "step", macroId: macro.id, stepId: step.stepId };
-      ctrl.markDirty();
+      ctrl.markDirty({ deferStatus: true });
       ctrl.render();
     },
     moveStep(macroId, fromIdx, toIdx) {
@@ -224,7 +240,7 @@ function mountStudio(component) {
       const target = Math.max(0, Math.min(macro.steps.length - 1, toIdx));
       const moved = macro.steps.splice(fromIdx, 1)[0];
       macro.steps.splice(target, 0, moved);
-      ctrl.markDirty();
+      ctrl.markDirty({ deferStatus: true });
       ctrl.render();
     },
     deleteStep(macroId, stepId) {
@@ -232,7 +248,7 @@ function mountStudio(component) {
       if (!macro) return;
       macro.steps = macro.steps.filter((s) => s.stepId !== stepId);
       if (state.selection && state.selection.stepId === stepId) state.selection = null;
-      ctrl.markDirty();
+      ctrl.markDirty({ deferStatus: true });
       ctrl.render();
     },
     handleRtsDrop(insertIdx) {
@@ -260,7 +276,7 @@ function mountStudio(component) {
       });
       state.workspace.activeMacroId = id;
       state.selection = null;
-      ctrl.markDirty();
+      ctrl.markDirty({ deferStatus: true });
       ctrl.render();
     },
     duplicateMacro(macroId) {
@@ -272,14 +288,14 @@ function mountStudio(component) {
       copy.name = src.name + " Copy";
       state.workspace.macros.push(copy);
       state.workspace.activeMacroId = copy.id;
-      ctrl.markDirty();
+      ctrl.markDirty({ deferStatus: true });
       ctrl.render();
     },
     deleteMacro(macroId) {
       state.workspace.macros = state.workspace.macros.filter((m) => m.id !== macroId);
       state.workspace.activeMacroId = state.workspace.macros.length ? state.workspace.macros[0].id : "";
       state.selection = null;
-      ctrl.markDirty();
+      ctrl.markDirty({ deferStatus: true });
       ctrl.render();
     },
     addMacroPlacement(macroId, startSec, orbitScope) {
@@ -297,13 +313,13 @@ function mountStudio(component) {
       state.selection = { kind: "placement", placementId: plc.placementId };
       state.centerView = "ats";
       state.rightTab = "inspector";
-      ctrl.markDirty();
+      ctrl.markDirty({ deferStatus: true });
       ctrl.render();
     },
     deletePlacement(placementId) {
       state.workspace.placements = state.workspace.placements.filter((p) => p.placementId !== placementId);
       if (state.selection && state.selection.placementId === placementId) state.selection = null;
-      ctrl.markDirty();
+      ctrl.markDirty({ deferStatus: true });
       ctrl.render();
     },
     openComponentDrawer(componentId) {
@@ -348,14 +364,14 @@ function mountStudio(component) {
       state.expandedComponents[draft.id] = true;
       state.selection = { kind: "component", componentId: draft.id };
       ctrl.closeComponentDrawer();
-      ctrl.markDirty();
+      ctrl.markDirty({ deferStatus: true });
       ctrl.render();
     },
     deleteComponent(componentId) {
       state.workspace.components = state.workspace.components.filter((c) => c.id !== componentId);
       if (state.selection && state.selection.componentId === componentId) state.selection = null;
       ctrl.closeComponentDrawer();
-      ctrl.markDirty();
+      ctrl.markDirty({ deferStatus: true });
       ctrl.render();
     },
     applyAndSimulate() {
@@ -367,6 +383,7 @@ function mountStudio(component) {
       const payload = JSON.stringify(state.workspace);
       state.dirty = false;
       state.baselineWorkspace = deepClone(state.workspace);
+      cancelDraftSave();
       safeClearDraft(ctrl.draftKey());
       setStateValue("workspace_json", payload);
       setTriggerValue("apply_ts", Date.now());
@@ -375,6 +392,7 @@ function mountStudio(component) {
       return true;
     },
     resetDraft() {
+      cancelDraftSave();
       safeClearDraft(ctrl.draftKey());
       state.workspace = deepClone(state.baselineWorkspace);
       state.dirty = false;
@@ -405,6 +423,7 @@ function mountStudio(component) {
       const nextPreset = nextData.presetKey || state.presetKey;
       const nextRev = nextData.presetRevision || 0;
       if (nextPreset !== state.presetKey || nextRev !== state.presetRevision) {
+        cancelDraftSave();
         safeClearDraft("basanova_studio_v1_" + state.presetKey);
         state.presetKey = nextPreset;
         state.presetRevision = nextRev;
@@ -460,6 +479,7 @@ function mountStudio(component) {
 
   ctrl.cleanup = () => {
     if (toastTimer) clearTimeout(toastTimer);
+    cancelDraftSave();
     root.removeEventListener("keydown", onKeyDown);
     delete parentElement.__basanovaStudio;
   };

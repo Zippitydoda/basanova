@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import hashlib
 from typing import TYPE_CHECKING, Sequence
 
@@ -42,6 +43,7 @@ DYNAMIC_ACTIVITY_PALETTE: tuple[str, ...] = (
 )
 
 
+@lru_cache(maxsize=256)
 def activity_color(activity: str) -> str:
     """Return canonical hex color for built-in activities or a deterministic color for custom macros."""
     if activity in ACTIVITY_COLORS:
@@ -74,22 +76,17 @@ COMPARISON_PALETTE: list[str] = [
 
 def find_true_spans(x_vals: np.ndarray, mask: np.ndarray) -> list[tuple[float, float]]:
     """Return contiguous (x_start, x_end) intervals where mask is True."""
-    spans: list[tuple[float, float]] = []
     if len(x_vals) < 2 or len(mask) == 0:
-        return spans
-
-    in_span = False
-    x_start = 0.0
-    for idx, flag in enumerate(mask):
-        if flag and not in_span:
-            in_span = True
-            x_start = float(x_vals[idx])
-        elif not flag and in_span:
-            in_span = False
-            spans.append((x_start, float(x_vals[idx])))
-    if in_span:
-        spans.append((x_start, float(x_vals[-1])))
-    return spans
+        return []
+    bmask = np.asarray(mask, dtype=bool)
+    transitions = np.flatnonzero(bmask[1:] != bmask[:-1]) + 1
+    if bmask[0]:
+        rising = np.concatenate(([0], transitions[1::2]))
+        falling = np.concatenate((transitions[0::2], [len(bmask) - 1])) if bmask[-1] else transitions[0::2]
+    else:
+        rising = transitions[0::2]
+        falling = np.concatenate((transitions[1::2], [len(bmask) - 1])) if bmask[-1] else transitions[1::2]
+    return [(float(x_vals[int(s)]), float(x_vals[int(e)])) for s, e in zip(rising, falling)]
 
 
 def iter_activity_segments(activity_series: Sequence[str]) -> list[tuple[int, int, str]]:
@@ -131,16 +128,19 @@ def display_activity_label(
 
 def display_activity_series(result: SimulationResult) -> list[str]:
     """Return per-timestep user-facing activity labels accounting for eclipse and breach state."""
-    dead_mask = dead_mask_for_result(result)
     default_activity = result.scenario.default_activity
+    ecl_list = result.in_eclipse.tolist()
+    if result.summary.first_breach_time_min is None:
+        return [
+            "standby" if (in_ecl and activity == default_activity) else activity
+            for activity, in_ecl in zip(result.activity_series, ecl_list)
+        ]
+    dead_list = dead_mask_for_result(result).tolist()
     return [
-        display_activity_label(
-            activity,
-            bool(in_eclipse),
-            bool(is_dead),
-            default_activity=default_activity,
-        )
-        for activity, in_eclipse, is_dead in zip(result.activity_series, result.in_eclipse, dead_mask)
+        "dead (low battery)"
+        if (is_dead or activity == "dead (low battery)")
+        else ("standby" if (in_ecl and activity == default_activity) else activity)
+        for activity, in_ecl, is_dead in zip(result.activity_series, ecl_list, dead_list)
     ]
 
 

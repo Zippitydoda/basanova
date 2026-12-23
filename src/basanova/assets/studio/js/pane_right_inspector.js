@@ -1,5 +1,12 @@
 /* Right pane: context-sensitive typed Inspector and Live Output (JSON / .seq / YAML). */
 
+function formatStepEffectText(cmd, stepArgs) {
+  const mergedArgs = Object.assign({}, defaultArgsForCommand(cmd), stepArgs || {});
+  const watts = resolveCommandWatts(cmd, mergedArgs);
+  const dur = resolveCommandDuration(cmd, mergedArgs);
+  return "Effect: " + (watts !== null ? watts.toFixed(1) + " W" : "no power override") + " · " + (dur ? dur + "s bounded" : "latched");
+}
+
 function renderRightPane(ctrl, issues) {
   const insp = ctrl.dom.inspectorBody;
   const out = ctrl.dom.outputBody;
@@ -101,7 +108,7 @@ function renderInspectorTab(ctrl, container, issues) {
             onChange: (ev) => {
               const v = ev.target.value;
               plc.orbit = v === "all" || v === "absolute" ? v : [1];
-              ctrl.markDirty();
+              ctrl.markDirty({ deferStatus: true });
               ctrl.render();
             },
           },
@@ -163,7 +170,7 @@ function renderInspectorTab(ctrl, container, issues) {
           checked: Boolean(plc.enabled),
           onChange: (ev) => {
             plc.enabled = Boolean(ev.target.checked);
-            ctrl.markDirty();
+            ctrl.markDirty({ deferStatus: true });
             ctrl.render();
           },
         }),
@@ -200,7 +207,7 @@ function renderInspectorTab(ctrl, container, issues) {
       value: step.delaySec || 0,
       onInput: (ev) => {
         step.delaySec = Math.max(0, parseFloat(ev.target.value) || 0);
-        ctrl.markDirty();
+        ctrl.markDirty({ deferStatus: true });
         ctrl.render();
       },
     }),
@@ -231,16 +238,14 @@ function renderInspectorTab(ctrl, container, issues) {
   }
 
   if (!step.args) step.args = {};
-  const mergedArgs = Object.assign({}, defaultArgsForCommand(cmd), step.args);
-  const watts = resolveCommandWatts(cmd, mergedArgs);
-  const dur = resolveCommandDuration(cmd, mergedArgs);
+  const effectTextEl = makeEl("div", { style: "opacity:0.78;margin-top:4px;", text: formatStepEffectText(cmd, step.args) });
   container.appendChild(
     makeEl("div", { className: "preview-card" }, [
       makeEl("div", { style: "display:flex;justify-content:space-between;align-items:center;" }, [
         makeEl("strong", { text: comp.name + "." + cmd.name }),
         makeEl("span", { className: "subsys-badge " + comp.subsystem, text: comp.subsystem }),
       ]),
-      makeEl("div", { style: "opacity:0.78;margin-top:4px;", text: "Effect: " + (watts !== null ? watts.toFixed(1) + " W" : "no power override") + " · " + (dur ? dur + "s bounded" : "latched") }),
+      effectTextEl,
       cmd.pointingEffect
         ? makeEl("div", { style: "opacity:0.78;", text: "ADCS: " + cmd.pointingEffect.pointing })
         : null,
@@ -265,7 +270,7 @@ function renderInspectorTab(ctrl, container, issues) {
             className: "studio-select",
             onChange: (ev) => {
               step.args[p.name] = ev.target.value;
-              ctrl.markDirty();
+              ctrl.markDirty({ deferStatus: true });
               ctrl.render();
             },
           },
@@ -282,7 +287,7 @@ function renderInspectorTab(ctrl, container, issues) {
             checked: Boolean(curVal),
             onChange: (ev) => {
               step.args[p.name] = Boolean(ev.target.checked);
-              ctrl.markDirty();
+              ctrl.markDirty({ deferStatus: true });
               ctrl.render();
             },
           }),
@@ -291,37 +296,46 @@ function renderInspectorTab(ctrl, container, issues) {
       );
     } else if (p.type === "float" || p.type === "integer") {
       const hasBounds = p.min !== null && p.min !== undefined && p.max !== null && p.max !== undefined;
+      let rangeEl = null;
+      let numEl = null;
       if (hasBounds) {
-        grp.appendChild(
-          makeEl("input", {
-            type: "range",
-            style: "width:100%;",
-            min: p.min,
-            max: p.max,
-            step: p.type === "integer" ? 1 : (p.max - p.min > 100 ? 1 : 0.1),
-            value: Number(curVal) || 0,
-            onInput: (ev) => {
-              step.args[p.name] = p.type === "integer" ? parseInt(ev.target.value, 10) : parseFloat(ev.target.value);
-              ctrl.markDirty();
-              ctrl.render();
-            },
-          })
-        );
-      }
-      grp.appendChild(
-        makeEl("input", {
-          type: "number",
-          className: "studio-input",
-          step: p.type === "integer" ? 1 : "any",
-          value: curVal === null || curVal === undefined ? 0 : curVal,
+        rangeEl = makeEl("input", {
+          type: "range",
+          style: "width:100%;",
+          min: p.min,
+          max: p.max,
+          step: p.type === "integer" ? 1 : (p.max - p.min > 100 ? 1 : 0.1),
+          value: Number(curVal) || 0,
           onInput: (ev) => {
             const parsed = p.type === "integer" ? parseInt(ev.target.value, 10) : parseFloat(ev.target.value);
-            step.args[p.name] = Number.isFinite(parsed) ? parsed : ev.target.value;
+            step.args[p.name] = parsed;
+            if (numEl) numEl.value = String(parsed);
+            effectTextEl.textContent = formatStepEffectText(cmd, step.args);
             ctrl.markDirty();
-            ctrl.updateStatusAndOutputs();
           },
-        })
-      );
+          onChange: () => {
+            ctrl.render();
+          },
+        });
+        grp.appendChild(rangeEl);
+      }
+      numEl = makeEl("input", {
+        type: "number",
+        className: "studio-input",
+        step: p.type === "integer" ? 1 : "any",
+        value: curVal === null || curVal === undefined ? 0 : curVal,
+        onInput: (ev) => {
+          const parsed = p.type === "integer" ? parseInt(ev.target.value, 10) : parseFloat(ev.target.value);
+          step.args[p.name] = Number.isFinite(parsed) ? parsed : ev.target.value;
+          if (rangeEl && Number.isFinite(parsed)) rangeEl.value = String(parsed);
+          effectTextEl.textContent = formatStepEffectText(cmd, step.args);
+          ctrl.markDirty();
+        },
+        onChange: () => {
+          ctrl.render();
+        },
+      });
+      grp.appendChild(numEl);
       const stepErr = issues.find(
         (it) => it.macroId === macro.id && it.stepId === step.stepId && it.message.indexOf(p.name) >= 0
       );
@@ -447,7 +461,7 @@ function renderLiveOutputTab(ctrl, container) {
                 ctrl.state.workspace = parsed;
                 ctrl.state.importOpen = false;
                 ctrl.state.selection = null;
-                ctrl.markDirty();
+                ctrl.markDirty({ deferStatus: true });
                 ctrl.render();
                 ctrl.showToast("Imported Studio JSON");
               } catch (err) {

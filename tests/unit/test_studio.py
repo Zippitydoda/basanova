@@ -321,3 +321,42 @@ def test_exporters_reloadable_yaml_lighting_bands_and_dynamic_color(
     assert len(compute_orbit_lighting_bands(scen.orbit)["eclipseBands"]) >= 1
     assert activity_color("CustomMacroA + CustomMacroB") == activity_color("CustomMacroA + CustomMacroB")
     assert activity_color("imaging") == "#2563eb"
+
+
+def test_high_orbit_periodic_folding_and_analytical_lighting_bands(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+) -> None:
+    """Verify repeating multi-orbit schedules fold to orbit='all' and eclipse bands are analytical."""
+    edge = load_preset("on_the_edge")
+    ws = build_studio_workspace(spacecraft_cfg, edge)
+
+    orb_250 = dataclasses.replace(edge.orbit, num_orbits=250.0, time_step_sec=30.0)
+    _, scen_250, issues_250 = compile_studio_workspace(ws, spacecraft_cfg, edge, orbit=orb_250)
+    assert not [item for item in issues_250 if item.severity == "error"]
+    assert 0 < len(scen_250.events) < 50
+    assert all(ev.orbit == "all" for ev in scen_250.events)
+
+    edge_3 = dataclasses.replace(edge, orbit=dataclasses.replace(edge.orbit, num_orbits=3.0))
+    base_3 = run_simulation(spacecraft_cfg, edge_3)
+    sc_3, scen_3, _ = compile_studio_workspace(ws, spacecraft_cfg, edge_3, orbit=edge_3.orbit)
+    assert all(ev.orbit == "all" for ev in scen_3.events)
+    folded_3 = run_simulation(sc_3, scen_3)
+    assert abs(folded_3.summary.min_soc_pct - base_3.summary.min_soc_pct) < 1e-6
+    assert abs(folded_3.summary.final_soc_pct - base_3.summary.final_soc_pct) < 1e-6
+
+    sso = OrbitSpec(altitude_km=500.0, inclination_deg=97.4, raan_deg=90.0, num_orbits=3.0)
+    assert not compute_orbit_lighting_bands(sso)["eclipseBands"]
+    assert len(compute_orbit_lighting_bands(OrbitSpec(altitude_km=500.0, num_orbits=3.0))["eclipseBands"]) == 3
+
+    eq_mid = OrbitSpec(
+        altitude_km=500.0,
+        inclination_deg=0.0,
+        raan_deg=0.0,
+        num_orbits=2.0,
+        start_at="custom",
+        initial_true_anomaly_deg=180.0,
+    )
+    mid_bands = compute_orbit_lighting_bands(eq_mid)["eclipseBands"]
+    assert mid_bands[0][0] == 0.0
+    assert len(mid_bands) == 3

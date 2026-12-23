@@ -124,26 +124,27 @@ def _iter_orbit_activity_segments(
     if n == 0:
         return []
 
+    orb_list = orbit_indices.tolist()
     segments: list[tuple[int, int, int, str]] = []
     seg_start = 0
     for idx in range(1, n + 1):
         at_end = idx == n
         if (
             at_end
-            or int(orbit_indices[idx]) != int(orbit_indices[seg_start])
+            or orb_list[idx] != orb_list[seg_start]
             or activities[idx] != activities[seg_start]
         ):
-            segments.append((seg_start, idx, int(orbit_indices[seg_start]), activities[seg_start]))
+            segments.append((seg_start, idx, int(orb_list[seg_start]), activities[seg_start]))
             seg_start = idx
     return segments
 
 
 def _build_orbit_segments_payload(
-    result: SimulationResult,
+    r_km: np.ndarray,
+    activities: list[str],
     orb_indices: np.ndarray,
     max_orbit: int,
 ) -> tuple[list[OrbitSegmentPayload], list[list[str]]]:
-    r_km = result.r_BN_N_m / 1000.0
     n_total = len(r_km)
     if n_total < 2:
         return [], []
@@ -151,9 +152,7 @@ def _build_orbit_segments_payload(
     stride = max(1, (n_total // max(1, max_orbit)) // 180)
     segments: list[OrbitSegmentPayload] = []
     legend_seen: dict[str, str] = {}
-    for seg_start, seg_end, orb_num, act in _iter_orbit_activity_segments(
-        orb_indices, display_activity_series(result)
-    ):
+    for seg_start, seg_end, orb_num, act in _iter_orbit_activity_segments(orb_indices, activities):
         idx_arr = decimate_segment_indices(seg_start, min(seg_end + 1, n_total), stride)
         if len(idx_arr) < 2:
             continue
@@ -173,8 +172,11 @@ def _build_orbit_segments_payload(
     return segments, [[act, col] for act, col in legend_seen.items()]
 
 
-def _build_track2d_payload(result: SimulationResult, orb_indices: np.ndarray) -> list[Track2dPoint]:
-    r_km = result.r_BN_N_m / 1000.0
+def _build_track2d_payload(
+    r_km: np.ndarray,
+    activities: list[str],
+    orb_indices: np.ndarray,
+) -> list[Track2dPoint]:
     n_total = len(r_km)
     if n_total == 0:
         return []
@@ -184,7 +186,6 @@ def _build_track2d_payload(result: SimulationResult, orb_indices: np.ndarray) ->
     norms = np.maximum(1e-6, np.linalg.norm(pts, axis=1))
     lons = np.degrees(np.arctan2(pts[:, 1], pts[:, 0]))
     lats = np.degrees(np.arcsin(np.clip(pts[:, 2] / norms, -1.0, 1.0)))
-    activities = display_activity_series(result)
     return [
         {
             "x": round(float(pts[k, 0]), 1),
@@ -210,13 +211,33 @@ def _build_surface_pins_payload(result: SimulationResult) -> tuple[list[list[flo
     return _serialize(imaging_pts), _serialize(station_pts)
 
 
-def _resolve_active_boresight(result: SimulationResult, idx: int) -> str:
+def _resolve_active_boresight(
+    result: SimulationResult,
+    idx: int,
+    event_cursor: list[int] | None = None,
+) -> str:
     """Determine the active boresight name at frame index ``idx`` from resolved events or templates."""
     t_sec = float(result.time_sec[idx])
+    events = result.resolved_events
+    n_ev = len(events)
     active_boresight: str | None = None
-    for event in result.resolved_events:
-        if event.start_sec - 1e-6 <= t_sec < event.end_sec + 1e-6:
-            active_boresight = event.boresight
+    if event_cursor is not None:
+        cursor = event_cursor[0]
+        while cursor < n_ev and events[cursor].end_sec + 1e-6 <= t_sec:
+            cursor += 1
+        event_cursor[0] = cursor
+        for pos in range(cursor, n_ev):
+            event = events[pos]
+            if event.start_sec - 1e-6 > t_sec:
+                break
+            if event.start_sec - 1e-6 <= t_sec < event.end_sec + 1e-6:
+                active_boresight = event.boresight
+    else:
+        for event in events:
+            if event.start_sec - 1e-6 > t_sec:
+                break
+            if event.start_sec - 1e-6 <= t_sec < event.end_sec + 1e-6:
+                active_boresight = event.boresight
     if active_boresight is not None:
         return active_boresight
     raw_act = str(result.activity_series[idx])
@@ -224,12 +245,13 @@ def _resolve_active_boresight(result: SimulationResult, idx: int) -> str:
     return template.boresight if template is not None else "panel"
 
 
-def _build_realtime_frame_entry(
+def _build_realtime_frame_entry(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     result: SimulationResult,
     idx: int,
     is_dead: bool,
     vec_len_km: float,
     req_km: float,
+    event_cursor: list[int] | None = None,
 ) -> RealtimeFramePayload:
     r_km = result.r_BN_N_m[idx] / 1000.0
     in_ecl = bool(result.in_eclipse[idx])
@@ -246,7 +268,7 @@ def _build_realtime_frame_entry(
     if (not is_dead) and np.all(np.isfinite(tgt_m)):
         beam_end = tgt_m / 1000.0
         beam_target = 1
-        beam_color = "#f87171" if _resolve_active_boresight(result, idx) == "antenna" else "#38bdf8"
+        beam_color = "#f87171" if _resolve_active_boresight(result, idx, event_cursor) == "antenna" else "#38bdf8"
     else:
         beam_end = req_km * 1.005 * (r_km / r_norm)
         beam_target = 0
@@ -288,10 +310,22 @@ def _build_realtime_frames_payload(
     req_km: float,
 ) -> list[RealtimeFramePayload]:
     dead_mask = dead_mask_for_result(result)
+    event_cursor = [0]
     return [
-        _build_realtime_frame_entry(result, idx, bool(dead_mask[idx]), vec_len_km, req_km)
+        _build_realtime_frame_entry(result, idx, bool(dead_mask[idx]), vec_len_km, req_km, event_cursor)
         for idx in indices
     ]
+
+
+def _sample_frame_indices(n_total: int, max_points: int) -> list[int]:
+    if n_total <= 0:
+        return [0]
+    if n_total <= max_points:
+        return list(range(n_total))
+    indices = np.linspace(0, n_total - 1, max_points, dtype=int).tolist()
+    if indices[-1] != n_total - 1:
+        indices.append(n_total - 1)
+    return list(indices)
 
 
 def build_realtime_visualizer_html(
@@ -300,33 +334,21 @@ def build_realtime_visualizer_html(
     max_points: int = 600,
 ) -> str:
     """Build a lightweight self-contained HTML5 Canvas 3D/2D real-time orbit player."""
-    req_km = REQ_EARTH_KM
-    r_view_km = max(9600.0, (req_km + result.altitude_km) * 1.42)
-    vec_len_km = max(1800.0, (req_km + result.altitude_km) * 0.28)
-
+    r_km = result.r_BN_N_m / 1000.0
+    activities = display_activity_series(result)
     orb_indices, max_orbit = _orbit_indices(result)
-    orbit_segments, legend = _build_orbit_segments_payload(result, orb_indices, max_orbit)
+    orbit_segments, legend = _build_orbit_segments_payload(r_km, activities, orb_indices, max_orbit)
     imaging_pins, station_pins = _build_surface_pins_payload(result)
     scene_payload: ScenePayload = {
-        "reqKm": round(req_km, 3),
-        "rViewKm": round(r_view_km, 1),
+        "reqKm": round(REQ_EARTH_KM, 3),
+        "rViewKm": round(max(9600.0, (REQ_EARTH_KM + result.altitude_km) * 1.42), 1),
         "orbitSegments": orbit_segments,
         "legend": legend,
-        "track2d": _build_track2d_payload(result, orb_indices),
+        "track2d": _build_track2d_payload(r_km, activities, orb_indices),
         "imagingPins": imaging_pins,
         "stationPins": station_pins,
     }
-
     n_total = len(result.time_sec)
-    if n_total <= 0:
-        indices = [0]
-    elif n_total <= max_points:
-        indices = list(range(n_total))
-    else:
-        indices = np.linspace(0, n_total - 1, max_points, dtype=int).tolist()
-        if indices[-1] != n_total - 1:
-            indices.append(n_total - 1)
-
     meta_payload: MetaPayload = {
         "minSocLimit": float(result.summary.min_soc_limit_pct),
         "scName": str(result.spacecraft.name),
@@ -334,12 +356,17 @@ def build_realtime_visualizer_html(
         "maxOrbit": int(max_orbit),
         "renderer": "canvas2d",
     }
-
+    frames = _build_realtime_frames_payload(
+        result,
+        _sample_frame_indices(n_total, max_points),
+        max(1800.0, (REQ_EARTH_KM + result.altitude_km) * 0.28),
+        REQ_EARTH_KM,
+    )
     return render_realtime_html(
         RealtimeHtmlContext(
             escaped_title=html.escape(result.spacecraft.name),
             scene_json=_safe_json_for_script(scene_payload),
-            frames_json=_safe_json_for_script(_build_realtime_frames_payload(result, indices, vec_len_km, req_km)),
+            frames_json=_safe_json_for_script(frames),
             meta_json=_safe_json_for_script(meta_payload),
         )
     )

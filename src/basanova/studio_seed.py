@@ -422,21 +422,23 @@ def _register_chain_macro(
     state: tuple[dict[str, ActivityTemplate], dict[str, StudioComponentSpec], str],
     registry: tuple[list[MacroSpec], dict[tuple[Any, ...], MacroSpec], set[str]],
 ) -> MacroSpec:
-    activities, comp_map, scenario_name = state
     macros, macros_by_sig, existing_ids = registry
     pass_name = _derive_chain_name(chain)
     base_id = f"macro_{_slugify(pass_name, 'pass')}"
-    sig = _steps_signature(_chain_to_steps(chain, activities, comp_map, base_id))
+    steps = _chain_to_steps(chain, state[0], state[1], base_id)
+    sig = _steps_signature(steps)
     if sig in macros_by_sig:
         return macros_by_sig[sig]
     macro_id = _unique_macro_id(base_id, existing_ids)
+    if macro_id != base_id:
+        steps = _chain_to_steps(chain, state[0], state[1], macro_id)
     name = pass_name if pass_name not in {m.name for m in macros} else f"{pass_name}_{len(existing_ids)}"
     macro = MacroSpec(
         id=macro_id,
         name=name,
-        description=f"Multi-step RTS sequence ({len(chain)} phase(s)) from '{scenario_name}'.",
-        trigger_notes=f"Scheduled from scenario '{scenario_name}'",
-        steps=_chain_to_steps(chain, activities, comp_map, macro_id),
+        description=f"Multi-step RTS sequence ({len(chain)} phase(s)) from '{state[2]}'.",
+        trigger_notes=f"Scheduled from scenario '{state[2]}'",
+        steps=steps,
     )
     macros_by_sig[sig] = macro
     macros.append(macro)

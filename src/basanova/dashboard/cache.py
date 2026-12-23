@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import streamlit as st
 
 from ..capacity import CapacitySweepConfig, CapacitySweepResult, run_pass_capacity_sweep
 from ..dashboard_helpers import config_cache_key
-from ..models import ScenarioConfig, SpacecraftConfig, load_scenario, load_spacecraft
+from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig, load_scenario, load_spacecraft
 from ..paths import scenarios_dir
 from ..plotly_charts import (
     build_capacity_sweep_figure,
@@ -18,6 +18,8 @@ from ..plotly_charts import (
 )
 from ..results import SimulationResult
 from ..simulation import run_simulation
+from ..studio_compiler import ValidationIssue, compile_studio_workspace, compute_orbit_lighting_bands
+from ..studio_models import StudioWorkspace
 from ..verification import HandCalcBenchmark, verify_constant_load_single_orbit
 from ..visualizer import build_realtime_visualizer_html
 
@@ -37,6 +39,38 @@ def cached_load_spacecraft(path_str: str) -> SpacecraftConfig:
 def cached_load_scenario(path_str: str) -> ScenarioConfig:
     """Load and cache ScenarioConfig by filesystem path."""
     return load_scenario(path_str)
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def cached_orbit_lighting_bands(orbit: OrbitSpec) -> dict[str, Any]:
+    """Compute and cache analytical sunlit/eclipse intervals for the ATS timeline UI."""
+    return compute_orbit_lighting_bands(orbit)
+
+
+@st.cache_data(
+    show_spinner=False,
+    max_entries=32,
+    hash_funcs={
+        StudioWorkspace: config_cache_key,
+        SpacecraftConfig: config_cache_key,
+        ScenarioConfig: config_cache_key,
+    },
+)
+def cached_compile_studio_workspace(
+    workspace: StudioWorkspace,
+    base_spacecraft: SpacecraftConfig,
+    base_scenario: ScenarioConfig,
+    orbit: OrbitSpec,
+    initial_soc_pct: float | None,
+) -> tuple[SpacecraftConfig, ScenarioConfig, list[ValidationIssue]]:
+    """Compile and cache a StudioWorkspace into validated Basilisk configs."""
+    return compile_studio_workspace(
+        workspace,
+        base_spacecraft,
+        base_scenario,
+        orbit=orbit,
+        initial_soc_pct=initial_soc_pct,
+    )
 
 
 @st.cache_data(

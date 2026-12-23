@@ -16,9 +16,11 @@ def render_viz_tab(
     active_spacecraft: SpacecraftConfig,
     active_scenario: ScenarioConfig,
     cfg: SidebarConfig,
+    *,
+    sim_key: str | None = None,
 ) -> None:
     """Render the isolated HTML5 Canvas 3D/2D orbit and attitude visualizer."""
-    sim_key = config_cache_key(active_spacecraft, active_scenario)
+    active_key = sim_key if sim_key is not None else config_cache_key(active_spacecraft, active_scenario)
 
     with st.container(border=True):
         st.markdown("**4. 3D orbit visualizer**")
@@ -26,7 +28,7 @@ def render_viz_tab(
             f"{active_scenario.name} · {cfg.orbit.altitude_km:.0f} km · i={cfg.orbit.inclination_deg:.1f}°"
         )
         with st.skeleton(height=940):
-            viz_html = cached_realtime_viz_html(result, sim_key)
+            viz_html = cached_realtime_viz_html(result, active_key)
             st.iframe(
                 viz_html,
                 height=940,
@@ -37,17 +39,16 @@ def render_viz_tab(
             )
 
 
-@st.fragment
-def render_telemetry_tab(result: SimulationResult) -> None:
+def render_telemetry_tab(result: SimulationResult, *, sim_key: str | None = None) -> None:
     """Render the interactive 3-panel telemetry figure (SoC, solar/load, attitude/activity)."""
-    sim_key = config_cache_key(result.spacecraft, result.scenario)
+    active_key = sim_key if sim_key is not None else config_cache_key(result.spacecraft, result.scenario)
 
     with st.container(border=True):
         st.markdown("**4. Telemetry & power**")
         st.caption("Battery SoC, solar generation, total bus load, and orbital eclipse intervals")
         summary = result.summary
         st.plotly_chart(
-            cached_telemetry_figure(result, sim_key, "minutes"),
+            cached_telemetry_figure(result, active_key, "minutes"),
             key=StateKeys.TELEMETRY_CHART,
             alt=(
                 f"Telemetry for {result.scenario.name}: lowest SoC {summary.min_soc_pct:.1f}%, "

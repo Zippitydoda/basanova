@@ -160,7 +160,7 @@ function renderRtsPane(ctrl, issues) {
             const parsed = parseDurationInput(inp.value);
             if (parsed !== null) step.delaySec = parsed;
             ctrl.state.editingDelayStepId = null;
-            ctrl.markDirty();
+            ctrl.markDirty({ deferStatus: true });
             ctrl.render();
           } else if (ev.key === "Escape") {
             ctrl.state.editingDelayStepId = null;
@@ -171,7 +171,7 @@ function renderRtsPane(ctrl, issues) {
           const parsed = parseDurationInput(inp.value);
           if (parsed !== null) step.delaySec = parsed;
           ctrl.state.editingDelayStepId = null;
-          ctrl.markDirty();
+          ctrl.markDirty({ deferStatus: true });
           ctrl.render();
         },
       });
@@ -585,7 +585,7 @@ function renderAtsPane(ctrl, issues) {
           if (plc) {
             plc.orbit = "absolute";
             plc.startSec = dropSec;
-            ctrl.markDirty();
+            ctrl.markDirty({ deferStatus: true });
             ctrl.render();
           }
         }

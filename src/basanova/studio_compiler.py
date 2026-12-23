@@ -239,10 +239,10 @@ def _validate_step(
 def _validate_placements(
     workspace: StudioWorkspace,
     macro_map: dict[str, MacroSpec],
-    orbit: OrbitSpec | None,
+    geom: _OrbitGeom | None,
 ) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
-    geom = _orbit_geom(orbit) if orbit is not None else _OrbitGeom(5676.0, 5676.0, 6878137.0, 0.0, 0.0, 0.0, 1)
+    active_geom = geom if geom is not None else _OrbitGeom(5676.0, 5676.0, 6878137.0, 0.0, 0.0, 0.0, 1)
     for plc in workspace.placements:
         if not plc.enabled:
             continue
@@ -259,7 +259,7 @@ def _validate_placements(
             continue
         try:
             probe = ScheduledEvent("check", plc.start_sec, 1.0, plc.orbit)
-            iter_event_intervals(probe, geom.period_sec, geom.total_sec + 1.0, geom.max_orbits)
+            iter_event_intervals(probe, active_geom.period_sec, active_geom.total_sec + 1.0, active_geom.max_orbits)
         except ValueError as exc:
             msg = f"Placement '{label}': {exc}"
             issues.append(
@@ -393,18 +393,44 @@ def _collect_conflicts(invocations: list[_Invocation]) -> list[ValidationIssue]:
     return warnings
 
 
-def validate_studio_workspace(workspace: StudioWorkspace, orbit: OrbitSpec | None = None) -> list[ValidationIssue]:
-    """Validate references, cycles, parameter bounds, and timeline conflicts."""
+def _can_fold_periodic_all(workspace: StudioWorkspace, orbit: OrbitSpec) -> bool:
+    enabled = [plc for plc in workspace.placements if plc.enabled]
+    return (
+        bool(enabled)
+        and all(plc.orbit == "all" for plc in enabled)
+        and orbit.num_orbits >= 1.0
+        and abs(orbit.num_orbits - round(orbit.num_orbits)) <= 1e-9
+    )
+
+
+def _validate_and_expand(
+    workspace: StudioWorkspace,
+    orbit: OrbitSpec | None,
+) -> tuple[list[ValidationIssue], _OrbitGeom | None, list[_Invocation], str]:
     comp_map = workspace.component_map()
     macro_map = workspace.macro_map()
+    geom = _orbit_geom(orbit) if orbit is not None else None
     issues = _detect_macro_cycles(macro_map)
     for macro in workspace.macros:
         for step in macro.steps:
             issues.extend(_validate_step(macro, step, comp_map, macro_map))
-    issues.extend(_validate_placements(workspace, macro_map, orbit))
-    if orbit is not None and not any(item.severity == "error" for item in issues):
-        issues.extend(_collect_conflicts(_expand_invocations(workspace, _orbit_geom(orbit))))
-    return issues
+    issues.extend(_validate_placements(workspace, macro_map, geom))
+    if orbit is None or geom is None or any(item.severity == "error" for item in issues):
+        return issues, geom, [], "absolute"
+    if _can_fold_periodic_all(workspace, orbit):
+        geom1 = _orbit_geom(dataclasses.replace(orbit, num_orbits=1.0))
+        inv1 = _expand_invocations(workspace, geom1)
+        if all(inv.t_cmd < geom1.period_sec - _EPS for inv in inv1):
+            issues.extend(_collect_conflicts(inv1))
+            return issues, geom1, inv1, "all"
+    inv_full = _expand_invocations(workspace, geom)
+    issues.extend(_collect_conflicts(inv_full))
+    return issues, geom, inv_full, "absolute"
+
+
+def validate_studio_workspace(workspace: StudioWorkspace, orbit: OrbitSpec | None = None) -> list[ValidationIssue]:
+    """Validate references, cycles, parameter bounds, and timeline conflicts."""
+    return _validate_and_expand(workspace, orbit)[0]
 
 
 def _build_channel_spans(events: list[_ChannelEvent]) -> list[_StateSpan]:
@@ -438,8 +464,38 @@ def _freeze_midpoint_target(att: _AttitudeState, span: tuple[float, float], geom
     )
 
 
-def _active_span_at(spans: list[_StateSpan], t_mid: float) -> _StateSpan | None:
-    return next((span for span in spans if span.start <= t_mid < span.end), None)
+def _advance_span_cursor(spans: list[_StateSpan], cursor: int, t_mid: float) -> tuple[int, _StateSpan | None]:
+    n_spans = len(spans)
+    while cursor < n_spans and spans[cursor].end <= t_mid:
+        cursor += 1
+    if cursor < n_spans and spans[cursor].start <= t_mid < spans[cursor].end:
+        return cursor, spans[cursor]
+    return cursor, None
+
+
+@dataclass
+class _ChannelSweep:
+    comp_spans: dict[str, list[_StateSpan]]
+    att_spans: list[_StateSpan]
+    comp_cursors: dict[str, int]
+    att_cursor: int = 0
+
+    def sample_at(self, t_mid: float) -> tuple[dict[str, tuple[float, bool]], _AttitudeState, list[str]]:
+        """Advance channel cursors to ``t_mid`` and return active watts, attitude, and macro names."""
+        cur_watts: dict[str, tuple[float, bool]] = {}
+        names: list[str] = []
+        for cid, sp_list in self.comp_spans.items():
+            cursor, active_sp = _advance_span_cursor(sp_list, self.comp_cursors[cid], t_mid)
+            self.comp_cursors[cid] = cursor
+            if active_sp is not None:
+                cur_watts[cid] = (float(active_sp.value), True)
+                if active_sp.macro_name not in names:
+                    names.append(active_sp.macro_name)
+        self.att_cursor, att_sp = _advance_span_cursor(self.att_spans, self.att_cursor, t_mid)
+        cur_att: _AttitudeState = att_sp.value if att_sp is not None else _AttitudeState()
+        if att_sp is not None and att_sp.macro_name not in names:
+            names.append(att_sp.macro_name)
+        return cur_watts, cur_att, names
 
 
 def _extract_channels(
@@ -475,24 +531,11 @@ def _extract_channels(
 
 def _build_slice(
     interval: tuple[float, float],
-    channels: tuple[dict[str, list[_StateSpan]], list[_StateSpan]],
+    sweep: _ChannelSweep,
     nominal_watts: dict[str, tuple[float, bool]],
 ) -> _ElemSlice | None:
     t0, t1 = interval
-    comp_spans, att_spans = channels
-    t_mid = 0.5 * (t0 + t1)
-    cur_watts: dict[str, tuple[float, bool]] = {}
-    names: list[str] = []
-    for cid, sp_list in comp_spans.items():
-        active_sp = _active_span_at(sp_list, t_mid)
-        if active_sp is not None:
-            cur_watts[cid] = (float(active_sp.value), True)
-            if active_sp.macro_name not in names:
-                names.append(active_sp.macro_name)
-    att_sp = _active_span_at(att_spans, t_mid)
-    cur_att: _AttitudeState = att_sp.value if att_sp is not None else _AttitudeState()
-    if att_sp is not None and att_sp.macro_name not in names:
-        names.append(att_sp.macro_name)
+    cur_watts, cur_att, names = sweep.sample_at(0.5 * (t0 + t1))
     if (
         cur_att == _AttitudeState()
         and not names
@@ -510,14 +553,15 @@ def _slice_to_elementary(
 ) -> list[_ElemSlice]:
     if not invocations:
         return []
-    channels = _extract_channels(invocations, geom)
-    all_spans = [sp for lst in [*channels[0].values(), channels[1]] for sp in lst]
+    comp_spans, att_spans = _extract_channels(invocations, geom)
+    sweep = _ChannelSweep(comp_spans, att_spans, {cid: 0 for cid in comp_spans})
+    all_spans = [sp for lst in [*comp_spans.values(), att_spans] for sp in lst]
     points = sorted({0.0, geom.total_sec, *(t for sp in all_spans for t in (sp.start, sp.end))})
     nominal_watts = {c.id: (c.idle_watts, c.explicit_default) for c in workspace.components}
     slices = [
         sl
         for t0, t1 in zip(points, points[1:])
-        if t1 - t0 > _EPS and (sl := _build_slice((t0, t1), channels, nominal_watts)) is not None
+        if t1 - t0 > _EPS and (sl := _build_slice((t0, t1), sweep, nominal_watts)) is not None
     ]
     return slices
 
@@ -593,6 +637,7 @@ def _slices_to_events(
     safe_base: dict[str, ActivityTemplate],
     compiled_comps: dict[str, ComponentSpec],
     watt_to_mode: dict[tuple[str, float], str],
+    event_orbit: str = "absolute",
 ) -> tuple[dict[str, ActivityTemplate], list[ScheduledEvent]]:
     scen_acts: dict[str, ActivityTemplate] = {}
     events: list[ScheduledEvent] = []
@@ -608,7 +653,7 @@ def _slices_to_events(
         }
         events.append(
             ScheduledEvent(
-                sl.label, sl.start, sl.end - sl.start, "absolute",
+                sl.label, sl.start, sl.end - sl.start, event_orbit,
                 sl.attitude.pointing, sl.attitude.boresight, sl.attitude.off_sun_deg,
                 sl.attitude.target_lon_deg, sl.attitude.target_lat_deg, ev_modes, sl.label,
             )
@@ -626,12 +671,19 @@ def compile_studio_workspace(
 ) -> tuple[SpacecraftConfig, ScenarioConfig, list[ValidationIssue]]:
     """Compile a StudioWorkspace into validated Basilisk SpacecraftConfig & ScenarioConfig."""
     active_orbit = orbit if orbit is not None else base_scenario.orbit
-    issues = validate_studio_workspace(workspace, orbit=active_orbit)
+    issues, sweep_geom, invocations, event_orbit = _validate_and_expand(workspace, active_orbit)
     if any(item.severity == "error" for item in issues):
         raise StudioValidationError(issues)
 
     init_soc = float(initial_soc_pct) if initial_soc_pct is not None else base_scenario.initial_soc_pct
-    sc_out, scen_out = _assemble_compiled_configs(workspace, base_spacecraft, base_scenario, (active_orbit, init_soc))
+    assert sweep_geom is not None
+    sc_out, scen_out = _assemble_compiled_configs(
+        workspace,
+        base_spacecraft,
+        base_scenario,
+        (active_orbit, init_soc),
+        (sweep_geom, invocations, event_orbit),
+    )
     return sc_out, scen_out, issues
 
 
@@ -640,12 +692,12 @@ def _assemble_compiled_configs(
     base_spacecraft: SpacecraftConfig,
     base_scenario: ScenarioConfig,
     overrides: tuple[OrbitSpec, float | None],
+    expanded: tuple[_OrbitGeom, list[_Invocation], str],
 ) -> tuple[SpacecraftConfig, ScenarioConfig]:
-    geom = _orbit_geom(overrides[0])
-    merged = _coalesce_slices(_slice_to_elementary(_expand_invocations(workspace, geom), workspace, geom))
+    merged = _coalesce_slices(_slice_to_elementary(expanded[1], workspace, expanded[0]))
     compiled_comps, default_modes, watt_to_mode = _build_compiled_components(workspace, base_spacecraft, merged)
     safe_base = _filter_base_activities(base_spacecraft.activities, compiled_comps)
-    scen_acts, events = _slices_to_events(merged, safe_base, compiled_comps, watt_to_mode)
+    scen_acts, events = _slices_to_events(merged, safe_base, compiled_comps, watt_to_mode, event_orbit=expanded[2])
     sc_out = dataclasses.replace(base_spacecraft, components=compiled_comps, activities=safe_base)
     sc_out.validate()
     scen_out = dataclasses.replace(
@@ -813,27 +865,43 @@ def export_basanova_yaml(spacecraft_cfg: SpacecraftConfig, scenario_cfg: Scenari
     return yaml.safe_dump(payload, sort_keys=False)
 
 
+def _eclipse_geometry(orbit: OrbitSpec, earth_m: float, r_orb_m: float) -> tuple[float, float] | None:
+    raan_rad = math.radians(orbit.raan_deg)
+    sun_p = math.cos(raan_rad)
+    sun_q = -math.sin(raan_rad) * math.cos(math.radians(orbit.inclination_deg))
+    cos_beta = math.hypot(sun_p, sun_q)
+    cos_limit = math.sqrt(max(0.0, 1.0 - min(1.0, earth_m / r_orb_m) ** 2))
+    if cos_beta <= cos_limit + 1e-12:
+        return None
+    return math.atan2(sun_q, sun_p), math.acos(min(1.0, cos_limit / cos_beta))
+
+
 def _collect_eclipse_bands(
-    times: np.ndarray, geom: tuple[float, float, float, float, float, float]
+    orbit: OrbitSpec,
+    earth_m: float,
+    r_orb_m: float,
+    period_sec: float,
+    f0_rad: float,
 ) -> list[list[float]]:
-    earth_m, r_orb_m, inc_rad, raan_rad, f0_rad, mean_motion = geom
+    geom = _eclipse_geometry(orbit, earth_m, r_orb_m)
+    if geom is None:
+        return []
+    mean_motion = 2.0 * math.pi / period_sec
+    total_sec = orbit.num_orbits * period_sec
+    center_0 = (geom[0] + math.pi - f0_rad) % (2.0 * math.pi)
     bands: list[list[float]] = []
-    start: float | None = None
-    for t_sec in times:
-        pos = circular_position_N(r_orb_m, inc_rad, f0_rad + mean_motion * float(t_sec), raan_rad=raan_rad)
-        in_shadow = bool(pos[0] < 0.0 and math.hypot(float(pos[1]), float(pos[2])) < earth_m)
-        if in_shadow and start is None:
-            start = float(t_sec)
-        elif not in_shadow and start is not None:
-            bands.append([round(start, 1), round(float(t_sec), 1)])
-            start = None
-    if start is not None:
-        bands.append([round(start, 1), round(float(times[-1]), 1)])
+    for orb_idx in range(-1, int(math.ceil(orbit.num_orbits)) + 2):
+        center = center_0 + 2.0 * math.pi * orb_idx
+        t_in = max(0.0, (center - geom[1]) / mean_motion)
+        t_out = min(total_sec, (center + geom[1]) / mean_motion)
+        if t_out - t_in > 1e-3:
+            bands.append([round(t_in, 1), round(t_out, 1)])
     return bands
 
 
 def compute_orbit_lighting_bands(orbit: OrbitSpec, samples_per_orbit: int = 120) -> dict[str, Any]:
-    """Compute approximate cylindrical-shadow sunlit/eclipse intervals for the ATS timeline UI."""
+    """Compute analytical cylindrical-shadow sunlit/eclipse intervals for the ATS timeline UI."""
+    del samples_per_orbit
     _, earth_m, r_orb_m, period_sec, f0_rad = compute_orbit_parameters(
         altitude_km=orbit.altitude_km,
         start_at=orbit.start_at,
@@ -842,16 +910,11 @@ def compute_orbit_lighting_bands(orbit: OrbitSpec, samples_per_orbit: int = 120)
         raan_deg=orbit.raan_deg,
     )
     total_sec = orbit.num_orbits * period_sec
-    times = np.linspace(0.0, total_sec, max(48, int(math.ceil(orbit.num_orbits) * samples_per_orbit)))
-    geom = (
-        earth_m, r_orb_m, math.radians(orbit.inclination_deg),
-        math.radians(orbit.raan_deg), f0_rad, 2.0 * math.pi / period_sec,
-    )
     return {
         "reqKm": round(REQ_EARTH_KM, 3),
         "altitudeKm": float(orbit.altitude_km),
         "periodSec": round(float(period_sec), 3),
         "numOrbits": float(orbit.num_orbits),
         "totalSec": round(float(total_sec), 3),
-        "eclipseBands": _collect_eclipse_bands(times, geom),
+        "eclipseBands": _collect_eclipse_bands(orbit, earth_m, r_orb_m, period_sec, f0_rad),
     }

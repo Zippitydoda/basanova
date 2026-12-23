@@ -209,13 +209,17 @@ function resolveCommandDuration(cmd, args) {
   return best;
 }
 
-function computeMacroStepTimings(macro, macroMap, visited) {
+function computeMacroStepTimings(macro, macroMap, visited, memo) {
+  if (!macro) return { entries: [], delaySum: 0, maxEnd: 0, hitCycle: false };
+  const activeMemo = memo || {};
+  if (activeMemo[macro.id]) return activeMemo[macro.id];
   const seen = visited || new Set();
-  if (!macro || seen.has(macro.id)) return { entries: [], delaySum: 0, maxEnd: 0 };
+  if (seen.has(macro.id)) return { entries: [], delaySum: 0, maxEnd: 0, hitCycle: true };
   const nextSeen = new Set(seen);
   nextSeen.add(macro.id);
   let cursor = 0;
   let maxEnd = 0;
+  let hitCycle = false;
   const entries = [];
   (macro.steps || []).forEach((step) => {
     const delay = Math.max(0, Number(step.delaySec) || 0);
@@ -223,7 +227,8 @@ function computeMacroStepTimings(macro, macroMap, visited) {
     const startSec = cursor;
     let subSpan = 0;
     if (step.kind === "macro" && step.subMacroId && macroMap[step.subMacroId]) {
-      const sub = computeMacroStepTimings(macroMap[step.subMacroId], macroMap, nextSeen);
+      const sub = computeMacroStepTimings(macroMap[step.subMacroId], macroMap, nextSeen, activeMemo);
+      if (sub.hitCycle) hitCycle = true;
       subSpan = sub.delaySum;
       if (startSec + sub.maxEnd > maxEnd) maxEnd = startSec + sub.maxEnd;
       cursor += subSpan;
@@ -231,22 +236,29 @@ function computeMacroStepTimings(macro, macroMap, visited) {
     entries.push({ step, startSec, delaySec: delay, subSpan });
     if (cursor > maxEnd) maxEnd = cursor;
   });
-  return { entries, delaySum: cursor, maxEnd };
+  const result = { entries, delaySum: cursor, maxEnd, hitCycle };
+  if (!hitCycle) activeMemo[macro.id] = result;
+  return result;
 }
 
-function computeMacroDurationSec(macro, compMap, macroMap, visited) {
+function _computeMacroMetrics(macro, compMap, macroMap, visited, memo) {
+  if (!macro) return { delaySum: 0, maxEnd: 0, hitCycle: false };
+  const activeMemo = memo || {};
+  if (activeMemo[macro.id]) return activeMemo[macro.id];
   const seen = visited || new Set();
-  if (!macro || seen.has(macro.id)) return 0;
+  if (seen.has(macro.id)) return { delaySum: 0, maxEnd: 0, hitCycle: true };
   const nextSeen = new Set(seen);
   nextSeen.add(macro.id);
   let cursor = 0;
   let maxEnd = 0;
+  let hitCycle = false;
   (macro.steps || []).forEach((step) => {
     cursor += Math.max(0, Number(step.delaySec) || 0);
     if (step.kind === "macro" && step.subMacroId && macroMap[step.subMacroId]) {
-      const subDur = computeMacroDurationSec(macroMap[step.subMacroId], compMap, macroMap, nextSeen);
-      if (cursor + subDur > maxEnd) maxEnd = cursor + subDur;
-      cursor += computeMacroStepTimings(macroMap[step.subMacroId], macroMap, nextSeen).delaySum;
+      const sub = _computeMacroMetrics(macroMap[step.subMacroId], compMap, macroMap, nextSeen, activeMemo);
+      if (sub.hitCycle) hitCycle = true;
+      if (cursor + sub.maxEnd > maxEnd) maxEnd = cursor + sub.maxEnd;
+      cursor += sub.delaySum;
     } else if (step.kind === "command") {
       const comp = compMap[step.componentId];
       const cmd = getCmdById(comp, step.commandId);
@@ -256,7 +268,14 @@ function computeMacroDurationSec(macro, compMap, macroMap, visited) {
     }
     if (cursor > maxEnd) maxEnd = cursor;
   });
-  return Math.max(maxEnd, 30);
+  const result = { delaySum: cursor, maxEnd, hitCycle };
+  if (!hitCycle) activeMemo[macro.id] = result;
+  return result;
+}
+
+function computeMacroDurationSec(macro, compMap, macroMap, visited, memo) {
+  if (!macro) return 0;
+  return Math.max(_computeMacroMetrics(macro, compMap, macroMap, visited, memo).maxEnd, 30);
 }
 
 function wouldCreateCycle(macroMap, parentMacroId, candidateSubId) {
@@ -467,6 +486,8 @@ function validateWorkspace(ws, orbitCtx) {
 
   // Placement references & simultaneous target conflict warnings
   const seenTargets = {};
+  const timingsMemo = {};
+  const cmdEntriesByMacro = {};
   (ws.placements || []).forEach((plc) => {
     if (!plc.enabled) return;
     const m = macroMap[plc.macroId];
@@ -479,19 +500,33 @@ function validateWorkspace(ws, orbitCtx) {
       });
       return;
     }
-    const fires = expandPlacementTimes(plc, orbitCtx);
-    fires.forEach((f) => {
-      const timings = computeMacroStepTimings(m, macroMap);
+    if (!cmdEntriesByMacro[m.id]) {
+      const timings = computeMacroStepTimings(m, macroMap, undefined, timingsMemo);
+      const resolved = [];
       timings.entries.forEach((entry) => {
         if (entry.step.kind !== "command") return;
         const comp = compMap[entry.step.componentId];
         const cmd = getCmdById(comp, entry.step.commandId);
         if (!comp || !cmd) return;
-        const tb = Math.round((f.t + entry.startSec) * 1000);
         const targets = [];
         if (cmd.powerEffect) targets.push("c:" + comp.id);
         if (cmd.pointingEffect) targets.push("adcs");
-        targets.forEach((tk) => {
+        if (targets.length === 0) return;
+        resolved.push({
+          startSec: entry.startSec,
+          stepId: entry.step.stepId,
+          compName: comp.name,
+          targets,
+        });
+      });
+      cmdEntriesByMacro[m.id] = resolved;
+    }
+    const cmdEntries = cmdEntriesByMacro[m.id];
+    const fires = expandPlacementTimes(plc, orbitCtx);
+    fires.forEach((f) => {
+      cmdEntries.forEach((ce) => {
+        const tb = Math.round((f.t + ce.startSec) * 1000);
+        ce.targets.forEach((tk) => {
           const key = tk + "@" + tb;
           const prev = seenTargets[key];
           if (prev && prev.placementId !== plc.placementId) {
@@ -500,9 +535,9 @@ function validateWorkspace(ws, orbitCtx) {
               code: "SIMULTANEOUS_TARGET_CONFLICT",
               message:
                 "Conflict on " +
-                (tk === "adcs" ? "ADCS pointing" : comp.name) +
+                (tk === "adcs" ? "ADCS pointing" : ce.compName) +
                 " at t=" +
-                ((f.t + entry.startSec) / 60).toFixed(2) +
+                ((f.t + ce.startSec) / 60).toFixed(2) +
                 "m (" +
                 prev.label +
                 " vs " +
@@ -510,7 +545,7 @@ function validateWorkspace(ws, orbitCtx) {
                 ").",
               placementId: plc.placementId,
               macroId: m.id,
-              stepId: entry.step.stepId,
+              stepId: ce.stepId,
             });
           }
           seenTargets[key] = { placementId: plc.placementId, label: plc.label || m.name };

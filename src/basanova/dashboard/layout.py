@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import streamlit as st
 
+from ..dashboard_helpers import config_cache_key
 from ..models import ScenarioConfig, SpacecraftConfig
 from ..paths import default_spacecraft_path
 from ..results import SimulationResult
@@ -259,6 +260,31 @@ def build_active_simulation(
     return active_spacecraft, active_scenario, result
 
 
+@st.fragment
+def _render_visual_workspace(
+    result: SimulationResult,
+    active_spacecraft: SpacecraftConfig,
+    active_scenario: ScenarioConfig,
+    cfg: SidebarConfig,
+    sim_key: str,
+) -> None:
+    visual_view = str(
+        st.segmented_control(
+            "Visual workspace",
+            options=[VISUAL_VIZ, VISUAL_TELEMETRY],
+            default=VISUAL_VIZ,
+            required=True,
+            label_visibility="collapsed",
+            key=StateKeys.ACTIVE_VISUAL_VIEW,
+        )
+        or VISUAL_VIZ
+    )
+    if visual_view == VISUAL_VIZ:
+        render_viz_tab(result, active_spacecraft, active_scenario, cfg, sim_key=sim_key)
+    else:
+        render_telemetry_tab(result, sim_key=sim_key)
+
+
 def run_dashboard() -> None:
     """Render the interactive Streamlit mission studio."""
     st.set_page_config(
@@ -304,20 +330,7 @@ def run_dashboard() -> None:
     render_orbit_metrics_into(orbit_metrics_slot, cfg.orbit.altitude_km, orbit_info)
     render_sidebar_footer(result, cfg, orbit_info)
 
-    visual_view = str(
-        st.segmented_control(
-            "Visual workspace",
-            options=[VISUAL_VIZ, VISUAL_TELEMETRY],
-            default=VISUAL_VIZ,
-            required=True,
-            label_visibility="collapsed",
-            key=StateKeys.ACTIVE_VISUAL_VIEW,
-        )
-        or VISUAL_VIZ
-    )
-    if visual_view == VISUAL_VIZ:
-        render_viz_tab(result, active_spacecraft, active_scenario, cfg)
-    else:
-        render_telemetry_tab(result)
+    sim_key = config_cache_key(active_spacecraft, active_scenario)
+    _render_visual_workspace(result, active_spacecraft, active_scenario, cfg, sim_key)
 
     _render_analysis_drawer(active_spacecraft, cfg)

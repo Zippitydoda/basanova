@@ -60,10 +60,10 @@ def _decimate_plot_indices(result: SimulationResult, max_points: int = 1500) -> 
 def _add_soc_and_power_traces(
     fig: go.Figure,
     result: SimulationResult,
-    x: np.ndarray,
-    plot_idx: np.ndarray,
+    series: tuple[np.ndarray, np.ndarray, list[str]],
     x_mode: str,
 ) -> None:
+    x, plot_idx, display_activities = series
     summary = result.summary
     limit_pct = summary.min_soc_limit_pct
     x_unit = "orbits" if x_mode == "orbits" else "min"
@@ -89,7 +89,6 @@ def _add_soc_and_power_traces(
         col=1,
     )
 
-    display_activities = display_activity_series(result)
     plot_activities = [html.escape(display_activities[int(i)], quote=True) for i in plot_idx]
     fig.add_trace(
         go.Scatter(
@@ -169,27 +168,30 @@ def _add_soc_and_power_traces(
     )
 
 
-def _add_activity_ribbon_traces(fig: go.Figure, result: SimulationResult, x: np.ndarray) -> None:
+def _add_activity_ribbon_traces(fig: go.Figure, x: np.ndarray, display_activities: list[str]) -> None:
     if len(x) <= 1:
         return
-    seen_activities: set[str] = set()
-    for seg_start, seg_end, activity in iter_activity_segments(display_activity_series(result)):
+    grouped: dict[str, tuple[list[float | None], list[float | None]]] = {}
+    last_idx = len(x) - 1
+    for seg_start, seg_end, activity in iter_activity_segments(display_activities):
         x0 = float(x[seg_start])
-        x1 = float(x[min(seg_end, len(x) - 1)])
-        show_legend = activity not in seen_activities
-        seen_activities.add(activity)
+        x1 = float(x[seg_end if seg_end < last_idx else last_idx])
+        xs, ys = grouped.setdefault(activity, ([], []))
+        xs.extend((x0, x1, x1, x0, x0, None))
+        ys.extend((100.0, 100.0, 118.0, 118.0, 100.0, None))
+    for activity, (xs, ys) in grouped.items():
         safe_activity = html.escape(activity, quote=True)
         fig.add_trace(
             go.Scatter(
-                x=[x0, x1, x1, x0],
-                y=[100.0, 100.0, 118.0, 118.0],
+                x=xs,
+                y=ys,
                 fill="toself",
                 fillcolor=activity_color(activity),
                 line={"width": 0},
                 mode="lines",
                 name=f"Act: {safe_activity}",
                 legendgroup=f"act_{activity}",
-                showlegend=show_legend,
+                showlegend=True,
                 hoverinfo="skip",
             ),
             row=3,
@@ -200,9 +202,9 @@ def _add_activity_ribbon_traces(fig: go.Figure, result: SimulationResult, x: np.
 def _add_attitude_and_activity_traces(
     fig: go.Figure,
     result: SimulationResult,
-    x: np.ndarray,
-    plot_idx: np.ndarray,
+    series: tuple[np.ndarray, np.ndarray, list[str]],
 ) -> None:
+    x, plot_idx, display_activities = series
     fig.add_trace(
         go.Scatter(
             x=x[plot_idx],
@@ -215,7 +217,28 @@ def _add_attitude_and_activity_traces(
         row=3,
         col=1,
     )
-    _add_activity_ribbon_traces(fig, result, x)
+    _add_activity_ribbon_traces(fig, x, display_activities)
+
+
+def _eclipse_rect_shapes(x: np.ndarray, in_eclipse: np.ndarray) -> list[dict[str, object]]:
+    shapes: list[dict[str, object]] = []
+    for x0, x1 in find_true_spans(x, in_eclipse):
+        for xref, yref in (("x", "y domain"), ("x2", "y2 domain"), ("x3", "y3 domain")):
+            shapes.append(
+                {
+                    "type": "rect",
+                    "xref": xref,
+                    "yref": yref,
+                    "x0": x0,
+                    "x1": x1,
+                    "y0": 0.0,
+                    "y1": 1.0,
+                    "fillcolor": "rgba(148, 163, 184, 0.22)",
+                    "line": {"width": 0},
+                    "layer": "below",
+                }
+            )
+    return shapes
 
 
 def build_telemetry_figure(
@@ -239,19 +262,20 @@ def build_telemetry_figure(
         ),
     )
 
-    for x0, x1 in find_true_spans(x, result.in_eclipse):
-        fig.add_vrect(x0=x0, x1=x1, fillcolor="rgba(148, 163, 184, 0.22)", line_width=0, layer="below")
-
+    display_activities = display_activity_series(result)
     plot_idx = _decimate_plot_indices(result, max_points=1500)
-    _add_soc_and_power_traces(fig, result, x, plot_idx, x_mode)
-    _add_attitude_and_activity_traces(fig, result, x, plot_idx)
+    series = (x, plot_idx, display_activities)
+    _add_soc_and_power_traces(fig, result, series, x_mode)
+    _add_attitude_and_activity_traces(fig, result, series)
 
     fig.update_yaxes(title_text="SoC (%)", range=[0, 105], row=1, col=1)
     fig.update_yaxes(title_text="Power (W)", row=2, col=1)
     fig.update_yaxes(title_text="Tilt (°)", range=[-5, 122], tickvals=[0, 30, 60, 90], row=3, col=1)
     fig.update_xaxes(title_text=x_label, row=3, col=1)
 
+    eclipse_shapes = _eclipse_rect_shapes(x, result.in_eclipse)
     fig.update_layout(
+        shapes=[*(fig.layout.shapes or ()), *eclipse_shapes],
         height=720,
         margin={"l": 60, "r": 30, "t": 50, "b": 50},
         hovermode="x unified",
