@@ -39,7 +39,14 @@ basanova = "basanova.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-basanova = ["assets/visualizer/*.html", "assets/visualizer/*.css", "assets/visualizer/js/*.js"]
+basanova = [
+    "assets/visualizer/*.html",
+    "assets/visualizer/*.css",
+    "assets/visualizer/js/*.js",
+    "assets/studio/*.html",
+    "assets/studio/*.css",
+    "assets/studio/js/*.js",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

@@ -6,7 +6,6 @@ from pathlib import Path
 
 import streamlit as st
 
-from ..dashboard_helpers import events_to_dataframe
 from ..models import SpacecraftConfig
 from ..results import SimulationResult
 from .state import (
@@ -28,7 +27,7 @@ def _on_reset_preset(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]
 
 
 def _on_quiet_orbit() -> None:
-    DASHBOARD_STATE.update_schedule(events_to_dataframe([]))
+    DASHBOARD_STATE.clear_to_quiet_orbit()
 
 
 def render_sidebar(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) -> str:

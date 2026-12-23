@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import TYPE_CHECKING, Sequence
 
 import numpy as np
@@ -20,6 +21,33 @@ ACTIVITY_COLORS: dict[str, str] = {
     "processing": "#9333ea",
     "downlinking": "#dc2626",
 }
+
+DYNAMIC_ACTIVITY_PALETTE: tuple[str, ...] = (
+    "#0284c7",
+    "#059669",
+    "#7c3aed",
+    "#db2777",
+    "#d97706",
+    "#0d9488",
+    "#4f46e5",
+    "#e11d48",
+    "#65a30d",
+    "#9333ea",
+    "#2563eb",
+    "#ea580c",
+    "#0891b2",
+    "#c026d3",
+    "#ca8a04",
+    "#475569",
+)
+
+
+def activity_color(activity: str) -> str:
+    """Return canonical hex color for built-in activities or a deterministic color for custom macros."""
+    if activity in ACTIVITY_COLORS:
+        return ACTIVITY_COLORS[activity]
+    digest = hashlib.sha256(activity.encode("utf-8")).digest()
+    return DYNAMIC_ACTIVITY_PALETTE[int.from_bytes(digest[:2], "big") % len(DYNAMIC_ACTIVITY_PALETTE)]
 
 COMPONENT_PALETTE: list[str] = [
     "#264653",

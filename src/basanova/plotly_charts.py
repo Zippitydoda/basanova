@@ -11,8 +11,8 @@ from plotly.subplots import make_subplots
 
 from .results import SimulationResult
 from .telemetry_utils import (
-    ACTIVITY_COLORS,
     COMPARISON_PALETTE,
+    activity_color,
     display_activity_series,
     find_true_spans,
     iter_activity_segments,
@@ -184,7 +184,7 @@ def _add_activity_ribbon_traces(fig: go.Figure, result: SimulationResult, x: np.
                 x=[x0, x1, x1, x0],
                 y=[100.0, 100.0, 118.0, 118.0],
                 fill="toself",
-                fillcolor=ACTIVITY_COLORS.get(activity, "#64748b"),
+                fillcolor=activity_color(activity),
                 line={"width": 0},
                 mode="lines",
                 name=f"Act: {safe_activity}",

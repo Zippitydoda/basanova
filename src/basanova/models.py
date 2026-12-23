@@ -37,7 +37,7 @@ class _BoundedSafeLoader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
         self._alias_count = 0
         self._node_count = 0
 
-    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node | None:
+    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node:
         """Compose a single YAML node while enforcing alias and total-node limits."""
         if self.check_event(yaml.AliasEvent):
             self._alias_count += 1

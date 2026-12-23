@@ -54,8 +54,10 @@ Inside the browser app (http://localhost:8501) you get a slim **Mission controls
    - Peak solar power, battery capacity, and initial/minimum safe SoC sliders (using 3D cosine solar loss).
 2. **Orbit & geometry**:
    - Altitude, Orbit Plane Presets (Equatorial i=0°, Mid-Inclination ISS i=51.6°, Polar Noon-Midnight i=90°, Omega=0°, Sun-Sync Dawn-Dusk i=97.4°, Omega=90° which clears Earth's shadow completely, and Custom Inclination / RAAN), number of orbits, and live derived orbital period / sunlit / eclipse metrics.
-3. **Schedule & components**:
-   - Live editable activity timeline and component-wattage tables.
+3. **Spacecraft component & macro studio** *(Three-Pane CCv2)*:
+   - Searchable subsystem component tree (`ADCS`, `CDH`, `Power`, `Payload`, `Comms`, `Thermal`), APID/idle-wattage chips, draggable command pills, and slide-over **`+ Add / Edit Component`** drawer for typed parameters, linear scaling, and ADCS pointing effects.
+   - Switchable **Macro Sequencer (RTS)** (cumulative `T+` gutter, clickable `Δt` duration editor accepting `s`/`m`/`HH:MM:SS`, drag-and-drop & `/` quick-search command palette, live nested macro previews, collapsible mini orbit strip) and **Mission Timeline (ATS)** (dual UTC + Orbit #/`T+` ruler, sunlit/eclipse bands, subsystem swimlanes, repeat-every-orbit ghosts).
+   - Right-hand typed **Inspector** and real-time **Live Output** (`Studio JSON` with import, `Flight .seq`, and `YAML` copy/download), applying directly to Basilisk via **Apply & Simulate** (`Ctrl/Cmd+Enter`).
 4. **3D orbit visualizer / Telemetry & power switcher** *(after the Mission Verdict & KPI summary)*:
    - Toggle between **3D orbit visualizer** and **Telemetry & power** via a segmented switch so only one visual workspace is mounted at a time.
    - **3D orbit visualizer**: Lightweight HTML5 `<canvas>` cockpit with the solar-illuminated Earth globe, umbra shadow cylinder, sunbeams, activity-colored trajectory, surface pins, Solar Array Normal vector, Target / Downlink Beam, drag-to-rotate + `Ctrl+scroll` / corner zoom controls, 6-card live telemetry HUD, docked playback bar (Play/Pause, Reset, 3/6/15/30 min/s speed, scrubber, and **Hide/Show 2D map** toggle), and dark-themed companion 2D Ecliptic & Ground-Track map.
@@ -160,6 +162,8 @@ For a file-by-file breakdown of responsibilities and layer boundaries, see [FILE
   - `models.py`, `results.py` — Pure-Python config dataclasses/loaders and simulation result schemas.
   - `kinematics.py` — Pure-NumPy TRIAD pointing, off-Sun tilt DCMs, quaternion/MRP transforms, and SLERP.
   - `schedule.py` — Pure-Python timeline expansion and boundary pointing DCM resolution.
+  - `studio_models.py`, `studio_seed.py`, `studio_compiler.py` — Pure-Python Component & Macro Studio schema, contiguous RTS pass-chain preset seeding, validation/cycle detection, unified `scope_end` Basilisk compiler, lighting bands, and JSON/`.seq`/YAML exporters.
+  - `_studio_component.py`, `assets/studio/` — Zero-build Streamlit Custom Components v2 loader and offline HTML/CSS/JS assets for the Three-Pane Component & Macro Studio.
   - `controller.py` — `MissionActivityController` Basilisk `SysModel` driving pointing MRPs and component sinks.
   - `simulation.py` — Basilisk orbital, eclipse, solar array, and battery simulation assembly.
   - `verification.py` — Closed-form cylindrical-shadow analytical benchmark vs. Basilisk.

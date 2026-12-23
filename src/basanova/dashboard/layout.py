@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 import streamlit as st
 
-from ..dashboard_helpers import events_to_dataframe
 from ..models import ScenarioConfig, SpacecraftConfig
 from ..paths import default_spacecraft_path
 from ..results import SimulationResult
@@ -234,7 +233,6 @@ def build_active_simulation(
     presets: dict[str, Path],
 ) -> tuple[SpacecraftConfig, ScenarioConfig, SimulationResult]:
     """Assemble active configs from dashboard state, execute Basilisk, and guard UI errors."""
-    base_scenario = DASHBOARD_STATE.base_scenario
     try:
         active_spacecraft, active_scenario = assemble_active_configs(base_spacecraft, cfg)
         result = cached_run_simulation(active_spacecraft, active_scenario)
@@ -246,8 +244,8 @@ def build_active_simulation(
                 "Revert schedule to preset",
                 icon=":material/undo:",
                 key=StateKeys.REVERT_SCHEDULE_BTN,
-                on_click=DASHBOARD_STATE.update_schedule,
-                args=(events_to_dataframe(base_scenario.events),),
+                on_click=DASHBOARD_STATE.revert_studio_to_preset,
+                args=(base_spacecraft,),
             )
             st.button(
                 "Reset preset",
@@ -290,7 +288,7 @@ def run_dashboard() -> None:
 
     bus_cfg = render_solar_battery_section()
     orbit_cfg, orbit_metrics_slot = render_orbit_geometry_section()
-    render_schedule_section(base_spacecraft)
+    render_schedule_section(orbit_cfg)
     cfg = SidebarConfig(selected_preset=selected_preset, orbit=orbit_cfg, bus=bus_cfg)
 
     with st.skeleton(height=360):

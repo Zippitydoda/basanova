@@ -1,0 +1,51 @@
+<div class="studio-root" data-role="root">
+  <div class="studio-topbar">
+    <div class="studio-topbar-left">
+      <div class="view-switch" role="tablist" aria-label="Center sequencer mode">
+        <button type="button" class="seg-btn active" data-view="rts">Macro Sequencer (RTS)</button>
+        <button type="button" class="seg-btn" data-view="ats">Mission Timeline (ATS)</button>
+      </div>
+      <span class="status-pill ok" data-role="validation-pill">0 errors</span>
+      <span class="dirty-pill hidden" data-role="dirty-pill">Unsimulated edits</span>
+    </div>
+    <div class="studio-topbar-right">
+      <span class="shortcut-hint">Ctrl+Enter to simulate</span>
+      <button type="button" class="btn-ghost" data-role="btn-reset-draft" title="Discard local draft and restore active preset">Restore draft</button>
+      <button type="button" class="btn-primary" data-role="btn-apply">Apply &amp; Simulate</button>
+    </div>
+  </div>
+
+  <div class="validation-banner hidden" data-role="validation-banner"></div>
+
+  <div class="studio-grid">
+    <aside class="pane pane-left" aria-label="Spacecraft component and macro pool">
+      <div class="pane-head">
+        <span class="pane-title">Component Pool</span>
+        <button type="button" class="btn-sm btn-accent" data-role="btn-add-comp">+ Add</button>
+      </div>
+      <div class="pane-search-wrap">
+        <input type="text" class="studio-input" data-role="pool-search" placeholder="Search subsystems, commands, macros..." aria-label="Search components, commands, and macros" />
+      </div>
+      <div class="pane-scroll" data-role="pool-body"></div>
+    </aside>
+
+    <section class="pane pane-center" aria-label="Macro sequencer and mission timeline">
+      <div class="center-rts" data-role="center-rts"></div>
+      <div class="center-ats hidden" data-role="center-ats"></div>
+      <div class="mini-strip" data-role="mini-strip"></div>
+    </section>
+
+    <aside class="pane pane-right" aria-label="Inspector and live output">
+      <div class="right-tabs" role="tablist" aria-label="Inspector panel mode">
+        <button type="button" class="tab-btn active" data-rtab="inspector">Inspector</button>
+        <button type="button" class="tab-btn" data-rtab="output">Live Output</button>
+      </div>
+      <div class="pane-scroll" data-role="inspector-body"></div>
+      <div class="pane-scroll hidden" data-role="output-body"></div>
+    </aside>
+  </div>
+
+  <div class="drawer-backdrop hidden" data-role="drawer-backdrop"></div>
+  <div class="comp-drawer hidden" data-role="comp-drawer" role="dialog" aria-label="Component schema editor"></div>
+  <div class="studio-toast hidden" data-role="toast"></div>
+</div>

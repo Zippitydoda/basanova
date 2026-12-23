@@ -2,104 +2,46 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import streamlit as st
 
+from .._studio_component import mount_studio_component
 from ..dashboard_helpers import comparison_summary_df, config_cache_key
-from ..models import SpacecraftConfig
+from ..studio_compiler import compute_orbit_lighting_bands
 from .cache import cached_comparison_figure
-from .state import DASHBOARD_STATE, StateKeys
+from .state import DASHBOARD_STATE, OrbitSidebarSettings, StateKeys
 
 
-def _schedule_column_config(base_spacecraft: SpacecraftConfig) -> dict[str, Any]:
-    activity_options = list(base_spacecraft.activities.keys())
-    default_activity = (
-        "imaging"
-        if "imaging" in activity_options
-        else (activity_options[0] if activity_options else None)
-    )
-    return {
-        "orbit": st.column_config.TextColumn(
-            "Orbit ('all', '1', '1,2', 'absolute')",
-            default="all",
-            required=True,
-        ),
-        "start_min": st.column_config.NumberColumn(
-            "Start (min)",
-            min_value=0.0,
-            max_value=5000.0,
-            step=0.5,
-            default=10.0,
-            required=True,
-        ),
-        "duration_min": st.column_config.NumberColumn(
-            "Duration (min)",
-            min_value=0.1,
-            max_value=500.0,
-            step=0.5,
-            default=5.0,
-            required=True,
-        ),
-        "activity": st.column_config.SelectboxColumn(
-            "Activity",
-            options=activity_options,
-            default=default_activity,
-            required=True,
-        ),
-        "label": st.column_config.TextColumn("Label", default="Custom pass"),
-    }
-
-
-def _component_column_config() -> dict[str, Any]:
-    return {
-        "component": st.column_config.TextColumn("Component"),
-        "mode": st.column_config.TextColumn("Mode"),
-        "watts": st.column_config.NumberColumn("Power draw (W)", min_value=0.0, max_value=500.0, step=1.0),
-        "is_default": st.column_config.CheckboxColumn("Default mode"),
-        "notes": st.column_config.TextColumn("Notes"),
-    }
-
-
-def render_schedule_section(base_spacecraft: SpacecraftConfig) -> None:
-    """Render Section 3 (Schedule & components) with live mission and component power editors."""
-    with st.container(border=True):
-        st.subheader("3. Schedule & components", icon=":material/edit_calendar:", anchor=False)
-        st.caption(
-            "Edit scheduled mission activities and component power draws, then apply changes to re-simulate."
+def render_schedule_section(orbit_cfg: OrbitSidebarSettings | None = None) -> None:
+    """Render Section 3 (Three-Pane Component & Macro Studio) powered by CCv2."""
+    base_scenario = DASHBOARD_STATE.base_scenario
+    active_orbit = (
+        orbit_cfg.to_orbit_spec(
+            start_at=base_scenario.orbit.start_at,
+            initial_true_anomaly_deg=base_scenario.orbit.initial_true_anomaly_deg,
+            time_step_sec=base_scenario.orbit.time_step_sec,
         )
-
-        with st.form(StateKeys.SCHEDULE_FORM, border=False):
-            st.markdown("**Mission activity schedule**")
-            edited_events_df = st.data_editor(
-                DASHBOARD_STATE.events_df,
-                num_rows="dynamic",
-                hide_index=True,
-                key=StateKeys.SCHEDULE_EDITOR,
-                column_order=("orbit", "start_min", "duration_min", "activity", "label"),
-                column_config=_schedule_column_config(base_spacecraft),
-                alt="Editable mission activity schedule by orbit, start time, duration, and activity",
-            )
-            st.markdown("**Component power draw table (watts)**")
-            edited_components_df = st.data_editor(
-                DASHBOARD_STATE.comp_df,
-                num_rows="fixed",
-                hide_index=True,
-                key=StateKeys.COMPONENT_EDITOR,
-                disabled=["component", "mode", "is_default", "notes"],
-                column_config=_component_column_config(),
-                alt="Editable spacecraft component power draw in watts by operating mode",
-            )
-            if st.form_submit_button(
-                "Apply schedule and component edits",
-                type="primary",
-                icon=":material/check:",
-            ):
-                DASHBOARD_STATE.update_schedule(
-                    edited_events_df,
-                    edited_components_df,
-                    rerun=True,
-                )
+        if orbit_cfg is not None
+        else base_scenario.orbit
+    )
+    orbit_context = compute_orbit_lighting_bands(active_orbit)
+    with st.container(border=True):
+        st.subheader("3. Spacecraft component & macro studio", icon=":material/account_tree:", anchor=False)
+        st.caption(
+            "Manage subsystem components and typed commands, author RTS macros with live nesting, "
+            "and schedule them onto the mission ATS timeline. Click Apply & Simulate (or Ctrl+Enter) "
+            "to run Basilisk."
+        )
+        mount_studio_component(
+            key=StateKeys.STUDIO_COMPONENT,
+            data={
+                "presetKey": DASHBOARD_STATE.active_preset,
+                "presetRevision": DASHBOARD_STATE.studio_revision,
+                "workspace": DASHBOARD_STATE.studio_workspace.to_dict(),
+                "orbitContext": orbit_context,
+            },
+            on_apply_ts_change=DASHBOARD_STATE.handle_studio_component_apply,
+            on_workspace_json_change=lambda: None,
+        )
 
 
 def _render_compare_results() -> None:

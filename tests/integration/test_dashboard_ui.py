@@ -171,12 +171,12 @@ def test_slider_reactivity_and_sidebar_callbacks(project_root: Path) -> None:
 
     at.button(key="quiet_orbit_btn").click().run()
     assert not at.exception
-    assert len(at.session_state["events_df"]) == 0
+    assert len(at.session_state["studio_workspace"].placements) == 0
     assert _metric_value_by_label(at, "Mission verdict") == "HEALTHY"
 
     at.button(key="reset_preset_btn").click().run()
     assert not at.exception
-    assert len(at.session_state["events_df"]) > 0
+    assert len(at.session_state["studio_workspace"].placements) > 0
 
     at.selectbox(key="orbit_type").select("sso_dawn_dusk").run()
     assert not at.exception
@@ -210,9 +210,43 @@ def test_vertical_sections_and_analysis_drawer_interactions(project_root: Path) 
     assert not at.exception
     assert len(at.get("plotly_chart")) >= 1
 
-    # 2. Schedule & components section: submit the edit form cleanly on the main page
-    _click_button_by_label(at, "Apply schedule and component edits")
+    # 2. Schedule & components studio: verify CCv2 workspace updates live Basilisk bus load
+    assert "studio_workspace" in at.session_state
+    assert len(at.session_state["studio_workspace"].components) >= 1
+    base_load_wh = _parse_wh_metric(_metric_value_by_label(at, "Total bus load"))
+    import dataclasses  # pylint: disable=import-outside-toplevel
+    from basanova.studio_models import MacroSpec, MacroStepSpec, TimelinePlacementSpec  # pylint: disable=import-outside-toplevel
+
+    ws_orig = at.session_state["studio_workspace"]
+    heavy_macro = MacroSpec(
+        id="macro_ui_heavy_test",
+        name="HeavyTest",
+        steps=(
+            MacroStepSpec(
+                step_id="h1",
+                delay_sec=0.0,
+                component_id="radio",
+                command_id="set_mode",
+                args={"mode": "high"},
+            ),
+        ),
+    )
+    at.session_state["studio_workspace"] = dataclasses.replace(
+        ws_orig,
+        macros=(*ws_orig.macros, heavy_macro),
+        placements=(
+            TimelinePlacementSpec(
+                placement_id="p_heavy",
+                macro_id="macro_ui_heavy_test",
+                orbit="all",
+                start_sec=0.0,
+            ),
+        ),
+    )
+    at.run()
     assert not at.exception
+    heavy_load_wh = _parse_wh_metric(_metric_value_by_label(at, "Total bus load"))
+    assert heavy_load_wh > base_load_wh * 1.3
 
     # 3. Open Analysis & verification -> Capacity sweep: run sweep and confirm pass-timing inputs take effect
     at.session_state["analysis_verify_exp"] = True
@@ -258,9 +292,14 @@ def test_orbit_type_detection_and_invalid_schedule_error_boundary(project_root: 
     at.run()
     assert not at.exception
 
-    bad_df = at.session_state["events_df"].copy()
-    bad_df.loc[0, "orbit"] = "1, bad"
-    at.session_state["events_df"] = bad_df
+    import dataclasses  # pylint: disable=import-outside-toplevel
+    from basanova.studio_models import TimelinePlacementSpec  # pylint: disable=import-outside-toplevel
+
+    ws = at.session_state["studio_workspace"]
+    at.session_state["studio_workspace"] = dataclasses.replace(
+        ws,
+        placements=(TimelinePlacementSpec(placement_id="bad", macro_id="missing_macro", orbit=1, start_sec=0.0),),
+    )
     at.run()
     assert not at.exception
     assert any(

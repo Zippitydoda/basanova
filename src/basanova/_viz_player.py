@@ -14,7 +14,7 @@ from ._visualizer_template import RealtimeHtmlContext, render_realtime_html
 from .constants import REQ_EARTH_KM
 from .results import SimulationResult
 from .telemetry_utils import (
-    ACTIVITY_COLORS,
+    activity_color,
     collect_surface_target_points_km,
     dead_mask_for_result,
     decimate_segment_indices,
@@ -157,7 +157,7 @@ def _build_orbit_segments_payload(
         idx_arr = decimate_segment_indices(seg_start, min(seg_end + 1, n_total), stride)
         if len(idx_arr) < 2:
             continue
-        color = ACTIVITY_COLORS.get(act, "#94a3b8")
+        color = activity_color(act)
         legend_seen.setdefault(act, color)
         segments.append(
             {
@@ -191,7 +191,7 @@ def _build_track2d_payload(result: SimulationResult, orb_indices: np.ndarray) ->
             "y": round(float(pts[k, 1]), 1),
             "lon": round(float(lons[k]), 1),
             "lat": round(float(lats[k]), 1),
-            "col": ACTIVITY_COLORS.get(activities[int(idx)], "#64748b"),
+            "col": activity_color(activities[int(idx)]),
             "orb": int(orb_indices[int(idx)]),
         }
         for k, idx in enumerate(idx_arr)
@@ -263,7 +263,7 @@ def _build_realtime_frame_entry(
         "ecl": 1 if in_ecl else 0,
         "dead": 1 if is_dead else 0,
         "act": act,
-        "col": ACTIVITY_COLORS.get(act, "#f8fafc"),
+        "col": activity_color(act),
         "rim": "#ef4444" if is_dead else ("#64748b" if in_ecl else "#fde047"),
         "tilt": round(float(result.panel_sun_angle_deg[idx]), 1),
         "cos": round(float(result.cosine_factor[idx]), 2),

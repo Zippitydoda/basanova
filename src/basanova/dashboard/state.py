@@ -3,24 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import dataclasses
+import json
 from pathlib import Path
-from typing import Any
 
-import pandas as pd
 import streamlit as st
 
 from ..capacity import CapacitySweepResult
-from ..dashboard_helpers import (
-    ScenarioUpdate,
-    apply_bus_overrides,
-    build_updated_scenario,
-    components_to_dataframe,
-    dataframe_to_component_overrides,
-    dataframe_to_events,
-    events_to_dataframe,
-)
+from ..dashboard_helpers import apply_bus_overrides
 from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig
 from ..results import SimulationResult
+from ..studio_compiler import compile_studio_workspace
+from ..studio_models import StudioWorkspace
+from ..studio_seed import build_studio_workspace
 from .cache import (
     PRESET_ORDER,
     cached_capacity_sweep_figure,
@@ -156,8 +151,9 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     BATTERY_WH = "battery_wh"
     MIN_SOC_LIMIT = "min_soc_limit"
     PRESET_BOUNDS = "preset_bounds"
-    EVENTS_DF = "events_df"
-    COMP_DF = "comp_df"
+    STUDIO_WORKSPACE = "studio_workspace"
+    STUDIO_REVISION = "studio_revision"
+    STUDIO_COMPONENT = "studio_component"
     PINNED_RUNS = "pinned_runs"
     COMPARE_DISPLAYED_RUNS = "compare_displayed_runs"
     PIN_LABEL_SOURCE = "pin_label_source"
@@ -167,8 +163,6 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     ACTIVE_VISUAL_VIEW = "active_visual_view"
     ANALYSIS_VERIFY_EXP = "analysis_verify_exp"
     ANALYSIS_VIEW = "analysis_view"
-    SCHEDULE_EDITOR = "schedule_editor"
-    COMPONENT_EDITOR = "component_editor"
     RESET_PRESET_BTN = "reset_preset_btn"
     ERROR_RESET_PRESET_BTN = "error_reset_preset_btn"
     PRESET_LOAD_ERROR = "preset_load_error"
@@ -182,7 +176,6 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     CAP_MAX_PASSES = "cap_max_passes"
     VERIFY_LOAD_W = "verify_load_w"
     VERIFY_INIT_SOC = "verify_init_soc"
-    SCHEDULE_FORM = "schedule_and_components_form"
     CAPACITY_FORM = "capacity_sweep_form"
     TELEMETRY_CHART = "telemetry_chart"
     COMPARE_SUMMARY_DF = "compare_summary_df"
@@ -220,16 +213,15 @@ class DashboardState:
         return scenario
 
     @property
-    def events_df(self) -> pd.DataFrame:
-        """Return editable scheduled-events DataFrame."""
-        df: pd.DataFrame = st.session_state[StateKeys.EVENTS_DF]
-        return df
+    def studio_workspace(self) -> StudioWorkspace:
+        """Return the active Three-Pane Studio workspace state."""
+        ws: StudioWorkspace = st.session_state[StateKeys.STUDIO_WORKSPACE]
+        return ws
 
     @property
-    def comp_df(self) -> pd.DataFrame:
-        """Return editable component-wattage DataFrame."""
-        df: pd.DataFrame = st.session_state[StateKeys.COMP_DF]
-        return df
+    def studio_revision(self) -> int:
+        """Return monotonic revision counter signaling preset/reset hydration to the CCv2 UI."""
+        return int(st.session_state.get(StateKeys.STUDIO_REVISION, 0))
 
     @property
     def pinned_runs(self) -> list[tuple[str, SimulationResult]]:
@@ -291,8 +283,8 @@ class DashboardState:
             key: (min(d_lo, float(st.session_state[key])), max(d_hi, float(st.session_state[key])))
             for key, (d_lo, d_hi) in DEFAULT_SLIDER_BOUNDS.items()
         }
-        st.session_state[StateKeys.EVENTS_DF] = events_to_dataframe(scenario.events)
-        st.session_state[StateKeys.COMP_DF] = components_to_dataframe(base_spacecraft)
+        st.session_state[StateKeys.STUDIO_WORKSPACE] = build_studio_workspace(base_spacecraft, scenario)
+        st.session_state[StateKeys.STUDIO_REVISION] = int(st.session_state.get(StateKeys.STUDIO_REVISION, 0)) + 1
         st.session_state.pop(StateKeys.PRESET_LOAD_ERROR, None)
 
     def slider_bounds(self, key: str) -> tuple[float, float]:
@@ -326,19 +318,36 @@ class DashboardState:
                 if StateKeys.ACTIVE_PRESET in st.session_state:
                     st.session_state[StateKeys.PRESET_SELECTOR] = self.active_preset
 
-    def update_schedule(
-        self,
-        events_df: Any,
-        comp_df: Any | None = None,
-        *,
-        rerun: bool = False,
-    ) -> None:
-        """Replace schedule (and optionally component) tables in session_state."""
-        st.session_state[StateKeys.EVENTS_DF] = events_df
-        if comp_df is not None:
-            st.session_state[StateKeys.COMP_DF] = comp_df
-        if rerun:
-            st.rerun()
+    def handle_studio_component_apply(self) -> None:
+        """CCv2 callback applying the serialized workspace JSON emitted on Apply & Simulate."""
+        comp_val = st.session_state.get(StateKeys.STUDIO_COMPONENT)
+        raw_json: str | None = None
+        if isinstance(comp_val, dict):
+            raw_val = comp_val.get("workspace_json")
+            raw_json = str(raw_val) if raw_val is not None else None
+        elif comp_val is not None:
+            raw_val = getattr(comp_val, "workspace_json", None)
+            raw_json = str(raw_val) if raw_val is not None else None
+        if not raw_json:
+            return
+        try:
+            parsed = json.loads(raw_json)
+            workspace = StudioWorkspace.from_dict(parsed)
+            st.session_state[StateKeys.STUDIO_WORKSPACE] = workspace
+        except (ValueError, json.JSONDecodeError) as exc:
+            st.session_state[StateKeys.PRESET_LOAD_ERROR] = f"Invalid studio workspace payload: {exc}"
+
+    def clear_to_quiet_orbit(self) -> None:
+        """Remove all scheduled macro placements for a pure sun-pointing recovery test."""
+        current = self.studio_workspace
+        st.session_state[StateKeys.STUDIO_WORKSPACE] = dataclasses.replace(current, placements=())
+        st.session_state[StateKeys.STUDIO_REVISION] = self.studio_revision + 1
+
+    def revert_studio_to_preset(self, base_spacecraft: SpacecraftConfig) -> None:
+        """Rebuild the Studio workspace from the active base scenario preset."""
+        base_scenario = self.base_scenario
+        st.session_state[StateKeys.STUDIO_WORKSPACE] = build_studio_workspace(base_spacecraft, base_scenario)
+        st.session_state[StateKeys.STUDIO_REVISION] = self.studio_revision + 1
 
     def apply_orbit_preset(self) -> None:
         """Apply inclination and RAAN from the selected orbit plane preset."""
@@ -423,30 +432,24 @@ def assemble_active_configs(
     base_spacecraft: SpacecraftConfig,
     cfg: SidebarConfig,
 ) -> tuple[SpacecraftConfig, ScenarioConfig]:
-    """Assemble validated active spacecraft and scenario configs from dashboard state."""
+    """Assemble validated active spacecraft and scenario configs from studio state."""
     base_scenario = DASHBOARD_STATE.base_scenario
-    active_spacecraft = apply_bus_overrides(
+    active_orbit = cfg.orbit.to_orbit_spec(
+        start_at=base_scenario.orbit.start_at,
+        initial_true_anomaly_deg=base_scenario.orbit.initial_true_anomaly_deg,
+        time_step_sec=base_scenario.orbit.time_step_sec,
+    )
+    compiled_spacecraft, compiled_scenario, _issues = compile_studio_workspace(
+        DASHBOARD_STATE.studio_workspace,
         base_spacecraft,
+        base_scenario,
+        orbit=active_orbit,
+        initial_soc_pct=cfg.bus.initial_soc,
+    )
+    active_spacecraft = apply_bus_overrides(
+        compiled_spacecraft,
         max_solar_power_w=cfg.bus.max_solar_w,
         battery_capacity_wh=cfg.bus.battery_wh,
         min_soc_pct=cfg.bus.min_soc_limit,
-        component_watt_overrides=dataframe_to_component_overrides(DASHBOARD_STATE.comp_df),
     )
-    active_events = dataframe_to_events(
-        DASHBOARD_STATE.events_df,
-        base_events=base_scenario.events,
-    )
-    active_scenario = build_updated_scenario(
-        base_scenario,
-        ScenarioUpdate(
-            orbit=cfg.orbit.to_orbit_spec(
-                start_at=base_scenario.orbit.start_at,
-                initial_true_anomaly_deg=base_scenario.orbit.initial_true_anomaly_deg,
-                time_step_sec=base_scenario.orbit.time_step_sec,
-            ),
-            initial_soc_pct=cfg.bus.initial_soc,
-            auto_eclipse_heaters=base_scenario.auto_eclipse_heaters,
-            events=active_events,
-        ),
-    )
-    return active_spacecraft, active_scenario
+    return active_spacecraft, compiled_scenario

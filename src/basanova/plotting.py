@@ -11,9 +11,9 @@ import numpy as np
 
 from .results import SimulationResult
 from .telemetry_utils import (
-    ACTIVITY_COLORS,
     COMPARISON_PALETTE,
     COMPONENT_PALETTE,
+    activity_color,
     display_activity_series,
     find_true_spans,
     iter_activity_segments,
@@ -185,7 +185,7 @@ def _plot_activity_panel(
                 [t0, t1],
                 100.0,
                 120.0,
-                color=ACTIVITY_COLORS.get(activity, "#64748b"),
+                color=activity_color(activity),
                 alpha=0.9,
                 label=legend_label,
             )
