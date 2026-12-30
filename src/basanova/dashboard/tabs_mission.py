@@ -1,4 +1,4 @@
-"""Dashboard sections for live schedule/component editing and multi-run comparison."""
+"""Dashboard sections for live mission schedule editing and multi-run comparison."""
 
 from __future__ import annotations
 
@@ -51,26 +51,13 @@ def _schedule_column_config(base_spacecraft: SpacecraftConfig) -> dict[str, Any]
     }
 
 
-def _component_column_config() -> dict[str, Any]:
-    return {
-        "component": st.column_config.TextColumn("Component"),
-        "mode": st.column_config.TextColumn("Mode"),
-        "watts": st.column_config.NumberColumn("Power draw (W)", min_value=0.0, max_value=500.0, step=1.0),
-        "is_default": st.column_config.CheckboxColumn("Default mode"),
-        "notes": st.column_config.TextColumn("Notes"),
-    }
-
-
 def render_schedule_section(base_spacecraft: SpacecraftConfig) -> None:
-    """Render Section 3 (Schedule & components) with live mission and component power editors."""
+    """Render Section 4 (Mission schedule) with the live mission activity schedule editor."""
     with st.container(border=True):
-        st.subheader("3. Schedule & components", icon=":material/edit_calendar:", anchor=False)
-        st.caption(
-            "Edit scheduled mission activities and component power draws, then apply changes to re-simulate."
-        )
+        st.subheader("4. Mission schedule", icon=":material/edit_calendar:", anchor=False)
+        st.caption("Edit scheduled mission activities, then apply changes to re-simulate.")
 
         with st.form(StateKeys.SCHEDULE_FORM, border=False):
-            st.markdown("**Mission activity schedule**")
             edited_events_df = st.data_editor(
                 DASHBOARD_STATE.events_df,
                 num_rows="dynamic",
@@ -80,24 +67,13 @@ def render_schedule_section(base_spacecraft: SpacecraftConfig) -> None:
                 column_config=_schedule_column_config(base_spacecraft),
                 alt="Editable mission activity schedule by orbit, start time, duration, and activity",
             )
-            st.markdown("**Component power draw table (watts)**")
-            edited_components_df = st.data_editor(
-                DASHBOARD_STATE.comp_df,
-                num_rows="fixed",
-                hide_index=True,
-                key=StateKeys.COMPONENT_EDITOR,
-                disabled=["component", "mode", "is_default", "notes"],
-                column_config=_component_column_config(),
-                alt="Editable spacecraft component power draw in watts by operating mode",
-            )
             if st.form_submit_button(
-                "Apply schedule and component edits",
+                "Apply schedule edits",
                 type="primary",
                 icon=":material/check:",
             ):
                 DASHBOARD_STATE.update_schedule(
                     edited_events_df,
-                    edited_components_df,
                     rerun=True,
                 )
 

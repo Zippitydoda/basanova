@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,7 +12,9 @@ pd = pytest.importorskip("pandas")
 
 # pylint: disable=wrong-import-position
 from basanova.dashboard_helpers import (
+    COMPONENT_TABLE_COLUMNS,
     MAX_ORBIT_SELECTOR_ITEMS,
+    ComponentTableResolution,
     ScenarioUpdate,
     apply_bus_overrides,
     build_updated_scenario,
@@ -21,13 +24,19 @@ from basanova.dashboard_helpers import (
     dataframe_to_component_overrides,
     dataframe_to_events,
     events_to_dataframe,
+    reconcile_scenario_component_refs,
+    resolve_component_table_edits,
+    spacecraft_to_yaml,
 )
 from basanova.models import (
     MAX_ORBITS,
+    ActivityTemplate,
+    ComponentSpec,
     OrbitSpec,
     ScenarioConfig,
     ScheduledEvent,
     SpacecraftConfig,
+    load_spacecraft,
 )
 from basanova.simulation import SimulationResult
 # pylint: enable=wrong-import-position
@@ -316,3 +325,296 @@ def test_dashboard_helpers_reject_non_finite_and_oversized_orbit_inputs() -> Non
     )
     with pytest.raises(ValueError, match="Invalid orbit selector"):
         dataframe_to_events(df_huge_orb)
+
+
+def test_components_to_dataframe_schema_and_flags(spacecraft_cfg: SpacecraftConfig) -> None:
+    """Verify components_to_dataframe returns full schema including eclipse and tracking columns."""
+    df = components_to_dataframe(spacecraft_cfg)
+    assert list(df.columns) == COMPONENT_TABLE_COLUMNS
+
+    heaters_low = df[(df["component"] == "heaters") & (df["mode"] == "low")].iloc[0]
+    heaters_off = df[(df["component"] == "heaters") & (df["mode"] == "off")].iloc[0]
+    assert bool(heaters_low["is_eclipse"]) is True
+    assert bool(heaters_low["is_default"]) is False
+    assert bool(heaters_off["is_eclipse"]) is False
+    assert bool(heaters_off["is_default"]) is True
+    assert heaters_low["_orig_component"] == "heaters"
+    assert heaters_low["_orig_mode"] == "low"
+
+    # Empty components dict still returns the expected column schema
+    empty_sc = SpacecraftConfig(
+        name="Empty",
+        mass_kg=10.0,
+        solar_array=spacecraft_cfg.solar_array,
+        geometry=spacecraft_cfg.geometry,
+        battery=spacecraft_cfg.battery,
+        components={},
+        activities={},
+    )
+    empty_df = components_to_dataframe(empty_sc)
+    assert empty_df.empty
+    assert list(empty_df.columns) == COMPONENT_TABLE_COLUMNS
+
+
+def test_resolve_component_table_add_and_gentle_defaults(spacecraft_cfg: SpacecraftConfig) -> None:
+    """Adding components/modes applies gentle default_mode and normalizes component notes."""
+    df = components_to_dataframe(spacecraft_cfg)
+    # Add a brand-new component with no default checked, one eclipse mode, and notes on row 2 only
+    extra_rows = pd.DataFrame(
+        [
+            {
+                "component": "star_camera",
+                "mode": "standby",
+                "watts": 4.5,
+                "is_default": False,
+                "is_eclipse": False,
+                "notes": "",
+                "_orig_component": None,
+                "_orig_mode": None,
+            },
+            {
+                "component": "star_camera",
+                "mode": "active",
+                "watts": 18.0,
+                "is_default": False,
+                "is_eclipse": True,
+                "notes": "  Auxiliary optical tracker  ",
+                "_orig_component": np.nan,
+                "_orig_mode": np.nan,
+            },
+            # Add a new mode to an existing component with blank notes
+            {
+                "component": "radio",
+                "mode": "beacon",
+                "watts": 5.0,
+                "is_default": np.nan,
+                "is_eclipse": np.nan,
+                "notes": np.nan,
+                "_orig_component": "",
+                "_orig_mode": "",
+            },
+        ]
+    )
+    edited_df = pd.concat([df, extra_rows], ignore_index=True)
+
+    res = resolve_component_table_edits(edited_df, spacecraft_cfg)
+    assert isinstance(res, ComponentTableResolution)
+    assert not res.warnings
+    assert not res.mode_renames
+
+    star_cam = res.components["star_camera"]
+    assert star_cam.default_mode == "standby"
+    assert star_cam.eclipse_mode == "active"
+    assert star_cam.notes == "Auxiliary optical tracker"
+    assert star_cam.modes == {"standby": 4.5, "active": 18.0}
+    assert res.components["radio"].modes["beacon"] == 5.0
+
+    # Normalized DataFrame must reflect auto-default, unified notes, and refreshed _orig columns
+    norm = res.normalized_df
+    assert list(norm.columns) == COMPONENT_TABLE_COLUMNS
+    sc_rows = norm[norm["component"] == "star_camera"]
+    assert list(sc_rows["is_default"]) == [True, False]
+    assert list(sc_rows["is_eclipse"]) == [False, True]
+    assert list(sc_rows["notes"]) == ["Auxiliary optical tracker", "Auxiliary optical tracker"]
+    assert list(sc_rows["_orig_component"]) == ["star_camera", "star_camera"]
+    assert list(sc_rows["_orig_mode"]) == ["standby", "active"]
+
+    updated_sc = apply_bus_overrides(
+        spacecraft_cfg,
+        components_override=res.components,
+        activities_override=res.activities,
+    )
+    assert "star_camera" in updated_sc.components
+    assert updated_sc.components["radio"].power_for_mode("beacon") == 5.0
+
+
+def test_resolve_component_table_renames_and_deletes_reconcile_activities(
+    spacecraft_cfg: SpacecraftConfig,
+) -> None:
+    """Renaming updates activity refs via mode_renames; deleting prunes refs with clear warnings."""
+    df = components_to_dataframe(spacecraft_cfg)
+
+    # Rename camera.high -> camera.burst and radio (all modes) -> xband_radio
+    df.loc[(df["component"] == "camera") & (df["mode"] == "high"), "mode"] = "burst"
+    df.loc[df["component"] == "radio", "component"] = "xband_radio"
+    # Delete data_processor.high (referenced by 'processing' activity)
+    df = df[~((df["component"] == "data_processor") & (df["mode"] == "high"))].reset_index(drop=True)
+
+    res = resolve_component_table_edits(df, spacecraft_cfg)
+    assert res.mode_renames[("camera", "high")] == ("camera", "burst")
+    assert res.mode_renames[("radio", "high")] == ("xband_radio", "high")
+    assert res.activities["imaging"].component_modes["camera"] == "burst"
+    assert res.activities["downlinking"].component_modes["xband_radio"] == "high"
+    assert "radio" not in res.activities["downlinking"].component_modes
+    assert "data_processor" not in res.activities["processing"].component_modes
+
+    assert len(res.warnings) == 1
+    assert "processing" in res.warnings[0]
+    assert "data_processor" in res.warnings[0]
+    assert "high" in res.warnings[0]
+
+    # Normalized df refreshes _orig_* to the new names
+    burst_row = res.normalized_df[
+        (res.normalized_df["component"] == "camera") & (res.normalized_df["mode"] == "burst")
+    ].iloc[0]
+    assert burst_row["_orig_component"] == "camera"
+    assert burst_row["_orig_mode"] == "burst"
+
+    # Resulting spacecraft passes full validation
+    updated_sc = apply_bus_overrides(
+        spacecraft_cfg,
+        components_override=res.components,
+        activities_override=res.activities,
+    )
+    assert updated_sc.activities["imaging"].component_modes["camera"] == "burst"
+
+
+def test_resolve_component_table_ignores_ambiguous_orig_claims(
+    spacecraft_cfg: SpacecraftConfig,
+) -> None:
+    """When two rows claim the same (_orig_component, _orig_mode), no rename mapping is emitted."""
+    df = components_to_dataframe(spacecraft_cfg)
+    mask = (df["component"] == "camera") & (df["mode"] == "high")
+    dup_row = df[mask].copy()
+    df.loc[mask, "mode"] = "burst_a"
+    dup_row["mode"] = "burst_b"
+    edited = pd.concat([df, dup_row], ignore_index=True)
+
+    res = resolve_component_table_edits(edited, spacecraft_cfg)
+    assert ("camera", "high") not in res.mode_renames
+    assert "camera" not in res.activities["imaging"].component_modes
+    assert any("camera" in w and "high" in w and "imaging" in w for w in res.warnings)
+
+
+def test_resolve_component_table_validation_errors(spacecraft_cfg: SpacecraftConfig) -> None:
+    """Verify invalid edits raise ValueError with clear messages."""
+    base_df = components_to_dataframe(spacecraft_cfg)
+
+    with pytest.raises(ValueError, match="empty"):
+        resolve_component_table_edits(pd.DataFrame(columns=COMPONENT_TABLE_COLUMNS), spacecraft_cfg)
+    with pytest.raises(ValueError, match="empty"):
+        resolve_component_table_edits(None, spacecraft_cfg)
+
+    # Blank component name
+    df_blank_comp = base_df.copy()
+    df_blank_comp.loc[0, "component"] = "   "
+    with pytest.raises(ValueError, match="component name cannot be blank"):
+        resolve_component_table_edits(df_blank_comp, spacecraft_cfg)
+
+    # NaN mode name
+    df_nan_mode = base_df.copy()
+    df_nan_mode.loc[0, "mode"] = np.nan
+    with pytest.raises(ValueError, match="mode name cannot be blank"):
+        resolve_component_table_edits(df_nan_mode, spacecraft_cfg)
+
+    # Negative, NaN, and infinite wattage
+    for bad_watts in (-1.0, float("nan"), float("inf"), True):
+        df_bad_w = base_df.copy()
+        df_bad_w["watts"] = df_bad_w["watts"].astype(object)
+        df_bad_w.loc[0, "watts"] = bad_watts
+        with pytest.raises(ValueError, match="wattage"):
+            resolve_component_table_edits(df_bad_w, spacecraft_cfg)
+
+    # Duplicate (component, mode)
+    df_dup = pd.concat([base_df, base_df.iloc[[0]]], ignore_index=True)
+    with pytest.raises(ValueError, match="Duplicate"):
+        resolve_component_table_edits(df_dup, spacecraft_cfg)
+
+    # Multiple default modes for one component
+    df_multi_def = base_df.copy()
+    df_multi_def.loc[df_multi_def["component"] == "camera", "is_default"] = True
+    with pytest.raises(ValueError, match="multiple default modes"):
+        resolve_component_table_edits(df_multi_def, spacecraft_cfg)
+
+    # Multiple eclipse modes for one component
+    df_multi_ecl = base_df.copy()
+    df_multi_ecl.loc[df_multi_ecl["component"] == "heaters", "is_eclipse"] = True
+    with pytest.raises(ValueError, match="multiple eclipse modes"):
+        resolve_component_table_edits(df_multi_ecl, spacecraft_cfg)
+
+
+def test_reconcile_scenario_component_refs(spacecraft_cfg: SpacecraftConfig) -> None:
+    """Reconcile renames and deletions across scenario default_component_modes, activities, and events."""
+    df = components_to_dataframe(spacecraft_cfg)
+    df.loc[(df["component"] == "camera") & (df["mode"] == "high"), "mode"] = "burst"
+    df = df[df["component"] != "gps_receiver"].reset_index(drop=True)
+
+    res = resolve_component_table_edits(df, spacecraft_cfg)
+    updated_sc = apply_bus_overrides(
+        spacecraft_cfg,
+        components_override=res.components,
+        activities_override=res.activities,
+    )
+
+    scenario = ScenarioConfig(
+        name="Reconcile Scenario",
+        description="",
+        orbit=OrbitSpec(),
+        default_component_modes={"gps_receiver": "low", "radio": "idle"},
+        activities={
+            "custom_img": ActivityTemplate(
+                name="custom_img",
+                pointing="nadir",
+                boresight="camera",
+                component_modes={"camera": "high", "gps_receiver": "low"},
+            )
+        },
+        events=[
+            ScheduledEvent(
+                activity="custom_img",
+                start_sec=60.0,
+                duration_sec=120.0,
+                component_modes={"camera": "high", "gps_receiver": "low"},
+                label="Pass 1",
+            )
+        ],
+    )
+
+    reconciled, extra_warnings = reconcile_scenario_component_refs(scenario, res)
+    assert reconciled.default_component_modes == {"radio": "idle"}
+    assert reconciled.activities["custom_img"].component_modes == {"camera": "burst"}
+    assert reconciled.events[0].component_modes == {"camera": "burst"}
+    assert len(extra_warnings) == 3
+    assert all("gps_receiver" in w for w in extra_warnings)
+
+    # Reconciled scenario must validate cleanly against updated spacecraft
+    reconciled.validate_against(updated_sc)
+
+
+def test_spacecraft_to_yaml_roundtrip(
+    spacecraft_cfg: SpacecraftConfig,
+    tmp_path: Path,
+) -> None:
+    """Serialized spacecraft YAML round-trips cleanly through load_spacecraft."""
+    custom_components = dict(spacecraft_cfg.components)
+    custom_components["aux_beacon"] = ComponentSpec(
+        name="aux_beacon",
+        modes={"off": 0.0, "on": 7.5},
+        default_mode="off",
+        eclipse_mode="on",
+        notes="YAML 1.1 boolean-like mode names",
+    )
+    custom_activities = dict(spacecraft_cfg.activities)
+    custom_activities["tilted_charge"] = ActivityTemplate(
+        name="tilted_charge",
+        pointing="off_sun",
+        boresight="panel",
+        off_sun_deg=15.0,
+        component_modes={"aux_beacon": "on"},
+        description="Off-sun thermal relief",
+    )
+    edited_sc = apply_bus_overrides(
+        spacecraft_cfg,
+        max_solar_power_w=275.0,
+        battery_capacity_wh=640.0,
+        min_soc_pct=22.5,
+        components_override=custom_components,
+        activities_override=custom_activities,
+    )
+
+    yaml_text = spacecraft_to_yaml(edited_sc)
+    out_file = tmp_path / "spacecraft.yaml"
+    out_file.write_text(yaml_text, encoding="utf-8")
+
+    reloaded = load_spacecraft(out_file)
+    assert reloaded == edited_sc

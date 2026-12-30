@@ -12,6 +12,10 @@ from ..models import ScenarioConfig, SpacecraftConfig
 from ..paths import default_spacecraft_path
 from ..results import SimulationResult
 from .cache import cached_load_spacecraft, cached_run_simulation, discover_presets
+from .sections_components import (
+    render_component_spec_section,
+    render_spacecraft_download_into,
+)
 from .sections_setup import (
     render_orbit_geometry_section,
     render_orbit_metrics_into,
@@ -290,20 +294,21 @@ def run_dashboard() -> None:
 
     bus_cfg = render_solar_battery_section()
     orbit_cfg, orbit_metrics_slot = render_orbit_geometry_section()
+    yaml_download_slot = render_component_spec_section(base_spacecraft)
     render_schedule_section(base_spacecraft)
     cfg = SidebarConfig(selected_preset=selected_preset, orbit=orbit_cfg, bus=bus_cfg)
 
     with st.skeleton(height=360):
         active_spacecraft, active_scenario, result = build_active_simulation(base_spacecraft, cfg, presets)
-        period_min = result.orbital_period_sec / 60.0
         orbit_info = OrbitSummaryInfo(
-            period_min=period_min,
-            sun_min=result.summary.sunlight_fraction * period_min,
+            period_min=result.orbital_period_sec / 60.0,
+            sun_min=result.summary.sunlight_fraction * (result.orbital_period_sec / 60.0),
             ecl_min=result.summary.eclipse_duration_min_per_orbit,
         )
         _render_kpis(result, active_scenario, cfg, orbit_info)
 
     render_orbit_metrics_into(orbit_metrics_slot, cfg.orbit.altitude_km, orbit_info)
+    render_spacecraft_download_into(yaml_download_slot, active_spacecraft)
     render_sidebar_footer(result, cfg, orbit_info)
 
     visual_view = str(

@@ -6,6 +6,7 @@ import ast
 from pathlib import Path
 import shutil
 
+import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -210,8 +211,8 @@ def test_vertical_sections_and_analysis_drawer_interactions(project_root: Path) 
     assert not at.exception
     assert len(at.get("plotly_chart")) >= 1
 
-    # 2. Schedule & components section: submit the edit form cleanly on the main page
-    _click_button_by_label(at, "Apply schedule and component edits")
+    # 2. Mission schedule section: submit the schedule edit form cleanly on the main page
+    _click_button_by_label(at, "Apply schedule edits")
     assert not at.exception
 
     # 3. Open Analysis & verification -> Capacity sweep: run sweep and confirm pass-timing inputs take effect
@@ -363,3 +364,116 @@ def test_dashboard_catches_runtime_and_malformed_preset_errors(
     )
     assert at_bad.session_state["active_preset"] == "easy"
     assert _metric_value_by_label(at_bad, "Mission verdict") == "HEALTHY"
+
+
+def test_component_spec_section_crud_validation_persistence_reset_and_download(
+    project_root: Path,
+) -> None:
+    """Verify 4-section order, component add/edit/rename/delete, validation, persistence, reset, and YAML export."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=40)
+    at.run()
+    assert not at.exception
+
+    # Verify the 4 numbered setup sections render in order
+    subheaders = [str(sh.value) for sh in at.subheader]
+    expected_sections = [
+        "1. Solar array & battery sizing",
+        "2. Orbit & geometry",
+        "3. Spacecraft component spec",
+        "4. Mission schedule",
+    ]
+    positions = [subheaders.index(title) for title in expected_sections]
+    assert positions == sorted(positions)
+
+    # Verify Section 3 download button is present
+    download_buttons = at.get("download_button")
+    assert any(getattr(btn, "label", "") == "Download spacecraft.yaml" for btn in download_buttons)
+
+    baseline_load_wh = _parse_wh_metric(_metric_value_by_label(at, "Total bus load"))
+
+    # 1. Add a new high-draw component and apply -> Total bus load must increase
+    edited_df = at.session_state["comp_df"].copy()
+    new_row = pd.DataFrame(
+        [
+            {
+                "component": "lidar_payload",
+                "mode": "active",
+                "watts": 60.0,
+                "is_default": True,
+                "is_eclipse": False,
+                "notes": "Custom laser altimeter",
+                "_orig_component": "",
+                "_orig_mode": "",
+            }
+        ]
+    )
+    at.session_state["comp_df"] = pd.concat([edited_df, new_row], ignore_index=True)
+    _click_button_by_label(at, "Apply component edits")
+    assert not at.exception
+    assert not at.error
+    assert at.session_state["component_resolution"] is not None
+    assert "lidar_payload" in at.session_state["component_resolution"].components
+    boosted_load_wh = _parse_wh_metric(_metric_value_by_label(at, "Total bus load"))
+    assert boosted_load_wh > baseline_load_wh + 50.0
+
+    # 2. Edit wattage and rename an existing component/mode referenced by activities
+    renamed_df = at.session_state["comp_df"].copy()
+    renamed_df.loc[renamed_df["component"] == "lidar_payload", "watts"] = 40.0
+    renamed_df.loc[renamed_df["component"] == "camera", "component"] = "imager"
+    at.session_state["comp_df"] = renamed_df
+    _click_button_by_label(at, "Apply component edits")
+    assert not at.exception
+    assert not at.error
+    assert "imager" in at.session_state["component_resolution"].components
+    assert "camera" not in at.session_state["component_resolution"].components
+
+    # 3. Delete an activity-referenced component mode -> warns via toast, still simulates cleanly
+    deleted_df = at.session_state["comp_df"].copy()
+    deleted_df = deleted_df[~((deleted_df["component"] == "xband_radio") & (deleted_df["mode"] == "tx"))]
+    at.session_state["comp_df"] = deleted_df.reset_index(drop=True)
+    _click_button_by_label(at, "Apply component edits")
+    assert not at.exception
+    assert not at.error
+    assert len(at.toast) >= 1
+
+    # 4. Validation error handling -> shows inline st.error and keeps last valid spec active
+    invalid_df = at.session_state["comp_df"].copy()
+    invalid_df = pd.concat([invalid_df, invalid_df.iloc[[0]]], ignore_index=True)
+    at.session_state["comp_df"] = invalid_df
+    _click_button_by_label(at, "Apply component edits")
+    assert not at.exception
+    assert any(
+        "Component specification error" in (getattr(err.proto, "title", "") or err.value)
+        for err in at.error
+    )
+    assert "lidar_payload" in at.session_state["component_resolution"].components
+    assert _metric_value_by_label(at, "Mission verdict") in {"HEALTHY", "DEAD"}
+
+    # Restore valid comp_df (simulate user fixing duplicate row) and apply to clear error
+    at.session_state["comp_df"] = deleted_df.reset_index(drop=True)
+    _click_button_by_label(at, "Apply component edits")
+    assert not at.exception
+    assert "component_error" not in at.session_state
+
+    # 5. Component edits persist across scenario preset switch AND sidebar "Reset preset"
+    at.selectbox(key="preset_selector").select("too_much").run()
+    assert not at.exception
+    assert "lidar_payload" in at.session_state["component_resolution"].components
+    assert "lidar_payload" in set(at.session_state["comp_df"]["component"])
+
+    at.button(key="reset_preset_btn").click().run()
+    assert not at.exception
+    assert "lidar_payload" in at.session_state["component_resolution"].components
+    assert "lidar_payload" in set(at.session_state["comp_df"]["component"])
+
+    # Switch back to easy before testing YAML reset
+    at.selectbox(key="preset_selector").select("easy").run()
+    assert not at.exception
+
+    # 6. Section 3 "Reset to YAML defaults" restores baseline components and bus load
+    at.button(key="reset_components_btn").click().run()
+    assert not at.exception
+    assert at.session_state.get("component_resolution") is None
+    assert "lidar_payload" not in set(at.session_state["comp_df"]["component"])
+    reset_load_wh = _parse_wh_metric(_metric_value_by_label(at, "Total bus load"))
+    assert abs(reset_load_wh - baseline_load_wh) < 1.0

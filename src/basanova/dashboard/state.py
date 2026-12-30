@@ -11,13 +11,14 @@ import streamlit as st
 
 from ..capacity import CapacitySweepResult
 from ..dashboard_helpers import (
+    ComponentTableResolution,
     ScenarioUpdate,
     apply_bus_overrides,
     build_updated_scenario,
     components_to_dataframe,
-    dataframe_to_component_overrides,
     dataframe_to_events,
     events_to_dataframe,
+    reconcile_scenario_component_refs,
 )
 from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig
 from ..results import SimulationResult
@@ -36,6 +37,7 @@ from .cache import (
 )
 
 __all__ = [
+    "COMPONENT_STATE",
     "DASHBOARD_STATE",
     "DEFAULT_SLIDER_BOUNDS",
     "MAX_PIN_LABEL_CHARS",
@@ -43,6 +45,7 @@ __all__ = [
     "ORBIT_TYPE_PRESETS",
     "PRESET_ORDER",
     "BusSizingSettings",
+    "ComponentSpecState",
     "DashboardState",
     "OrbitSidebarSettings",
     "OrbitSummaryInfo",
@@ -158,6 +161,10 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     PRESET_BOUNDS = "preset_bounds"
     EVENTS_DF = "events_df"
     COMP_DF = "comp_df"
+    COMPONENT_RESOLUTION = "component_resolution"
+    COMPONENT_ERROR = "component_error"
+    COMPONENT_WARNINGS = "component_warnings"
+    CLEAR_COMPONENT_EDITOR = "clear_component_editor"
     PINNED_RUNS = "pinned_runs"
     COMPARE_DISPLAYED_RUNS = "compare_displayed_runs"
     PIN_LABEL_SOURCE = "pin_label_source"
@@ -170,6 +177,8 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     SCHEDULE_EDITOR = "schedule_editor"
     COMPONENT_EDITOR = "component_editor"
     RESET_PRESET_BTN = "reset_preset_btn"
+    RESET_COMPONENTS_BTN = "reset_components_btn"
+    DOWNLOAD_SPACECRAFT_YAML_BTN = "download_spacecraft_yaml_btn"
     ERROR_RESET_PRESET_BTN = "error_reset_preset_btn"
     PRESET_LOAD_ERROR = "preset_load_error"
     QUIET_ORBIT_BTN = "quiet_orbit_btn"
@@ -182,7 +191,8 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     CAP_MAX_PASSES = "cap_max_passes"
     VERIFY_LOAD_W = "verify_load_w"
     VERIFY_INIT_SOC = "verify_init_soc"
-    SCHEDULE_FORM = "schedule_and_components_form"
+    COMPONENT_FORM = "component_spec_form"
+    SCHEDULE_FORM = "mission_schedule_form"
     CAPACITY_FORM = "capacity_sweep_form"
     TELEMETRY_CHART = "telemetry_chart"
     COMPARE_SUMMARY_DF = "compare_summary_df"
@@ -227,7 +237,7 @@ class DashboardState:
 
     @property
     def comp_df(self) -> pd.DataFrame:
-        """Return editable component-wattage DataFrame."""
+        """Return editable component-specification DataFrame."""
         df: pd.DataFrame = st.session_state[StateKeys.COMP_DF]
         return df
 
@@ -292,7 +302,8 @@ class DashboardState:
             for key, (d_lo, d_hi) in DEFAULT_SLIDER_BOUNDS.items()
         }
         st.session_state[StateKeys.EVENTS_DF] = events_to_dataframe(scenario.events)
-        st.session_state[StateKeys.COMP_DF] = components_to_dataframe(base_spacecraft)
+        if StateKeys.COMP_DF not in st.session_state:
+            st.session_state[StateKeys.COMP_DF] = components_to_dataframe(base_spacecraft)
         st.session_state.pop(StateKeys.PRESET_LOAD_ERROR, None)
 
     def slider_bounds(self, key: str) -> tuple[float, float]:
@@ -406,7 +417,59 @@ class DashboardState:
         return stored
 
 
+class ComponentSpecState:
+    """Typed facade encapsulating Section 3 component-spec session_state mutations."""
+
+    @property
+    def resolution(self) -> ComponentTableResolution | None:
+        """Return the last valid resolved component specification, or None if using YAML defaults."""
+        res: ComponentTableResolution | None = st.session_state.get(StateKeys.COMPONENT_RESOLUTION)
+        return res
+
+    @property
+    def error(self) -> str | None:
+        """Return the current inline validation error for Section 3, if any."""
+        err: str | None = st.session_state.get(StateKeys.COMPONENT_ERROR)
+        return err
+
+    def prepare_editor(self) -> list[str]:
+        """Clear pending editor widget state if requested and return any queued warnings."""
+        if st.session_state.pop(StateKeys.CLEAR_COMPONENT_EDITOR, False):
+            st.session_state.pop(StateKeys.COMPONENT_EDITOR, None)
+        warnings: list[str] = st.session_state.pop(StateKeys.COMPONENT_WARNINGS, [])
+        return warnings
+
+    def record_update(
+        self,
+        *,
+        resolution: ComponentTableResolution | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Commit a validated component resolution or record an inline validation error."""
+        if error is not None:
+            st.session_state[StateKeys.COMPONENT_ERROR] = error
+            return
+        if resolution is not None:
+            st.session_state[StateKeys.COMPONENT_RESOLUTION] = resolution
+            st.session_state[StateKeys.COMP_DF] = resolution.normalized_df
+            st.session_state.pop(StateKeys.COMPONENT_ERROR, None)
+            st.session_state[StateKeys.CLEAR_COMPONENT_EDITOR] = True
+            if resolution.warnings:
+                st.session_state[StateKeys.COMPONENT_WARNINGS] = list(resolution.warnings)
+            else:
+                st.session_state.pop(StateKeys.COMPONENT_WARNINGS, None)
+
+    def reset_to_yaml(self, base_spacecraft: SpacecraftConfig) -> None:
+        """Reset component table, active resolution, and errors back to YAML defaults."""
+        st.session_state[StateKeys.COMP_DF] = components_to_dataframe(base_spacecraft)
+        st.session_state.pop(StateKeys.COMPONENT_RESOLUTION, None)
+        st.session_state.pop(StateKeys.COMPONENT_ERROR, None)
+        st.session_state.pop(StateKeys.COMPONENT_WARNINGS, None)
+        st.session_state[StateKeys.CLEAR_COMPONENT_EDITOR] = True
+
+
 DASHBOARD_STATE = DashboardState()
+COMPONENT_STATE = ComponentSpecState()
 
 
 def load_preset_into_state(preset_key: str, path: Path, base_spacecraft: SpacecraftConfig) -> None:
@@ -425,12 +488,14 @@ def assemble_active_configs(
 ) -> tuple[SpacecraftConfig, ScenarioConfig]:
     """Assemble validated active spacecraft and scenario configs from dashboard state."""
     base_scenario = DASHBOARD_STATE.base_scenario
+    resolution = COMPONENT_STATE.resolution
     active_spacecraft = apply_bus_overrides(
         base_spacecraft,
         max_solar_power_w=cfg.bus.max_solar_w,
         battery_capacity_wh=cfg.bus.battery_wh,
         min_soc_pct=cfg.bus.min_soc_limit,
-        component_watt_overrides=dataframe_to_component_overrides(DASHBOARD_STATE.comp_df),
+        components_override=resolution.components if resolution is not None else None,
+        activities_override=resolution.activities if resolution is not None else None,
     )
     active_events = dataframe_to_events(
         DASHBOARD_STATE.events_df,
@@ -449,4 +514,6 @@ def assemble_active_configs(
             events=active_events,
         ),
     )
+    if resolution is not None:
+        active_scenario, _ = reconcile_scenario_component_refs(active_scenario, resolution)
     return active_spacecraft, active_scenario

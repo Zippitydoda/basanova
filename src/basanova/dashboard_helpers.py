@@ -10,10 +10,12 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import yaml
 
 from .models import (
     MAX_EVENTS,
     MAX_ORBITS,
+    ActivityTemplate,
     ComponentSpec,
     OrbitSpec,
     ScenarioConfig,
@@ -23,6 +25,16 @@ from .models import (
 from .results import SimulationResult
 
 MAX_ORBIT_SELECTOR_ITEMS = 500
+COMPONENT_TABLE_COLUMNS = [
+    "component",
+    "mode",
+    "watts",
+    "is_default",
+    "is_eclipse",
+    "notes",
+    "_orig_component",
+    "_orig_mode",
+]
 
 
 def config_cache_key(*configs: object) -> str:
@@ -34,13 +46,37 @@ def config_cache_key(*configs: object) -> str:
     return json.dumps(serialized, sort_keys=True, separators=(",", ":"))
 
 
-def apply_bus_overrides(
+def _apply_component_watt_overrides(
+    components: dict[str, ComponentSpec],
+    component_watt_overrides: dict[tuple[str, str], float] | None,
+) -> dict[str, ComponentSpec]:
+    if not component_watt_overrides:
+        return components
+    updated = dict(components)
+    for (component_name, mode_name), watts in component_watt_overrides.items():
+        if component_name in updated and mode_name in updated[component_name].modes:
+            previous = updated[component_name]
+            updated_modes = dict(previous.modes)
+            updated_modes[mode_name] = max(0.0, float(watts))
+            updated[component_name] = ComponentSpec(
+                name=previous.name,
+                modes=updated_modes,
+                default_mode=previous.default_mode,
+                eclipse_mode=previous.eclipse_mode,
+                notes=previous.notes,
+            )
+    return updated
+
+
+def apply_bus_overrides(  # pylint: disable=too-many-arguments
     spacecraft_cfg: SpacecraftConfig,
     *,
     max_solar_power_w: float | None = None,
     battery_capacity_wh: float | None = None,
     min_soc_pct: float | None = None,
     component_watt_overrides: dict[tuple[str, str], float] | None = None,
+    components_override: dict[str, ComponentSpec] | None = None,
+    activities_override: dict[str, ActivityTemplate] | None = None,
 ) -> SpacecraftConfig:
     """Return a validated copy of SpacecraftConfig with interactive UI overrides applied."""
     solar_array = spacecraft_cfg.solar_array
@@ -56,26 +92,19 @@ def apply_bus_overrides(
     if battery_updates:
         battery = dataclasses.replace(battery, **battery_updates)
 
-    components = dict(spacecraft_cfg.components)
-    if component_watt_overrides:
-        for (component_name, mode_name), watts in component_watt_overrides.items():
-            if component_name in components and mode_name in components[component_name].modes:
-                previous = components[component_name]
-                updated_modes = dict(previous.modes)
-                updated_modes[mode_name] = max(0.0, float(watts))
-                components[component_name] = ComponentSpec(
-                    name=previous.name,
-                    modes=updated_modes,
-                    default_mode=previous.default_mode,
-                    eclipse_mode=previous.eclipse_mode,
-                    notes=previous.notes,
-                )
-
+    base_components = (
+        dict(components_override) if components_override is not None else dict(spacecraft_cfg.components)
+    )
+    components = _apply_component_watt_overrides(base_components, component_watt_overrides)
+    activities = (
+        dict(activities_override) if activities_override is not None else dict(spacecraft_cfg.activities)
+    )
     updated = dataclasses.replace(
         spacecraft_cfg,
         solar_array=solar_array,
         battery=battery,
         components=components,
+        activities=activities,
     )
     updated.validate()
     return updated
@@ -266,10 +295,9 @@ def dataframe_to_events(
     return events
 
 
-def components_to_dataframe(spacecraft_cfg: SpacecraftConfig) -> pd.DataFrame:
-    """Represent component power modes as a tidy editable table."""
+def _components_dict_to_dataframe(components: dict[str, ComponentSpec]) -> pd.DataFrame:
     rows = []
-    for component_name, component in spacecraft_cfg.components.items():
+    for component_name, component in components.items():
         for mode_name, watts in component.modes.items():
             rows.append(
                 {
@@ -277,10 +305,277 @@ def components_to_dataframe(spacecraft_cfg: SpacecraftConfig) -> pd.DataFrame:
                     "mode": mode_name,
                     "watts": float(watts),
                     "is_default": mode_name == component.default_mode,
+                    "is_eclipse": component.eclipse_mode is not None and mode_name == component.eclipse_mode,
                     "notes": component.notes,
+                    "_orig_component": component_name,
+                    "_orig_mode": mode_name,
                 }
             )
-    return pd.DataFrame(rows)
+    if not rows:
+        return pd.DataFrame(columns=COMPONENT_TABLE_COLUMNS)
+    return pd.DataFrame(rows, columns=COMPONENT_TABLE_COLUMNS)
+
+
+def components_to_dataframe(spacecraft_cfg: SpacecraftConfig) -> pd.DataFrame:
+    """Represent component power modes as a tidy editable table."""
+    return _components_dict_to_dataframe(spacecraft_cfg.components)
+
+
+@dataclass(frozen=True)
+class ComponentTableResolution:
+    """Validated component specs, reconciled activities, rename map, and normalized table."""
+
+    components: dict[str, ComponentSpec]
+    activities: dict[str, ActivityTemplate]
+    mode_renames: dict[tuple[str, str], tuple[str, str]]
+    normalized_df: pd.DataFrame
+    warnings: list[str]
+
+
+def _clean_optional_str(val: Any) -> str:
+    if val is None or (not isinstance(val, str) and pd.isna(val)):
+        return ""
+    return str(val).strip()
+
+
+def _parse_bool_flag(val: Any) -> bool:
+    if val is None or (not isinstance(val, str) and pd.isna(val)):
+        return False
+    if isinstance(val, (bool, np.bool_)):
+        return bool(val)
+    if isinstance(val, str):
+        return val.strip().lower() in {"true", "1", "yes"}
+    return bool(val)
+
+
+def _parse_non_negative_watts(raw_val: Any, comp_name: str, mode_name: str, row_num: int) -> float:
+    if raw_val is None or isinstance(raw_val, bool) or (not isinstance(raw_val, str) and pd.isna(raw_val)):
+        raise ValueError(
+            f"Row {row_num} ('{comp_name}' / '{mode_name}'): wattage must be a finite number >= 0."
+        )
+    try:
+        watts = float(raw_val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Row {row_num} ('{comp_name}' / '{mode_name}'): wattage must be a finite number >= 0, got {raw_val!r}."
+        ) from exc
+    if not math.isfinite(watts) or watts < 0.0:
+        raise ValueError(
+            f"Row {row_num} ('{comp_name}' / '{mode_name}'): wattage must be finite and >= 0, got {watts}."
+        )
+    return watts
+
+
+def _build_components_from_grouped(grouped: dict[str, dict[str, Any]]) -> dict[str, ComponentSpec]:
+    components: dict[str, ComponentSpec] = {}
+    for comp_name, bucket in grouped.items():
+        if len(bucket["defaults"]) > 1:
+            raise ValueError(
+                f"Component '{comp_name}' has multiple default modes checked "
+                f"({', '.join(bucket['defaults'])}); select at most one."
+            )
+        if len(bucket["eclipses"]) > 1:
+            raise ValueError(
+                f"Component '{comp_name}' has multiple eclipse modes checked "
+                f"({', '.join(bucket['eclipses'])}); select at most one."
+            )
+        default_mode = bucket["defaults"][0] if bucket["defaults"] else next(iter(bucket["modes"].keys()))
+        eclipse_mode = bucket["eclipses"][0] if bucket["eclipses"] else None
+        components[comp_name] = ComponentSpec(
+            name=comp_name,
+            modes=bucket["modes"],
+            default_mode=default_mode,
+            eclipse_mode=eclipse_mode,
+            notes=bucket["notes"],
+        )
+    return components
+
+
+def _parse_component_rows(
+    df: pd.DataFrame,
+) -> tuple[dict[str, ComponentSpec], dict[tuple[str, str], tuple[str, str]]]:
+    if df is None or df.empty:
+        raise ValueError("Component table cannot be empty; at least one component mode is required.")
+
+    grouped: dict[str, dict[str, Any]] = {}
+    orig_claims: dict[tuple[str, str], list[tuple[str, str]]] = {}
+
+    for row_num, (_, row) in enumerate(df.iterrows(), start=1):
+        comp_name = _clean_optional_str(row.get("component"))
+        if not comp_name:
+            raise ValueError(f"Row {row_num}: component name cannot be blank.")
+        mode_name = _clean_optional_str(row.get("mode"))
+        if not mode_name:
+            raise ValueError(f"Row {row_num} (component '{comp_name}'): mode name cannot be blank.")
+        watts = _parse_non_negative_watts(row.get("watts"), comp_name, mode_name, row_num)
+
+        bucket = grouped.setdefault(
+            comp_name,
+            {"modes": {}, "defaults": [], "eclipses": [], "notes": ""},
+        )
+        if mode_name in bucket["modes"]:
+            raise ValueError(f"Duplicate component/mode row: '{comp_name}' / '{mode_name}'.")
+        bucket["modes"][mode_name] = watts
+
+        if _parse_bool_flag(row.get("is_default")):
+            bucket["defaults"].append(mode_name)
+        if _parse_bool_flag(row.get("is_eclipse")):
+            bucket["eclipses"].append(mode_name)
+        row_note = _clean_optional_str(row.get("notes"))
+        if row_note and not bucket["notes"]:
+            bucket["notes"] = row_note
+
+        orig_comp = _clean_optional_str(row.get("_orig_component"))
+        orig_mode = _clean_optional_str(row.get("_orig_mode"))
+        if orig_comp and orig_mode:
+            orig_claims.setdefault((orig_comp, orig_mode), []).append((comp_name, mode_name))
+
+    components = _build_components_from_grouped(grouped)
+    mode_renames = {
+        orig_key: targets[0]
+        for orig_key, targets in orig_claims.items()
+        if len(targets) == 1 and targets[0] != orig_key
+    }
+    return components, mode_renames
+
+
+def _reconcile_component_modes(
+    component_modes: dict[str, str],
+    components: dict[str, ComponentSpec],
+    mode_renames: dict[tuple[str, str], tuple[str, str]],
+    context_label: str,
+) -> tuple[dict[str, str], list[str]]:
+    updated: dict[str, str] = {}
+    warnings: list[str] = []
+    for comp_name, mode_name in component_modes.items():
+        target_comp, target_mode = mode_renames.get((comp_name, mode_name), (comp_name, mode_name))
+        if target_comp in components and target_mode in components[target_comp].modes:
+            updated[target_comp] = target_mode
+        else:
+            warnings.append(
+                f"{context_label}: pruned reference to missing component mode '{comp_name}.{mode_name}'."
+            )
+    return updated, warnings
+
+
+def resolve_component_table_edits(
+    df: pd.DataFrame,
+    base_spacecraft: SpacecraftConfig,
+) -> ComponentTableResolution:
+    """Validate an edited component table, apply gentle defaults, and reconcile activity references."""
+    components, mode_renames = _parse_component_rows(df)
+
+    reconciled_activities: dict[str, ActivityTemplate] = {}
+    warnings: list[str] = []
+    for act_name, act in base_spacecraft.activities.items():
+        new_modes, act_warnings = _reconcile_component_modes(
+            act.component_modes,
+            components,
+            mode_renames,
+            f"Activity '{act_name}'",
+        )
+        warnings.extend(act_warnings)
+        reconciled_activities[act_name] = dataclasses.replace(act, component_modes=new_modes)
+
+    normalized_df = _components_dict_to_dataframe(components)
+    return ComponentTableResolution(
+        components=components,
+        activities=reconciled_activities,
+        mode_renames=mode_renames,
+        normalized_df=normalized_df,
+        warnings=warnings,
+    )
+
+
+def reconcile_scenario_component_refs(
+    scenario: ScenarioConfig,
+    resolution: ComponentTableResolution,
+) -> tuple[ScenarioConfig, list[str]]:
+    """Reconcile scenario default modes, custom activities, and event overrides against component edits."""
+    new_default_modes, extra_warnings = _reconcile_component_modes(
+        scenario.default_component_modes,
+        resolution.components,
+        resolution.mode_renames,
+        "Scenario default_component_modes",
+    )
+
+    new_activities: dict[str, ActivityTemplate] = {}
+    for act_name, act in scenario.activities.items():
+        new_modes, warnings = _reconcile_component_modes(
+            act.component_modes,
+            resolution.components,
+            resolution.mode_renames,
+            f"Scenario activity '{act_name}'",
+        )
+        extra_warnings.extend(warnings)
+        new_activities[act_name] = dataclasses.replace(act, component_modes=new_modes)
+
+    new_events: list[ScheduledEvent] = []
+    for idx, event in enumerate(scenario.events):
+        new_modes, warnings = _reconcile_component_modes(
+            event.component_modes,
+            resolution.components,
+            resolution.mode_renames,
+            f"Event #{idx + 1} ('{event.label or event.activity}')",
+        )
+        extra_warnings.extend(warnings)
+        new_events.append(dataclasses.replace(event, component_modes=new_modes))
+
+    updated_scenario = dataclasses.replace(
+        scenario,
+        default_component_modes=new_default_modes,
+        activities=new_activities,
+        events=new_events,
+    )
+    return updated_scenario, extra_warnings
+
+
+def spacecraft_to_yaml(spacecraft_cfg: SpacecraftConfig) -> str:
+    """Serialize a full SpacecraftConfig to clean YAML compatible with load_spacecraft."""
+    components_payload: dict[str, Any] = {}
+    for comp_name, comp in spacecraft_cfg.components.items():
+        comp_entry: dict[str, Any] = {"default_mode": comp.default_mode}
+        if comp.eclipse_mode is not None:
+            comp_entry["eclipse_mode"] = comp.eclipse_mode
+        if comp.notes:
+            comp_entry["notes"] = comp.notes
+        comp_entry["modes"] = {str(mode): float(watts) for mode, watts in comp.modes.items()}
+        components_payload[str(comp_name)] = comp_entry
+
+    activities_payload: dict[str, Any] = {}
+    for act_name, act in spacecraft_cfg.activities.items():
+        act_entry: dict[str, Any] = {}
+        if act.description:
+            act_entry["description"] = act.description
+        act_entry["pointing"] = act.pointing
+        act_entry["boresight"] = act.boresight
+        if act.off_sun_deg != 0.0:
+            act_entry["off_sun_deg"] = float(act.off_sun_deg)
+        act_entry["component_modes"] = {str(k): str(v) for k, v in act.component_modes.items()}
+        activities_payload[str(act_name)] = act_entry
+
+    payload: dict[str, Any] = {
+        "name": spacecraft_cfg.name,
+        "description": spacecraft_cfg.description,
+        "mass_kg": float(spacecraft_cfg.mass_kg),
+        "solar_array": {
+            "max_power_w": float(spacecraft_cfg.solar_array.max_power_w),
+            "efficiency": float(spacecraft_cfg.solar_array.efficiency),
+            "panel_normal_B": [float(x) for x in spacecraft_cfg.solar_array.panel_normal_B],
+        },
+        "geometry": {
+            "camera_boresight_B": [float(x) for x in spacecraft_cfg.geometry.camera_boresight_B],
+            "antenna_boresight_B": [float(x) for x in spacecraft_cfg.geometry.antenna_boresight_B],
+        },
+        "battery": {
+            "capacity_wh": float(spacecraft_cfg.battery.capacity_wh),
+            "min_soc_pct": float(spacecraft_cfg.battery.min_soc_pct),
+            "default_initial_soc_pct": float(spacecraft_cfg.battery.default_initial_soc_pct),
+        },
+        "components": components_payload,
+        "activities": activities_payload,
+    }
+    return yaml.safe_dump(payload, sort_keys=False)
 
 
 def dataframe_to_component_overrides(df: pd.DataFrame) -> dict[tuple[str, str], float]:
