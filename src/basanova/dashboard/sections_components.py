@@ -200,7 +200,7 @@ def render_component_spec_section(base_spacecraft: SpacecraftConfig) -> Any:
                 DASHBOARD_STATE.comp_df,
                 num_rows="dynamic",
                 hide_index=True,
-                key=StateKeys.COMPONENT_EDITOR,
+                key=COMPONENT_STATE.editor_key,
                 column_order=("component", "mode", "watts", "is_default", "is_eclipse", "notes"),
                 column_config=_component_column_config(),
                 alt=(

@@ -947,3 +947,30 @@ def test_empty_schedule_state_and_confirmation_toasts(project_root: Path) -> Non
     _click_button_by_label(at, "Apply component edits")
     assert not at.exception
     assert any("Component specification applied." in str(t.value) for t in at.toast)
+
+
+def test_reset_components_remounts_editor_after_deleting_all_rows(project_root: Path) -> None:
+    """Verify Reset to YAML defaults bumps editor key so deleted rows in the browser are restored."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=45)
+    at.run()
+    assert not at.exception
+
+    baseline_count = len(at.session_state["comp_df"])
+    initial_version = int(at.session_state.get("component_editor_version", 0))
+
+    # Simulate deleting every row in the editor and clicking Apply -> validation error
+    at.session_state["comp_df"] = at.session_state["comp_df"].iloc[0:0].copy()
+    _click_button_by_label(at, "Apply component edits")
+    assert not at.exception
+    assert any(
+        "Component specification error" in (getattr(err.proto, "title", "") or err.value)
+        for err in at.error
+    )
+
+    # Clicking Reset to YAML defaults restores all rows, clears error, and bumps editor version
+    at.button(key="reset_components_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert len(at.session_state["comp_df"]) == baseline_count
+    assert int(at.session_state["component_editor_version"]) > initial_version
+    assert any("Components reset to YAML defaults." in str(t.value) for t in at.toast)

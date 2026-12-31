@@ -169,11 +169,13 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     EVENTS_DF = "events_df"
     SCHEDULE_ERROR = "schedule_error"
     CLEAR_SCHEDULE_EDITOR = "clear_schedule_editor"
+    SCHEDULE_EDITOR_VERSION = "schedule_editor_version"
     COMP_DF = "comp_df"
     COMPONENT_RESOLUTION = "component_resolution"
     COMPONENT_ERROR = "component_error"
     COMPONENT_WARNINGS = "component_warnings"
     CLEAR_COMPONENT_EDITOR = "clear_component_editor"
+    COMPONENT_EDITOR_VERSION = "component_editor_version"
     ACTIVE_ACTIVITIES = "active_activities"
     ACTIVITY_ERROR = "activity_error"
     ACTIVITY_WARNINGS = "activity_warnings"
@@ -415,10 +417,18 @@ class DashboardState:  # pylint: disable=too-many-public-methods
         else:
             st.session_state[StateKeys.SCHEDULE_ERROR] = message
 
+    @property
+    def schedule_editor_key(self) -> str:
+        """Return the versioned widget key for Section 5's schedule data_editor."""
+        version = int(st.session_state.get(StateKeys.SCHEDULE_EDITOR_VERSION, 0))
+        return StateKeys.SCHEDULE_EDITOR if version == 0 else f"{StateKeys.SCHEDULE_EDITOR}_{version}"
+
     def prepare_schedule_editor(self) -> None:
-        """Clear pending schedule data-editor delta state if a programmatic update occurred."""
+        """Force a clean schedule data-editor remount if a programmatic update/reset occurred."""
         if st.session_state.pop(StateKeys.CLEAR_SCHEDULE_EDITOR, False):
-            st.session_state.pop(StateKeys.SCHEDULE_EDITOR, None)
+            st.session_state.pop(self.schedule_editor_key, None)
+            version = int(st.session_state.get(StateKeys.SCHEDULE_EDITOR_VERSION, 0)) + 1
+            st.session_state[StateKeys.SCHEDULE_EDITOR_VERSION] = version
 
     def update_schedule(
         self,
@@ -524,10 +534,18 @@ class ComponentSpecState:
         err: str | None = st.session_state.get(StateKeys.COMPONENT_ERROR)
         return err
 
+    @property
+    def editor_key(self) -> str:
+        """Return the versioned widget key for Section 3's component data_editor."""
+        version = int(st.session_state.get(StateKeys.COMPONENT_EDITOR_VERSION, 0))
+        return StateKeys.COMPONENT_EDITOR if version == 0 else f"{StateKeys.COMPONENT_EDITOR}_{version}"
+
     def prepare_editor(self) -> list[str]:
-        """Clear pending editor widget state if requested and return any queued warnings."""
+        """Force a clean component data-editor remount if requested and return any queued warnings."""
         if st.session_state.pop(StateKeys.CLEAR_COMPONENT_EDITOR, False):
-            st.session_state.pop(StateKeys.COMPONENT_EDITOR, None)
+            st.session_state.pop(self.editor_key, None)
+            version = int(st.session_state.get(StateKeys.COMPONENT_EDITOR_VERSION, 0)) + 1
+            st.session_state[StateKeys.COMPONENT_EDITOR_VERSION] = version
         warnings: list[str] = st.session_state.pop(StateKeys.COMPONENT_WARNINGS, [])
         return warnings
 
@@ -558,6 +576,7 @@ class ComponentSpecState:
         st.session_state.pop(StateKeys.COMPONENT_ERROR, None)
         st.session_state.pop(StateKeys.COMPONENT_WARNINGS, None)
         st.session_state[StateKeys.CLEAR_COMPONENT_EDITOR] = True
+        DASHBOARD_STATE.push_notice("Components reset to YAML defaults.")
 
         if ACTIVITY_STATE.is_customized:
             reconciled, warnings = reconcile_activities_against_components(

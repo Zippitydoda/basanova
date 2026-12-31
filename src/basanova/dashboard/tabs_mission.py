@@ -249,7 +249,7 @@ def render_schedule_section(active_activities: dict[str, ActivityTemplate]) -> N
                 DASHBOARD_STATE.events_df,
                 num_rows="delete",
                 hide_index=True,
-                key=StateKeys.SCHEDULE_EDITOR,
+                key=DASHBOARD_STATE.schedule_editor_key,
                 column_order=("activity", "orbit", "start_min", "duration_min", "color", "label"),
                 column_config=_schedule_column_config(active_activities),
                 alt="Editable mission activity schedule by activity, orbit, start time, duration, color, and label",
