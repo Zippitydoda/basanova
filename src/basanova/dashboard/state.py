@@ -232,6 +232,7 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     DOWNLOAD_SPACECRAFT_YAML_BTN = "download_spacecraft_yaml_btn"
     ERROR_RESET_PRESET_BTN = "error_reset_preset_btn"
     PRESET_LOAD_ERROR = "preset_load_error"
+    TOAST_NOTICES = "toast_notices"
     QUIET_ORBIT_BTN = "quiet_orbit_btn"
     SAVE_RUN_BTN = "save_run_btn"
     REVERT_SCHEDULE_BTN = "revert_schedule_btn"
@@ -266,7 +267,7 @@ DEFAULT_SLIDER_BOUNDS: dict[str, tuple[float, float]] = {
 }
 
 
-class DashboardState:
+class DashboardState:  # pylint: disable=too-many-public-methods
     """Typed facade encapsulating all Streamlit session_state reads and mutations."""
 
     @property
@@ -323,6 +324,17 @@ class DashboardState:
         """Return and clear any pending preset-load error message."""
         err: str | None = st.session_state.pop(StateKeys.PRESET_LOAD_ERROR, None)
         return err
+
+    def push_notice(self, message: str) -> None:
+        """Queue a confirmation toast message that survives ``st.rerun()``."""
+        notices: list[str] = list(st.session_state.get(StateKeys.TOAST_NOTICES, []))
+        notices.append(message)
+        st.session_state[StateKeys.TOAST_NOTICES] = notices
+
+    def pop_notices(self) -> list[str]:
+        """Return and clear any queued confirmation toast messages."""
+        notices: list[str] = st.session_state.pop(StateKeys.TOAST_NOTICES, [])
+        return notices
 
     def load_preset(self, preset_key: str, path: Path, base_spacecraft: SpacecraftConfig) -> None:
         """Populate session_state from a selected scenario YAML file."""

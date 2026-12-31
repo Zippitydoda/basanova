@@ -68,33 +68,33 @@ def render_orbit_geometry_section() -> tuple[OrbitSidebarSettings, Any]:
         st.subheader("2. Orbit & geometry", icon=":material/public:", anchor=False)
         st.caption("Set orbital altitude, plane inclination/RAAN, and number of simulated orbits.")
 
-        row1 = st.columns(3, vertical_alignment="bottom")
-        altitude_km = row1[0].slider(
-            "Orbit altitude (km)",
-            *DASHBOARD_STATE.slider_bounds(StateKeys.ALTITUDE_KM),
-            step=25.0,
-            key=StateKeys.ALTITUDE_KM,
-        )
-        row1[1].selectbox(
-            "Orbit plane preset",
-            options=["equatorial", "iss", "polar_noon", "sso_dawn_dusk", "custom"],
-            format_func=lambda k: {
-                "equatorial": "Equatorial (i=0°)",
-                "iss": "Mid-inclination ISS (i=51.6°)",
-                "polar_noon": "Polar noon-midnight (i=90°, Ω=0°)",
-                "sso_dawn_dusk": "Sun-sync dawn-dusk (i=97.4°, Ω=90°)",
-                "custom": "Custom inclination / RAAN",
-            }[k],
-            filter_mode=None,
-            key=StateKeys.ORBIT_TYPE,
-            on_change=DASHBOARD_STATE.apply_orbit_preset,
-        )
-        num_orbits = row1[2].slider(
-            "Number of orbits",
-            *DASHBOARD_STATE.slider_bounds(StateKeys.NUM_ORBITS),
-            step=1.0,
-            key=StateKeys.NUM_ORBITS,
-        )
+        with st.grid(3, min_column_width=210, vertical_alignment="bottom"):
+            altitude_km = st.slider(
+                "Orbit altitude (km)",
+                *DASHBOARD_STATE.slider_bounds(StateKeys.ALTITUDE_KM),
+                step=25.0,
+                key=StateKeys.ALTITUDE_KM,
+            )
+            st.selectbox(
+                "Orbit plane preset",
+                options=["equatorial", "iss", "polar_noon", "sso_dawn_dusk", "custom"],
+                format_func=lambda k: {
+                    "equatorial": "Equatorial (i=0°)",
+                    "iss": "Mid-inclination ISS (i=51.6°)",
+                    "polar_noon": "Polar noon-midnight (i=90°, Ω=0°)",
+                    "sso_dawn_dusk": "Sun-sync dawn-dusk (i=97.4°, Ω=90°)",
+                    "custom": "Custom inclination / RAAN",
+                }[k],
+                filter_mode=None,
+                key=StateKeys.ORBIT_TYPE,
+                on_change=DASHBOARD_STATE.apply_orbit_preset,
+            )
+            num_orbits = st.slider(
+                "Number of orbits",
+                *DASHBOARD_STATE.slider_bounds(StateKeys.NUM_ORBITS),
+                step=1.0,
+                key=StateKeys.NUM_ORBITS,
+            )
 
         row2 = st.columns(2)
         inclination_deg = row2[0].slider(

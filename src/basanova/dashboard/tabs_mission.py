@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import html
 from typing import Any
 
+import pandas as pd
 import streamlit as st
 
 from ..dashboard_helpers import (
@@ -13,8 +15,13 @@ from ..dashboard_helpers import (
     dataframe_to_events,
 )
 from ..models import ActivityTemplate
-from ..telemetry_utils import AUTO_COLOR_LABEL, EVENT_COLOR_PALETTE
-from .cache import cached_comparison_figure
+from ..telemetry_utils import (
+    AUTO_COLOR_LABEL,
+    EVENT_COLOR_PALETTE,
+    default_activity_color,
+    normalize_color_value,
+)
+from .cache import active_theme_type, cached_comparison_figure
 from .state import DASHBOARD_STATE, StateKeys
 
 
@@ -133,26 +140,119 @@ def _open_add_event_dialog(active_activities: dict[str, ActivityTemplate]) -> No
                 icon=":material/error:",
             )
         else:
+            display_label = label_val.strip() or str(activity_val or "").strip()
+            DASHBOARD_STATE.push_notice(f"Added '{display_label}' to mission schedule.")
             DASHBOARD_STATE.update_schedule(updated_df, rerun=True)
+
+
+def _schedule_color_overrides(events_df: pd.DataFrame) -> dict[str, str]:
+    """Return the first explicit (non-Auto) hex color chosen per activity in the schedule table."""
+    overrides: dict[str, str] = {}
+    if events_df is None or events_df.empty:
+        return overrides
+    if "activity" not in events_df.columns or "color" not in events_df.columns:
+        return overrides
+    for _, row in events_df.iterrows():
+        raw_act = row.get("activity")
+        if raw_act is None or pd.isna(raw_act):
+            continue
+        act_name = str(raw_act).strip()
+        if not act_name or act_name in overrides:
+            continue
+        raw_color = row.get("color")
+        if raw_color is None or pd.isna(raw_color):
+            continue
+        try:
+            hex_color = normalize_color_value(str(raw_color))
+        except ValueError:
+            continue
+        if hex_color is not None:
+            overrides[act_name] = hex_color
+    return overrides
+
+
+def _render_activity_color_swatches(
+    active_activities: dict[str, ActivityTemplate],
+    events_df: pd.DataFrame,
+) -> None:
+    if not active_activities:
+        return
+    schedule_overrides = _schedule_color_overrides(events_df)
+    chips: list[str] = []
+    for name, template in active_activities.items():
+        color_hex = (
+            schedule_overrides.get(name)
+            or normalize_color_value(template.color)
+            or default_activity_color(name)
+        )
+        safe_color = html.escape(color_hex, quote=True)
+        safe_name = html.escape(name)
+        chips.append(
+            '<span style="display:inline-flex;align-items:center;gap:6px;'
+            "padding:2px 8px;border-radius:999px;font-size:0.8rem;line-height:1.4;"
+            'border:1px solid rgba(128,128,128,0.28);">'
+            f'<span style="width:10px;height:10px;border-radius:50%;'
+            f'background:{safe_color};display:inline-block;flex-shrink:0;"></span>'
+            f"<span>{safe_name}</span></span>"
+        )
+    st.html(
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px 0;" '
+        'aria-label="Activity colors">'
+        + "".join(chips)
+        + "</div>"
+    )
+
+
+def _render_color_palette_popover() -> None:
+    with st.popover("Color palette", icon=":material/palette:"):
+        st.caption("Preview of available colors for the schedule Color column.")
+        chips = [
+            (
+                '<span style="display:inline-flex;align-items:center;gap:6px;'
+                "padding:2px 8px;border-radius:999px;font-size:0.8rem;line-height:1.4;"
+                'border:1px solid rgba(128,128,128,0.28);">'
+                f'<span style="width:10px;height:10px;border-radius:50%;'
+                f'background:{html.escape(hex_val, quote=True)};'
+                f'display:inline-block;flex-shrink:0;"></span>'
+                f"<span>{html.escape(name)}</span></span>"
+            )
+            for name, hex_val in EVENT_COLOR_PALETTE.items()
+        ]
+        st.html(
+            '<div style="display:flex;flex-wrap:wrap;gap:6px;" '
+            'aria-label="Schedule event color palette">'
+            + "".join(chips)
+            + "</div>"
+        )
 
 
 def render_schedule_section(active_activities: dict[str, ActivityTemplate]) -> None:
     """Render Section 5 (Mission schedule) with the live mission activity schedule editor."""
     DASHBOARD_STATE.prepare_schedule_editor()
+    for notice_msg in DASHBOARD_STATE.pop_notices():
+        st.toast(notice_msg, icon=":material/check_circle:")
 
     with st.container(border=True):
         st.subheader("5. Mission schedule", icon=":material/edit_calendar:", anchor=False)
         st.caption("Edit scheduled mission activities, then apply changes to re-simulate.")
+        _render_activity_color_swatches(active_activities, DASHBOARD_STATE.events_df)
+
+        if DASHBOARD_STATE.events_df.empty:
+            st.info(
+                "No scheduled events — spacecraft stays in sun-pointing charging mode. "
+                "Click **Add event** to schedule a pass.",
+                icon=":material/wb_sunny:",
+            )
 
         with st.form(StateKeys.SCHEDULE_FORM, border=False):
             edited_events_df = st.data_editor(
                 DASHBOARD_STATE.events_df,
-                num_rows="dynamic",
+                num_rows="delete",
                 hide_index=True,
                 key=StateKeys.SCHEDULE_EDITOR,
-                column_order=("orbit", "start_min", "duration_min", "activity", "color", "label"),
+                column_order=("activity", "orbit", "start_min", "duration_min", "color", "label"),
                 column_config=_schedule_column_config(active_activities),
-                alt="Editable mission activity schedule by orbit, start time, duration, activity, and color",
+                alt="Editable mission activity schedule by activity, orbit, start time, duration, color, and label",
             )
             with st.container(horizontal=True, vertical_alignment="center"):
                 apply_clicked = st.form_submit_button(
@@ -167,6 +267,7 @@ def render_schedule_section(active_activities: dict[str, ActivityTemplate]) -> N
 
         if apply_clicked:
             DASHBOARD_STATE.set_schedule_error(None)
+            DASHBOARD_STATE.push_notice("Mission schedule applied.")
             DASHBOARD_STATE.update_schedule(
                 edited_events_df,
                 rerun=True,
@@ -190,6 +291,8 @@ def render_schedule_section(active_activities: dict[str, ActivityTemplate]) -> N
                 title="Schedule error",
                 icon=":material/error:",
             )
+
+        _render_color_palette_popover()
 
 
 def _render_compare_results() -> None:
@@ -235,7 +338,12 @@ def _render_compare_results() -> None:
         with st.container(border=True):
             st.markdown("**Overlaid battery & solar comparison**")
             st.plotly_chart(
-                cached_comparison_figure(filtered_runs, compare_key, "orbits"),
+                cached_comparison_figure(
+                    filtered_runs,
+                    compare_key,
+                    "orbits",
+                    theme=active_theme_type(),
+                ),
                 key=StateKeys.COMPARE_CHART,
                 alt=f"Overlaid battery SoC and solar generation comparison across {len(filtered_runs)} pinned runs",
             )

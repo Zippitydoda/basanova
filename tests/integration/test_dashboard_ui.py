@@ -31,7 +31,7 @@ from basanova.dashboard_helpers import (
     spacecraft_to_yaml,
 )
 from basanova.paths import default_spacecraft_path
-from basanova.telemetry_utils import AUTO_COLOR_LABEL
+from basanova.telemetry_utils import AUTO_COLOR_LABEL, EVENT_COLOR_PALETTE
 
 
 def _metric_value_by_label(at: AppTest, label: str) -> str:
@@ -757,11 +757,19 @@ def test_schedule_color_column_and_new_activity_auto_color(project_root: Path) -
     assert events_df.loc[0, "color"] == AUTO_COLOR_LABEL
 
     events_df.loc[0, "color"] = "Cyan"
+    chosen_act = str(events_df.loc[0, "activity"])
     at.session_state["events_df"] = events_df
     _click_button_by_label(at, "Apply schedule edits")
     assert not at.exception
     assert not at.error
     assert at.session_state["events_df"].loc[0, "color"] == "Cyan"
+
+    swatch_blocks = [
+        str(getattr(elem, "body", getattr(elem, "value", "")))
+        for elem in at.get("html")
+        if 'aria-label="Activity colors"' in str(getattr(elem, "body", getattr(elem, "value", "")))
+    ]
+    assert swatch_blocks and "#06b6d4" in swatch_blocks[0] and chosen_act in swatch_blocks[0]
 
     rebuilt = dataframe_to_events(
         at.session_state["events_df"],
@@ -881,3 +889,61 @@ def test_add_event_button_placement_pending_edits_and_dialog(project_root: Path)
     assert at.session_state["events_df"].iloc[-1]["color"] == "Cyan"
     assert at.session_state["events_df"].iloc[-1]["label"] == "Modal pass"
     assert _metric_value_by_label(at, "Mission verdict") in {"HEALTHY", "DEAD"}
+
+
+def test_semantic_visual_subheaders_and_color_swatches(project_root: Path) -> None:
+    """Verify semantic visual subheaders and Section 5 activity color swatches and palette popover."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=45)
+    at.run()
+    assert not at.exception
+
+    subheaders = [str(sh.value) for sh in at.subheader]
+    markdowns = [str(md.value) for md in at.markdown]
+    assert "3D orbit visualizer" in subheaders
+    assert not any("4. 3D orbit visualizer" in text for text in (*subheaders, *markdowns))
+
+    html_blocks = [str(getattr(elem, "body", getattr(elem, "value", ""))) for elem in at.get("html")]
+    assert any('aria-label="Activity colors"' in block and "imaging" in block for block in html_blocks)
+    palette_blocks = [block for block in html_blocks if 'aria-label="Schedule event color palette"' in block]
+    assert len(palette_blocks) == 1
+    for color_name in EVENT_COLOR_PALETTE:
+        assert color_name in palette_blocks[0]
+
+    at.session_state["active_visual_view"] = VISUAL_TELEMETRY
+    at.run()
+    assert not at.exception
+    telem_subheaders = [str(sh.value) for sh in at.subheader]
+    telem_markdowns = [str(md.value) for md in at.markdown]
+    assert "Telemetry & power" in telem_subheaders
+    assert not any("4. Telemetry & power" in text for text in (*telem_subheaders, *telem_markdowns))
+
+
+def test_empty_schedule_state_and_confirmation_toasts(project_root: Path) -> None:
+    """Verify empty schedule info banner and confirmation toasts across Sections 3, 4, and 5."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=45)
+    at.run()
+    assert not at.exception
+
+    at.button(key="quiet_orbit_btn").click().run()
+    assert not at.exception
+    assert at.session_state["events_df"].empty
+    assert any("No scheduled events" in info.value for info in at.info)
+
+    _click_button_by_label(at, "Apply schedule edits")
+    assert not at.exception
+    assert any("Mission schedule applied." in str(t.value) for t in at.toast)
+
+    _click_button_by_label(at, "Add event")
+    at.text_input(key="add_event_label").set_value("Toast pass")
+    at.button(key="add_event_submit_btn").click().run()
+    assert not at.exception
+    assert any("Added 'Toast pass' to mission schedule." in str(t.value) for t in at.toast)
+    assert not any("No scheduled events" in info.value for info in at.info)
+
+    _click_button_by_label(at, "Save activity")
+    assert not at.exception
+    assert any("Saved activity '" in str(t.value) for t in at.toast)
+
+    _click_button_by_label(at, "Apply component edits")
+    assert not at.exception
+    assert any("Component specification applied." in str(t.value) for t in at.toast)

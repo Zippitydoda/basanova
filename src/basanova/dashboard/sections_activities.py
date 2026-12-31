@@ -133,6 +133,7 @@ def _open_add_activity_dialog(
                 saved_name=template.name,
                 baseline_default_activity=DASHBOARD_STATE.base_scenario.default_activity,
             )
+            DASHBOARD_STATE.push_notice(f"Created activity '{template.name}'.")
             st.rerun()
 
 
@@ -158,6 +159,7 @@ def _commit_activity_save(
             saved_name=template.name,
             baseline_default_activity=DASHBOARD_STATE.base_scenario.default_activity,
         )
+        DASHBOARD_STATE.push_notice(f"Saved activity '{template.name}'.")
         st.rerun()
 
 
@@ -269,6 +271,7 @@ def _render_activity_actions(
                     updated_activities,
                     deleted_name=selected,
                 )
+                DASHBOARD_STATE.push_notice(f"Deleted activity '{selected}'.")
                 st.rerun()
 
         st.button(
@@ -284,6 +287,8 @@ def render_activity_definitions_section(base_spacecraft: SpacecraftConfig) -> No
     """Render Section 4 (Activity definitions) with summary table, editor form, and reset controls."""
     for warning_msg in ACTIVITY_STATE.pop_warnings():
         st.toast(warning_msg, icon=":material/warning:")
+    for notice_msg in DASHBOARD_STATE.pop_notices():
+        st.toast(notice_msg, icon=":material/check_circle:")
 
     active_activities = ACTIVITY_STATE.active_activities(base_spacecraft)
     active_components = COMPONENT_STATE.active_components(base_spacecraft)

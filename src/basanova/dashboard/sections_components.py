@@ -167,6 +167,13 @@ def _open_add_component_dialog(base_spacecraft: SpacecraftConfig) -> None:
         else:
             COMPONENT_STATE.record_update(resolution=resolution)
             ACTIVITY_STATE.sync_after_component_edit(resolution.activities)
+            if new_fields is not None:
+                DASHBOARD_STATE.push_notice(f"Added component '{new_fields[0].strip()}'.")
+            else:
+                assert mode_fields is not None
+                DASHBOARD_STATE.push_notice(
+                    f"Added mode '{mode_fields[1].strip()}' to '{mode_fields[0].strip()}'."
+                )
             st.rerun()
 
 
@@ -174,6 +181,8 @@ def render_component_spec_section(base_spacecraft: SpacecraftConfig) -> Any:
     """Render Section 3 (Spacecraft component spec) and return a slot for the YAML download button."""
     for warning_msg in COMPONENT_STATE.prepare_editor():
         st.toast(warning_msg, icon=":material/warning:")
+    for notice_msg in DASHBOARD_STATE.pop_notices():
+        st.toast(notice_msg, icon=":material/check_circle:")
 
     with st.container(border=True):
         st.subheader(
@@ -223,6 +232,7 @@ def render_component_spec_section(base_spacecraft: SpacecraftConfig) -> Any:
                 COMPONENT_STATE.record_update(resolution=resolution)
                 ACTIVITY_STATE.sync_after_component_edit(resolution.activities)
                 if apply_clicked:
+                    DASHBOARD_STATE.push_notice("Component specification applied.")
                     st.rerun()
                 else:
                     _open_add_component_dialog(base_spacecraft)
