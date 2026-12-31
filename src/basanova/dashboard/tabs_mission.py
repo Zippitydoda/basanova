@@ -13,6 +13,7 @@ from ..dashboard_helpers import (
     comparison_summary_df,
     config_cache_key,
     dataframe_to_events,
+    delete_events_from_dataframe,
 )
 from ..models import ActivityTemplate
 from ..telemetry_utils import (
@@ -145,6 +146,49 @@ def _open_add_event_dialog(active_activities: dict[str, ActivityTemplate]) -> No
             DASHBOARD_STATE.update_schedule(updated_df, rerun=True)
 
 
+def _format_event_option(idx: int, *, events_df: pd.DataFrame) -> str:
+    row = events_df.iloc[idx]
+    act = str(row.get("activity", "")).strip()
+    orb = str(row.get("orbit", "all")).strip()
+    start = float(row.get("start_min", 0.0))
+    dur = float(row.get("duration_min", 0.0))
+    label = str(row.get("label", "")).strip()
+    suffix = f" · {label}" if label and label != act else ""
+    return f"#{idx + 1} · {act} · orbit {orb} · {start:g}–{start + dur:g} min{suffix}"
+
+
+@st.dialog("Delete mission events")
+def _open_delete_event_dialog() -> None:
+    events_df = DASHBOARD_STATE.events_df
+    selected_indices = st.multiselect(
+        "Events to delete",
+        options=list(range(len(events_df))),
+        format_func=lambda idx: _format_event_option(idx, events_df=events_df),
+        filter_mode=None,
+        key=StateKeys.DEL_EVENT_INDICES,
+    )
+
+    if st.button(
+        "Delete selected",
+        type="primary",
+        icon=":material/delete:",
+        key=StateKeys.DEL_EVENT_SUBMIT_BTN,
+    ):
+        try:
+            updated_df = delete_events_from_dataframe(events_df, selected_indices)
+        except ValueError as exc:
+            st.error(
+                str(exc),
+                title="Cannot delete event",
+                icon=":material/error:",
+            )
+        else:
+            count = len(selected_indices)
+            noun = "event" if count == 1 else "events"
+            DASHBOARD_STATE.push_notice(f"Deleted {count} {noun} from mission schedule.")
+            DASHBOARD_STATE.update_schedule(updated_df, rerun=True)
+
+
 def _schedule_color_overrides(events_df: pd.DataFrame) -> dict[str, str]:
     """Return the first explicit (non-Auto) hex color chosen per activity in the schedule table."""
     overrides: dict[str, str] = {}
@@ -247,7 +291,7 @@ def render_schedule_section(active_activities: dict[str, ActivityTemplate]) -> N
         with st.form(StateKeys.SCHEDULE_FORM, border=False):
             edited_events_df = st.data_editor(
                 DASHBOARD_STATE.events_df,
-                num_rows="delete",
+                num_rows="fixed",
                 hide_index=True,
                 key=DASHBOARD_STATE.schedule_editor_key,
                 column_order=("activity", "orbit", "start_min", "duration_min", "color", "label"),
@@ -292,7 +336,21 @@ def render_schedule_section(active_activities: dict[str, ActivityTemplate]) -> N
                 icon=":material/error:",
             )
 
-        _render_color_palette_popover()
+        delete_disabled = DASHBOARD_STATE.events_df.empty
+        with st.container(horizontal=True, vertical_alignment="center"):
+            if st.button(
+                "Delete event",
+                icon=":material/delete:",
+                disabled=delete_disabled,
+                help=(
+                    "No scheduled events to delete."
+                    if delete_disabled
+                    else "Delete one or more scheduled mission events."
+                ),
+                key=StateKeys.DELETE_EVENT_BTN,
+            ):
+                _open_delete_event_dialog()
+            _render_color_palette_popover()
 
 
 def _render_compare_results() -> None:

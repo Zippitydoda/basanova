@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -979,6 +980,67 @@ def spacecraft_to_yaml(spacecraft_cfg: SpacecraftConfig) -> str:
         "activities": activities_payload,
     }
     return yaml.safe_dump(payload, sort_keys=False)
+
+
+def delete_component_from_dataframe(comp_df: pd.DataFrame, *, component_name: str) -> pd.DataFrame:
+    """Remove all rows for ``component_name`` from ``comp_df``, preserving at least one component."""
+    target = str(component_name).strip()
+    if not target:
+        raise ValueError("Select a component to delete.")
+    if comp_df is None or comp_df.empty:
+        raise ValueError("Component table is already empty.")
+    comp_series = comp_df["component"].astype(str).str.strip()
+    if not (comp_series == target).any():
+        raise ValueError(f"Component '{target}' was not found.")
+    remaining = comp_df.loc[comp_series != target].reset_index(drop=True)
+    if remaining.empty:
+        raise ValueError("Cannot delete the last remaining spacecraft component.")
+    return remaining
+
+
+def delete_mode_from_dataframe(
+    comp_df: pd.DataFrame,
+    *,
+    component_name: str,
+    mode_name: str,
+) -> pd.DataFrame:
+    """Remove one ``(component_name, mode_name)`` row, requiring the component to keep >= 1 mode."""
+    target_comp = str(component_name).strip()
+    target_mode = str(mode_name).strip()
+    if not target_comp or not target_mode:
+        raise ValueError("Select both a component and a mode to delete.")
+    if comp_df is None or comp_df.empty:
+        raise ValueError("Component table is already empty.")
+    comp_series = comp_df["component"].astype(str).str.strip()
+    mode_series = comp_df["mode"].astype(str).str.strip()
+    comp_mask = comp_series == target_comp
+    row_mask = comp_mask & (mode_series == target_mode)
+    if not row_mask.any():
+        raise ValueError(f"Mode '{target_mode}' was not found on component '{target_comp}'.")
+    if int(comp_mask.sum()) <= 1:
+        raise ValueError(
+            f"Component '{target_comp}' only has one mode; delete the component instead."
+        )
+    return comp_df.loc[~row_mask].reset_index(drop=True)
+
+
+def delete_events_from_dataframe(
+    events_df: pd.DataFrame,
+    indices: Sequence[int],
+) -> pd.DataFrame:
+    """Remove the selected positional row ``indices`` from the mission schedule DataFrame."""
+    if not indices:
+        raise ValueError("Select at least one scheduled event to delete.")
+    if events_df is None or events_df.empty:
+        raise ValueError("Mission schedule has no events to delete.")
+    unique_indices = sorted({int(idx) for idx in indices})
+    if any(idx < 0 or idx >= len(events_df) for idx in unique_indices):
+        raise ValueError("Selected event index is out of range.")
+    keep_mask = [pos not in unique_indices for pos in range(len(events_df))]
+    remaining = events_df.iloc[keep_mask].reset_index(drop=True)
+    if remaining.empty:
+        return pd.DataFrame(columns=list(events_df.columns))
+    return remaining
 
 
 def dataframe_to_component_overrides(df: pd.DataFrame) -> dict[tuple[str, str], float]:

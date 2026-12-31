@@ -32,6 +32,9 @@ from basanova.dashboard_helpers import (
     dataframe_to_events,
     default_new_component_modes_df,
     delete_activity_template,
+    delete_component_from_dataframe,
+    delete_events_from_dataframe,
+    delete_mode_from_dataframe,
     events_to_dataframe,
     reconcile_activities_against_components,
     reconcile_scenario_component_refs,
@@ -1404,3 +1407,42 @@ def test_append_event_to_dataframe_validation_errors() -> None:
         append_event_to_dataframe(
             full_df, orbit="all", start_min=1.0, duration_min=5.0, activity="imaging"
         )
+
+
+def test_delete_component_and_mode_from_dataframe(spacecraft_cfg: SpacecraftConfig) -> None:
+    """Verify deleting a component or mode updates the table and guards against last-remaining deletes."""
+    base_df = components_to_dataframe(spacecraft_cfg)
+
+    without_gps = delete_component_from_dataframe(base_df, component_name="gps_receiver")
+    assert "gps_receiver" not in set(without_gps["component"])
+    assert "radio" in set(without_gps["component"])
+
+    single_comp_df = base_df[base_df["component"] == "heaters"].reset_index(drop=True)
+    with pytest.raises(ValueError, match="last remaining"):
+        delete_component_from_dataframe(single_comp_df, component_name="heaters")
+
+    without_radio_high = delete_mode_from_dataframe(base_df, component_name="radio", mode_name="high")
+    radio_modes = set(without_radio_high.loc[without_radio_high["component"] == "radio", "mode"])
+    assert "high" not in radio_modes and "low" in radio_modes
+
+    single_mode_df = single_comp_df.iloc[[0]].copy()
+    with pytest.raises(ValueError, match="only has one mode"):
+        delete_mode_from_dataframe(single_mode_df, component_name="heaters", mode_name="off")
+
+
+def test_delete_events_from_dataframe(load_preset: Callable[[str], ScenarioConfig]) -> None:
+    """Verify deleting single, multiple, or all events preserves columns and rejects bad indices."""
+    df = events_to_dataframe(load_preset("easy").events)
+    assert len(df) >= 2
+
+    dropped_one = delete_events_from_dataframe(df, [0])
+    assert len(dropped_one) == len(df) - 1
+
+    dropped_all = delete_events_from_dataframe(df, list(range(len(df))))
+    assert dropped_all.empty
+    assert list(dropped_all.columns) == list(df.columns)
+
+    with pytest.raises(ValueError, match="at least one"):
+        delete_events_from_dataframe(df, [])
+    with pytest.raises(ValueError, match="out of range"):
+        delete_events_from_dataframe(df, [len(df) + 5])

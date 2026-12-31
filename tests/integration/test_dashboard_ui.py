@@ -1,4 +1,5 @@
 """End-to-end Streamlit UI, interactive workflow, and AST architecture/accessibility guard tests."""
+# pylint: disable=too-many-lines
 
 from __future__ import annotations
 
@@ -974,3 +975,65 @@ def test_reset_components_remounts_editor_after_deleting_all_rows(project_root: 
     assert len(at.session_state["comp_df"]) == baseline_count
     assert int(at.session_state["component_editor_version"]) > initial_version
     assert any("Components reset to YAML defaults." in str(t.value) for t in at.toast)
+
+
+def test_delete_component_modal_deletes_mode_and_component(project_root: Path) -> None:
+    """Verify Section 3 Delete component modal removes a mode and a whole component with toasts."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=45)
+    at.run()
+    assert not at.exception
+
+    assert at.button(key="delete_component_btn").disabled is False
+    at.button(key="delete_component_btn").click().run()
+    assert any(btn.key == "del_comp_submit_btn" for btn in at.button)
+
+    # Delete a mode from radio ('high' is referenced by downlinking -> emits warning + confirmation toasts)
+    at.segmented_control(key="del_comp_action").select("Delete mode").run()
+    at.selectbox(key="del_mode_component").select("radio").run()
+    at.selectbox(key="del_mode_name").select("high")
+    at.button(key="del_comp_submit_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert "high" not in at.session_state["component_resolution"].components["radio"].modes
+    assert any("Deleted mode 'high' from 'radio'." in str(t.value) for t in at.toast)
+
+    # Delete an entire component ('gps_receiver')
+    at.button(key="delete_component_btn").click().run()
+    at.segmented_control(key="del_comp_action").select("Delete component").run()
+    at.selectbox(key="del_comp_name").select("gps_receiver")
+    at.button(key="del_comp_submit_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert "gps_receiver" not in at.session_state["component_resolution"].components
+    assert any("Deleted component 'gps_receiver'." in str(t.value) for t in at.toast)
+
+
+def test_delete_event_modal_deletes_selected_events_and_disables_when_empty(project_root: Path) -> None:
+    """Verify Section 5 Delete event modal validates empty selection, deletes chosen events, and disables on empty."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=45)
+    at.run()
+    assert not at.exception
+
+    initial_count = len(at.session_state["events_df"])
+    assert initial_count >= 2
+    assert at.button(key="delete_event_btn").disabled is False
+
+    at.button(key="delete_event_btn").click().run()
+    assert any(btn.key == "del_event_submit_btn" for btn in at.button)
+
+    # Empty selection shows inline error inside dialog
+    at.button(key="del_event_submit_btn").click().run()
+    assert any("Cannot delete event" in (getattr(e.proto, "title", "") or e.value) for e in at.error)
+
+    # Select first event and delete it
+    at.multiselect(key="del_event_indices").select(0)
+    at.button(key="del_event_submit_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert len(at.session_state["events_df"]) == initial_count - 1
+    assert any("Deleted 1 event from mission schedule." in str(t.value) for t in at.toast)
+
+    # Clicking Quiet orbit empties schedule and disables Delete event button
+    at.button(key="quiet_orbit_btn").click().run()
+    assert not at.exception
+    assert at.button(key="delete_event_btn").disabled is True
