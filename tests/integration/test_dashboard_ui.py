@@ -32,7 +32,7 @@ from basanova.dashboard_helpers import (
     spacecraft_to_yaml,
 )
 from basanova.paths import default_spacecraft_path
-from basanova.telemetry_utils import AUTO_COLOR_LABEL, EVENT_COLOR_PALETTE
+from basanova.telemetry_utils import AUTO_COLOR_LABEL
 
 
 def _metric_value_by_label(at: AppTest, label: str) -> str:
@@ -758,19 +758,12 @@ def test_schedule_color_column_and_new_activity_auto_color(project_root: Path) -
     assert events_df.loc[0, "color"] == AUTO_COLOR_LABEL
 
     events_df.loc[0, "color"] = "Cyan"
-    chosen_act = str(events_df.loc[0, "activity"])
     at.session_state["events_df"] = events_df
     _click_button_by_label(at, "Apply schedule edits")
     assert not at.exception
     assert not at.error
     assert at.session_state["events_df"].loc[0, "color"] == "Cyan"
-
-    swatch_blocks = [
-        str(getattr(elem, "body", getattr(elem, "value", "")))
-        for elem in at.get("html")
-        if 'aria-label="Activity colors"' in str(getattr(elem, "body", getattr(elem, "value", "")))
-    ]
-    assert swatch_blocks and "#06b6d4" in swatch_blocks[0] and chosen_act in swatch_blocks[0]
+    assert "color_swatch" not in at.session_state["events_df"].columns
 
     rebuilt = dataframe_to_events(
         at.session_state["events_df"],
@@ -892,8 +885,8 @@ def test_add_event_button_placement_pending_edits_and_dialog(project_root: Path)
     assert _metric_value_by_label(at, "Mission verdict") in {"HEALTHY", "DEAD"}
 
 
-def test_semantic_visual_subheaders_and_color_swatches(project_root: Path) -> None:
-    """Verify semantic visual subheaders and Section 5 activity color swatches and palette popover."""
+def test_semantic_visual_subheaders_and_inline_color_swatch(project_root: Path) -> None:
+    """Verify semantic visual subheaders and unified Color column without top/bottom color clutter."""
     at = AppTest.from_file(str(project_root / "app.py"), default_timeout=45)
     at.run()
     assert not at.exception
@@ -903,12 +896,18 @@ def test_semantic_visual_subheaders_and_color_swatches(project_root: Path) -> No
     assert "3D orbit visualizer" in subheaders
     assert not any("4. 3D orbit visualizer" in text for text in (*subheaders, *markdowns))
 
+    # Top Activity colors strip and bottom Color palette popover are removed
     html_blocks = [str(getattr(elem, "body", getattr(elem, "value", ""))) for elem in at.get("html")]
-    assert any('aria-label="Activity colors"' in block and "imaging" in block for block in html_blocks)
-    palette_blocks = [block for block in html_blocks if 'aria-label="Schedule event color palette"' in block]
-    assert len(palette_blocks) == 1
-    for color_name in EVENT_COLOR_PALETTE:
-        assert color_name in palette_blocks[0]
+    assert not any('aria-label="Activity colors"' in block for block in html_blocks)
+    assert not any('aria-label="Schedule event color palette"' in block for block in html_blocks)
+
+    # Smart-follow: changing a row's activity keeps Auto when no explicit color override was set
+    events_df = at.session_state["events_df"].copy()
+    events_df.loc[0, "activity"] = "downlinking"
+    at.session_state["events_df"] = events_df
+    _click_button_by_label(at, "Apply schedule edits")
+    assert not at.exception
+    assert at.session_state["events_df"].loc[0, "color"] == AUTO_COLOR_LABEL
 
     at.session_state["active_visual_view"] = VISUAL_TELEMETRY
     at.run()

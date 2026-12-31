@@ -41,6 +41,11 @@ EVENT_COLOR_PALETTE: dict[str, str] = {
     "Coral": "#fb7185",
     "Violet": "#8b5cf6",
     "Emerald": "#10b981",
+    "Green": "#22c55e",
+    "Mint": "#86efac",
+    "Peach": "#fdba74",
+    "Orange": "#fb923c",
+    "Purple": "#9333ea",
     "Blue": "#2563eb",
     "Red": "#dc2626",
 }
