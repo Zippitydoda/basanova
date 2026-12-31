@@ -28,9 +28,11 @@ from basanova.dashboard.state import (
 from basanova.dashboard_helpers import (
     apply_bus_overrides,
     config_cache_key,
+    dataframe_to_events,
     spacecraft_to_yaml,
 )
 from basanova.paths import default_spacecraft_path
+from basanova.telemetry_utils import AUTO_COLOR_LABEL
 
 
 def _metric_value_by_label(at: AppTest, label: str) -> str:
@@ -744,3 +746,41 @@ def test_add_component_dialog_add_mode_to_existing(project_root: Path) -> None:
     assert updated_cam.default_mode == "boost"
     assert updated_cam.eclipse_mode == "boost"
     assert _metric_value_by_label(at, "Mission verdict") in {"HEALTHY", "DEAD"}
+
+
+def test_schedule_color_column_and_new_activity_auto_color(project_root: Path) -> None:
+    """Verify Section 5 Color column applies to events and Section 4 auto-assigns/preserves activity color."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=45)
+    at.run()
+    assert not at.exception
+
+    events_df = at.session_state["events_df"].copy()
+    assert "color" in events_df.columns
+    assert events_df.loc[0, "color"] == AUTO_COLOR_LABEL
+
+    events_df.loc[0, "color"] = "Cyan"
+    at.session_state["events_df"] = events_df
+    _click_button_by_label(at, "Apply schedule edits")
+    assert not at.exception
+    assert not at.error
+    assert at.session_state["events_df"].loc[0, "color"] == "Cyan"
+
+    rebuilt = dataframe_to_events(
+        at.session_state["events_df"],
+        base_events=at.session_state["base_scenario"].events,
+    )
+    assert rebuilt[0].color == "#06b6d4"
+
+    # Creating a new activity auto-assigns a contrasting hex color; editing preserves it
+    at.selectbox(key="activity_selector").select(CREATE_NEW_ACTIVITY_OPTION).run()
+    at.text_input(key="activity_name").set_value("custom_color_act")
+    _click_button_by_label(at, "Save activity")
+    assert not at.exception
+    assert not at.error
+    assigned_color = at.session_state["active_activities"]["custom_color_act"].color
+    assert isinstance(assigned_color, str) and assigned_color.startswith("#")
+
+    at.text_input(key="activity_description").set_value("Edited description")
+    _click_button_by_label(at, "Save activity")
+    assert not at.exception
+    assert at.session_state["active_activities"]["custom_color_act"].color == assigned_color

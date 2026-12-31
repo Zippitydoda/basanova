@@ -112,6 +112,7 @@ def _expand_single_event(
     component_modes = {**defaults[0], **template.component_modes, **event.component_modes}
     explicit_components = defaults[1] | set(template.component_modes) | set(event.component_modes)
     pointing = event.pointing if event.pointing is not None else template.pointing
+    resolved_color = event.color if event.color is not None else template.color
     mean_motion = 2.0 * math.pi / params.period_sec
 
     expanded_events: list[ResolvedEvent] = []
@@ -128,6 +129,7 @@ def _expand_single_event(
                 component_modes=component_modes,
                 explicit_components=explicit_components,
                 target_pos_N=_resolve_target_pos(event, pointing, (t_start, t_end), params, mean_motion),
+                color=resolved_color,
             )
         )
     return expanded_events

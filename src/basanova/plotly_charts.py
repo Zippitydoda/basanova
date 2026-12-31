@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import html
 from typing import TYPE_CHECKING
 
@@ -11,11 +12,10 @@ from plotly.subplots import make_subplots
 
 from .results import SimulationResult
 from .telemetry_utils import (
-    ACTIVITY_COLORS,
     COMPARISON_PALETTE,
     display_activity_series,
+    display_color_series,
     find_true_spans,
-    iter_activity_segments,
 )
 
 if TYPE_CHECKING:
@@ -169,11 +169,37 @@ def _add_soc_and_power_traces(
     )
 
 
+def _iter_activity_color_segments(
+    activities: Sequence[str],
+    colors: Sequence[str],
+) -> list[tuple[int, int, str, str]]:
+    """Return contiguous (start_idx, end_idx_exclusive, activity, color) segments."""
+    n = min(len(activities), len(colors))
+    if n == 0:
+        return []
+
+    segments: list[tuple[int, int, str, str]] = []
+    seg_start = 0
+    for idx in range(1, n + 1):
+        if (
+            idx == n
+            or activities[idx] != activities[seg_start]
+            or colors[idx] != colors[seg_start]
+        ):
+            segments.append((seg_start, idx, activities[seg_start], colors[seg_start]))
+            seg_start = idx
+    return segments
+
+
 def _add_activity_ribbon_traces(fig: go.Figure, result: SimulationResult, x: np.ndarray) -> None:
     if len(x) <= 1:
         return
     seen_activities: set[str] = set()
-    for seg_start, seg_end, activity in iter_activity_segments(display_activity_series(result)):
+    segments = _iter_activity_color_segments(
+        display_activity_series(result),
+        display_color_series(result),
+    )
+    for seg_start, seg_end, activity, color in segments:
         x0 = float(x[seg_start])
         x1 = float(x[min(seg_end, len(x) - 1)])
         show_legend = activity not in seen_activities
@@ -184,7 +210,7 @@ def _add_activity_ribbon_traces(fig: go.Figure, result: SimulationResult, x: np.
                 x=[x0, x1, x1, x0],
                 y=[100.0, 100.0, 118.0, 118.0],
                 fill="toself",
-                fillcolor=ACTIVITY_COLORS.get(activity, "#64748b"),
+                fillcolor=color,
                 line={"width": 0},
                 mode="lines",
                 name=f"Act: {safe_activity}",

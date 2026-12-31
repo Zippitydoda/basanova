@@ -426,3 +426,89 @@ def test_comparison_hovertemplate_escapes_labels_and_visualizer_enforces_csp(
 
     with pytest.raises(ValueError):
         _safe_json_for_script({"bad": float("nan")})
+
+
+def test_custom_event_colors_in_visualizer_and_plotly_bands(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+) -> None:
+    """Verify per-event custom colors appear in 3D segments, 2D track, frames, and Plotly bands."""
+    base = load_preset("basic")
+    scen = dataclasses.replace(
+        base,
+        orbit=dataclasses.replace(base.orbit, num_orbits=1.0),
+        events=[
+            ScheduledEvent(activity="imaging", start_sec=600.0, duration_sec=360.0, orbit=1, color="#06b6d4"),
+            ScheduledEvent(activity="downlinking", start_sec=1200.0, duration_sec=360.0, orbit=1, color="#ec4899"),
+        ],
+    )
+    res = run_simulation(spacecraft_cfg, scen)
+    html_doc = build_realtime_visualizer_html(res)
+    scene_obj = _extract_embedded_json(html_doc, "SCENE")
+    frames = _extract_embedded_json(html_doc, "FRAMES")
+
+    assert any(seg["act"] == "imaging" and seg["col"] == "#06b6d4" for seg in scene_obj["orbitSegments"])
+    assert any(seg["act"] == "downlinking" and seg["col"] == "#ec4899" for seg in scene_obj["orbitSegments"])
+    track_cols = {pt["col"] for pt in scene_obj["track2d"]}
+    assert {"#06b6d4", "#ec4899"}.issubset(track_cols)
+    assert any(frame["act"] == "imaging" and frame["col"] == "#06b6d4" for frame in frames)
+    assert any(frame["act"] == "downlinking" and frame["col"] == "#ec4899" for frame in frames)
+
+    fig = build_telemetry_figure(res)
+    assert any(tr.name == "Act: imaging" and tr.fillcolor == "#06b6d4" for tr in fig.data)
+    assert any(tr.name == "Act: downlinking" and tr.fillcolor == "#ec4899" for tr in fig.data)
+
+
+def test_same_activity_two_colors_renders_both_with_single_legend_entry(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+) -> None:
+    """Verify two passes of the same activity with distinct colors split segments but keep one legend entry."""
+    base = load_preset("basic")
+    scen = dataclasses.replace(
+        base,
+        orbit=dataclasses.replace(base.orbit, num_orbits=1.0),
+        events=[
+            ScheduledEvent(activity="imaging", start_sec=600.0, duration_sec=300.0, orbit=1, color="#06b6d4"),
+            ScheduledEvent(activity="imaging", start_sec=900.0, duration_sec=300.0, orbit=1, color="#ec4899"),
+        ],
+    )
+    res = run_simulation(spacecraft_cfg, scen)
+    scene_obj = _extract_embedded_json(build_realtime_visualizer_html(res), "SCENE")
+
+    imaging_segs = [seg for seg in scene_obj["orbitSegments"] if seg["act"] == "imaging"]
+    assert {seg["col"] for seg in imaging_segs} == {"#06b6d4", "#ec4899"}
+    imaging_legend = [entry for entry in scene_obj["legend"] if entry[0] == "imaging"]
+    assert imaging_legend == [["imaging", "#06b6d4"]]
+
+    fig = build_telemetry_figure(res)
+    imaging_traces = [tr for tr in fig.data if tr.name == "Act: imaging"]
+    assert {tr.fillcolor for tr in imaging_traces} == {"#06b6d4", "#ec4899"}
+    assert sum(1 for tr in imaging_traces if tr.showlegend) == 1
+
+
+def test_dead_low_battery_overrides_custom_event_color(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+) -> None:
+    """Verify dark red dead (low battery) color overrides custom event colors after a battery breach."""
+    too_much = load_preset("too_much")
+    scen = dataclasses.replace(
+        too_much,
+        events=[dataclasses.replace(ev, color="#06b6d4") for ev in too_much.events],
+    )
+    res = run_simulation(spacecraft_cfg, scen)
+    assert res.summary.first_breach_time_min is not None
+
+    html_doc = build_realtime_visualizer_html(res)
+    scene_obj = _extract_embedded_json(html_doc, "SCENE")
+    frames = _extract_embedded_json(html_doc, "FRAMES")
+
+    dead_frames = [frame for frame in frames if frame["dead"] == 1]
+    assert dead_frames and all(frame["col"] == "#991b1b" for frame in dead_frames)
+    dead_segs = [seg for seg in scene_obj["orbitSegments"] if seg["act"] == "dead (low battery)"]
+    assert dead_segs and all(seg["col"] == "#991b1b" for seg in dead_segs)
+
+    fig = build_telemetry_figure(res)
+    dead_traces = [tr for tr in fig.data if tr.name == "Act: dead (low battery)"]
+    assert dead_traces and all(tr.fillcolor == "#991b1b" for tr in dead_traces)

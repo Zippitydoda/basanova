@@ -32,6 +32,7 @@ class ResolvedEvent:  # pylint: disable=too-many-instance-attributes
     target_pos_N: np.ndarray | None = None
     slew_dcm_from: np.ndarray | None = None
     slew_dcm_to: np.ndarray | None = None
+    color: str | None = None
 
 
 @dataclass(frozen=True)

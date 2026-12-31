@@ -49,6 +49,7 @@ from basanova.models import (
     load_spacecraft,
 )
 from basanova.simulation import SimulationResult
+from basanova.telemetry_utils import ACTIVITY_COLORS, AUTO_COLOR_LABEL
 # pylint: enable=wrong-import-position
 
 
@@ -217,7 +218,15 @@ def test_dataframe_to_events_fallback_matching_list_orbits_and_skipped_rows() ->
     ]
     # Test empty events_to_dataframe schema and dataframe_to_events on empty table
     empty_df = events_to_dataframe([])
-    assert list(empty_df.columns) == ["orbit", "start_min", "duration_min", "activity", "label", "_base_idx"]
+    assert list(empty_df.columns) == [
+        "orbit",
+        "start_min",
+        "duration_min",
+        "activity",
+        "color",
+        "label",
+        "_base_idx",
+    ]
     assert not dataframe_to_events(empty_df)
 
     # Drop _base_idx to exercise the fallback (orbit, activity, label) matcher plus valid orbit selectors
@@ -1192,3 +1201,70 @@ def test_append_mode_to_component_dataframe_validation_errors(
                 mode_name="beacon",
                 watts=bad_watts,
             )
+
+
+def test_schedule_dataframe_color_roundtrip() -> None:
+    """Verify schedule DataFrame color column round-trips Auto/named colors and preserves missing column."""
+    base_events = [
+        ScheduledEvent(activity="imaging", start_sec=60.0, duration_sec=120.0, label="Default Pass"),
+        ScheduledEvent(
+            activity="imaging",
+            start_sec=300.0,
+            duration_sec=120.0,
+            label="Cyan Pass",
+            color="#06b6d4",
+        ),
+    ]
+    df = events_to_dataframe(base_events)
+    assert list(df["color"]) == [AUTO_COLOR_LABEL, "Cyan"]
+
+    rebuilt = dataframe_to_events(df, base_events=base_events)
+    assert [ev.color for ev in rebuilt] == [None, "#06b6d4"]
+
+    df.loc[0, "color"] = "Cyan"
+    df.loc[1, "color"] = AUTO_COLOR_LABEL
+    swapped = dataframe_to_events(df, base_events=base_events)
+    assert [ev.color for ev in swapped] == ["#06b6d4", None]
+
+    df_no_color = df.drop(columns=["color"])
+    preserved = dataframe_to_events(df_no_color, base_events=base_events)
+    assert [ev.color for ev in preserved] == [None, "#06b6d4"]
+
+
+def test_upsert_activity_auto_color_preservation_and_yaml_roundtrip(
+    spacecraft_cfg: SpacecraftConfig,
+    tmp_path: Path,
+) -> None:
+    """New activities auto-assign high-contrast colors, edits preserve them, and YAML round-trips."""
+    created = upsert_activity_template(
+        dict(spacecraft_cfg.activities),
+        spacecraft_cfg.components,
+        original_name=None,
+        template=ActivityTemplate(name="custom_scan", pointing="nadir", boresight="camera"),
+    )
+    color1 = created["custom_scan"].color
+    assert isinstance(color1, str) and color1.startswith("#") and len(color1) == 7
+    forbidden = {c.lower() for c in ACTIVITY_COLORS.values()} | {"#eab308", "#facc15", "#94a3b8", "#64748b"}
+    assert color1.lower() not in forbidden
+
+    created2 = upsert_activity_template(
+        created,
+        spacecraft_cfg.components,
+        original_name=None,
+        template=ActivityTemplate(name="custom_relay", pointing="nadir", boresight="antenna"),
+    )
+    assert created2["custom_relay"].color != color1
+
+    renamed = upsert_activity_template(
+        created2,
+        spacecraft_cfg.components,
+        original_name="custom_scan",
+        template=ActivityTemplate(name="custom_scan_v2", pointing="sun", boresight="panel"),
+    )
+    assert renamed["custom_scan_v2"].color == color1
+
+    updated_sc = apply_bus_overrides(spacecraft_cfg, activities_override=renamed)
+    out_file = tmp_path / "spacecraft_color.yaml"
+    out_file.write_text(spacecraft_to_yaml(updated_sc), encoding="utf-8")
+    reloaded = load_spacecraft(out_file)
+    assert reloaded.activities["custom_scan_v2"].color == color1

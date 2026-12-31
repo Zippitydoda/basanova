@@ -12,7 +12,7 @@ from Basilisk.architecture import astroConstants
 
 from basanova.constants import AU_M, MU_EARTH_M3_S2, REQ_EARTH_KM, SOLAR_FLUX_EARTH_W_M2, iter_event_intervals
 from basanova.kinematics import circular_position_N, ground_point_N, normalize
-from basanova.models import ScenarioConfig, ScheduledEvent, SpacecraftConfig
+from basanova.models import ActivityTemplate, ScenarioConfig, ScheduledEvent, SpacecraftConfig
 from basanova.schedule import (
     OrbitFrameParams,
     PointingRequest,
@@ -181,3 +181,25 @@ def test_compute_pointing_dcm_and_explicit_ground_target(
     expanded = expand_events(spacecraft_cfg, scen, _sample_orbit_params())
     assert expanded[0].target_pos_N is not None
     assert np.allclose(expanded[0].target_pos_N, tgt_N, atol=1e-3)
+
+
+def test_expand_events_propagates_event_and_template_colors(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+) -> None:
+    """Verify ResolvedEvent.color prefers event.color, falls back to template.color, and stays None when unset."""
+    basic = load_preset("basic")
+    scen = dataclasses.replace(
+        basic,
+        activities={
+            **basic.activities,
+            "colored_act": ActivityTemplate(name="colored_act", pointing="nadir", color="#14b8a6"),
+        },
+        events=[
+            ScheduledEvent(activity="colored_act", start_sec=100.0, duration_sec=60.0, orbit=1, color="#ec4899"),
+            ScheduledEvent(activity="colored_act", start_sec=200.0, duration_sec=60.0, orbit=1),
+            ScheduledEvent(activity="imaging", start_sec=300.0, duration_sec=60.0, orbit=1),
+        ],
+    )
+    resolved = expand_events(spacecraft_cfg, scen, _sample_orbit_params())
+    assert [ev.color for ev in resolved] == ["#ec4899", "#14b8a6", None]

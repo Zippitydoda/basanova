@@ -14,6 +14,7 @@ import numpy as np
 import yaml
 
 from .constants import compute_orbit_parameters, iter_event_intervals
+from .telemetry_utils import normalize_color_value
 
 VALID_POINTING_MODES = {"sun", "nadir", "ground_target", "off_sun", "slew"}
 VALID_BORESIGHTS = {"panel", "camera", "antenna"}
@@ -195,6 +196,7 @@ class ActivityTemplate:
     component_modes: dict[str, str] = field(default_factory=dict)
     off_sun_deg: float = 0.0
     description: str = ""
+    color: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "component_modes", dict(self.component_modes))
@@ -271,6 +273,11 @@ class SpacecraftConfig:  # pylint: disable=too-many-instance-attributes
             )
         if not math.isfinite(act.off_sun_deg):
             raise ValueError(f"Activity '{act.name}' off_sun_deg must be finite, got {act.off_sun_deg}")
+        if act.color is not None:
+            try:
+                normalize_color_value(act.color)
+            except ValueError as exc:
+                raise ValueError(f"Activity '{act.name}' invalid color {act.color!r}: {exc}") from exc
         for comp_name, mode_name in act.component_modes.items():
             if comp_name not in self.components:
                 raise ValueError(
@@ -307,6 +314,7 @@ class ScheduledEvent:  # pylint: disable=too-many-instance-attributes
     target_lat_deg: float = 0.0
     component_modes: dict[str, str] = field(default_factory=dict)
     label: str = ""
+    color: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "component_modes", dict(self.component_modes))
@@ -427,6 +435,11 @@ class ScenarioConfig:  # pylint: disable=too-many-instance-attributes
             raise ValueError(
                 f"Event #{idx + 1} invalid boresight '{ev.boresight}'; must be one of {sorted(VALID_BORESIGHTS)}"
             )
+        if ev.color is not None:
+            try:
+                normalize_color_value(ev.color)
+            except ValueError as exc:
+                raise ValueError(f"Event #{idx + 1} invalid color {ev.color!r}: {exc}") from exc
         for comp_name, mode_name in ev.component_modes.items():
             if comp_name not in spacecraft.components:
                 raise ValueError(f"Event #{idx + 1} unknown component '{comp_name}'")
@@ -500,6 +513,7 @@ def _parse_activity(name: str, raw: Any) -> ActivityTemplate:
         component_modes={_mode_str(k): _mode_str(v) for k, v in comp_modes.items()},
         off_sun_deg=_finite_float(raw_map.get("off_sun_deg", 0.0), f"activities.{name}.off_sun_deg"),
         description=str(raw_map.get("description", "")),
+        color=normalize_color_value(raw_map.get("color")),
     )
 
 
@@ -652,6 +666,7 @@ def _parse_events(raw_events: list[Any]) -> list[ScheduledEvent]:
                 target_lat_deg=_finite_float(item.get("target_lat_deg", 0.0), f"events[{idx}].target_lat_deg"),
                 component_modes={_mode_str(k): _mode_str(v) for k, v in comp_modes.items()},
                 label=str(item.get("label", raw_act)),
+                color=normalize_color_value(item.get("color")),
             )
         )
     return events

@@ -8,6 +8,7 @@ import streamlit as st
 
 from ..dashboard_helpers import comparison_summary_df, config_cache_key
 from ..models import ActivityTemplate
+from ..telemetry_utils import AUTO_COLOR_LABEL, EVENT_COLOR_PALETTE
 from .cache import cached_comparison_figure
 from .state import DASHBOARD_STATE, StateKeys
 
@@ -47,6 +48,12 @@ def _schedule_column_config(active_activities: dict[str, ActivityTemplate]) -> d
             default=default_activity,
             required=True,
         ),
+        "color": st.column_config.SelectboxColumn(
+            "Color",
+            options=[AUTO_COLOR_LABEL, *EVENT_COLOR_PALETTE.keys()],
+            default=AUTO_COLOR_LABEL,
+            required=True,
+        ),
         "label": st.column_config.TextColumn("Label", default="Custom pass"),
     }
 
@@ -63,9 +70,9 @@ def render_schedule_section(active_activities: dict[str, ActivityTemplate]) -> N
                 num_rows="dynamic",
                 hide_index=True,
                 key=StateKeys.SCHEDULE_EDITOR,
-                column_order=("orbit", "start_min", "duration_min", "activity", "label"),
+                column_order=("orbit", "start_min", "duration_min", "activity", "color", "label"),
                 column_config=_schedule_column_config(active_activities),
-                alt="Editable mission activity schedule by orbit, start time, duration, and activity",
+                alt="Editable mission activity schedule by orbit, start time, duration, activity, and color",
             )
             if st.form_submit_button(
                 "Apply schedule edits",

@@ -123,6 +123,11 @@ def _render_activity_form(
             type="primary",
             icon=":material/check:",
         ):
+            existing_color = (
+                active_activities[selected].color
+                if selected != CREATE_NEW_ACTIVITY_OPTION and selected in active_activities
+                else None
+            )
             template = ActivityTemplate(
                 name=name_val.strip(),
                 pointing=str(pointing_val),
@@ -130,6 +135,7 @@ def _render_activity_form(
                 component_modes=selected_modes,
                 off_sun_deg=float(off_sun_val),
                 description=desc_val.strip(),
+                color=existing_color,
             )
             _commit_activity_save(selected, active_activities, active_components, template)
 

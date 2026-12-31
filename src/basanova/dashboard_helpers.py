@@ -25,6 +25,11 @@ from .models import (
     SpacecraftConfig,
 )
 from .results import SimulationResult
+from .telemetry_utils import (
+    color_hex_to_label,
+    normalize_color_value,
+    pick_contrasting_activity_color,
+)
 
 MAX_ORBIT_SELECTOR_ITEMS = 500
 COMPONENT_TABLE_COLUMNS = [
@@ -136,13 +141,14 @@ def events_to_dataframe(events: list[ScheduledEvent]) -> pd.DataFrame:
                 "start_min": round(event.start_sec / 60.0, 2),
                 "duration_min": round(event.duration_sec / 60.0, 2),
                 "activity": event.activity,
+                "color": color_hex_to_label(event.color),
                 "label": event.label or event.activity,
                 "_base_idx": idx,
             }
         )
     if not rows:
         return pd.DataFrame(
-            columns=["orbit", "start_min", "duration_min", "activity", "label", "_base_idx"]
+            columns=["orbit", "start_min", "duration_min", "activity", "color", "label", "_base_idx"]
         )
     return pd.DataFrame(rows)
 
@@ -279,6 +285,11 @@ def _row_to_scheduled_event(
         target_lat_deg=matched.target_lat_deg if matched else 0.0,
         component_modes=dict(matched.component_modes) if matched else {},
         label=label,
+        color=(
+            normalize_color_value(row.get("color"))
+            if "color" in row.index
+            else (matched.color if matched else None)
+        ),
     )
 
 
@@ -569,6 +580,7 @@ def _validate_activity_template(
         component_modes=clean_modes,
         off_sun_deg=float(template.off_sun_deg),
         description=template.description.strip(),
+        color=normalize_color_value(template.color),
     )
 
 
@@ -589,7 +601,19 @@ def upsert_activity_template(
         raise ValueError(f"Activity '{new_name}' already exists.")
 
     if original_name is None:
+        if clean_template.color is None:
+            used_colors = [a.color for a in activities.values() if a.color]
+            clean_template = dataclasses.replace(
+                clean_template,
+                color=pick_contrasting_activity_color(used_colors),
+            )
         return {**activities, new_name: clean_template}
+
+    if clean_template.color is None and activities[original_name].color is not None:
+        clean_template = dataclasses.replace(
+            clean_template,
+            color=activities[original_name].color,
+        )
 
     updated: dict[str, ActivityTemplate] = {}
     for existing_name, existing_act in activities.items():
@@ -855,6 +879,8 @@ def spacecraft_to_yaml(spacecraft_cfg: SpacecraftConfig) -> str:
         act_entry["boresight"] = act.boresight
         if act.off_sun_deg != 0.0:
             act_entry["off_sun_deg"] = float(act.off_sun_deg)
+        if act.color is not None:
+            act_entry["color"] = act.color
         act_entry["component_modes"] = {str(k): str(v) for k, v in act.component_modes.items()}
         activities_payload[str(act_name)] = act_entry
 

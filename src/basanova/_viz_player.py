@@ -14,12 +14,12 @@ from ._visualizer_template import RealtimeHtmlContext, render_realtime_html
 from .constants import REQ_EARTH_KM
 from .results import SimulationResult
 from .telemetry_utils import (
-    ACTIVITY_COLORS,
     collect_surface_target_points_km,
     dead_mask_for_result,
     decimate_segment_indices,
     display_activity_label,
     display_activity_series,
+    display_color_series,
 )
 
 
@@ -119,12 +119,13 @@ def _orbit_indices(result: SimulationResult) -> tuple[np.ndarray, int]:
 def _iter_orbit_activity_segments(
     orbit_indices: np.ndarray,
     activities: Sequence[str],
-) -> list[tuple[int, int, int, str]]:
-    n = min(len(orbit_indices), len(activities))
+    colors: Sequence[str],
+) -> list[tuple[int, int, int, str, str]]:
+    n = min(len(orbit_indices), len(activities), len(colors))
     if n == 0:
         return []
 
-    segments: list[tuple[int, int, int, str]] = []
+    segments: list[tuple[int, int, int, str, str]] = []
     seg_start = 0
     for idx in range(1, n + 1):
         at_end = idx == n
@@ -132,8 +133,11 @@ def _iter_orbit_activity_segments(
             at_end
             or int(orbit_indices[idx]) != int(orbit_indices[seg_start])
             or activities[idx] != activities[seg_start]
+            or colors[idx] != colors[seg_start]
         ):
-            segments.append((seg_start, idx, int(orbit_indices[seg_start]), activities[seg_start]))
+            segments.append(
+                (seg_start, idx, int(orbit_indices[seg_start]), activities[seg_start], colors[seg_start])
+            )
             seg_start = idx
     return segments
 
@@ -151,13 +155,12 @@ def _build_orbit_segments_payload(
     stride = max(1, (n_total // max(1, max_orbit)) // 180)
     segments: list[OrbitSegmentPayload] = []
     legend_seen: dict[str, str] = {}
-    for seg_start, seg_end, orb_num, act in _iter_orbit_activity_segments(
-        orb_indices, display_activity_series(result)
+    for seg_start, seg_end, orb_num, act, color in _iter_orbit_activity_segments(
+        orb_indices, display_activity_series(result), display_color_series(result)
     ):
         idx_arr = decimate_segment_indices(seg_start, min(seg_end + 1, n_total), stride)
         if len(idx_arr) < 2:
             continue
-        color = ACTIVITY_COLORS.get(act, "#94a3b8")
         legend_seen.setdefault(act, color)
         segments.append(
             {
@@ -184,14 +187,14 @@ def _build_track2d_payload(result: SimulationResult, orb_indices: np.ndarray) ->
     norms = np.maximum(1e-6, np.linalg.norm(pts, axis=1))
     lons = np.degrees(np.arctan2(pts[:, 1], pts[:, 0]))
     lats = np.degrees(np.arcsin(np.clip(pts[:, 2] / norms, -1.0, 1.0)))
-    activities = display_activity_series(result)
+    colors = display_color_series(result)
     return [
         {
             "x": round(float(pts[k, 0]), 1),
             "y": round(float(pts[k, 1]), 1),
             "lon": round(float(lons[k]), 1),
             "lat": round(float(lats[k]), 1),
-            "col": ACTIVITY_COLORS.get(activities[int(idx)], "#64748b"),
+            "col": colors[int(idx)],
             "orb": int(orb_indices[int(idx)]),
         }
         for k, idx in enumerate(idx_arr)
@@ -228,8 +231,8 @@ def _build_realtime_frame_entry(
     result: SimulationResult,
     idx: int,
     is_dead: bool,
+    color: str,
     vec_len_km: float,
-    req_km: float,
 ) -> RealtimeFramePayload:
     r_km = result.r_BN_N_m[idx] / 1000.0
     in_ecl = bool(result.in_eclipse[idx])
@@ -248,7 +251,7 @@ def _build_realtime_frame_entry(
         beam_target = 1
         beam_color = "#f87171" if _resolve_active_boresight(result, idx) == "antenna" else "#38bdf8"
     else:
-        beam_end = req_km * 1.005 * (r_km / r_norm)
+        beam_end = REQ_EARTH_KM * 1.005 * (r_km / r_norm)
         beam_target = 0
         beam_color = "rgba(148, 163, 184, 0.55)"
 
@@ -263,7 +266,7 @@ def _build_realtime_frame_entry(
         "ecl": 1 if in_ecl else 0,
         "dead": 1 if is_dead else 0,
         "act": act,
-        "col": ACTIVITY_COLORS.get(act, "#f8fafc"),
+        "col": color,
         "rim": "#ef4444" if is_dead else ("#64748b" if in_ecl else "#fde047"),
         "tilt": round(float(result.panel_sun_angle_deg[idx]), 1),
         "cos": round(float(result.cosine_factor[idx]), 2),
@@ -285,11 +288,11 @@ def _build_realtime_frames_payload(
     result: SimulationResult,
     indices: list[int],
     vec_len_km: float,
-    req_km: float,
 ) -> list[RealtimeFramePayload]:
     dead_mask = dead_mask_for_result(result)
+    colors = display_color_series(result)
     return [
-        _build_realtime_frame_entry(result, idx, bool(dead_mask[idx]), vec_len_km, req_km)
+        _build_realtime_frame_entry(result, idx, bool(dead_mask[idx]), colors[idx], vec_len_km)
         for idx in indices
     ]
 
@@ -339,7 +342,7 @@ def build_realtime_visualizer_html(
         RealtimeHtmlContext(
             escaped_title=html.escape(result.spacecraft.name),
             scene_json=_safe_json_for_script(scene_payload),
-            frames_json=_safe_json_for_script(_build_realtime_frames_payload(result, indices, vec_len_km, req_km)),
+            frames_json=_safe_json_for_script(_build_realtime_frames_payload(result, indices, vec_len_km)),
             meta_json=_safe_json_for_script(meta_payload),
         )
     )

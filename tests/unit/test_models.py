@@ -447,3 +447,79 @@ def test_security_rejects_yaml_alias_bombs_non_regular_paths_and_malformed_types
     missing_activity.write_text("events:\n  - start_min: 5.0\n    duration_min: 1.0\n", encoding="utf-8")
     with pytest.raises(ValueError, match="must specify 'activity'"):
         load_scenario(missing_activity)
+
+
+def test_activity_and_event_color_loading_and_validation(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+    tmp_path: Path,
+) -> None:
+    """Verify activity/event color normalization on YAML load and validation guards for invalid colors."""
+    sc_yaml = tmp_path / "colored_sc.yaml"
+    sc_yaml.write_text(
+        "name: ColorSat\n"
+        "components:\n"
+        "  bus:\n"
+        "    default_mode: on\n"
+        "    modes:\n"
+        "      on: 10.0\n"
+        "activities:\n"
+        "  charging:\n"
+        "    pointing: sun\n"
+        "    color: Auto\n"
+        "  scan:\n"
+        "    pointing: nadir\n"
+        "    color: Cyan\n"
+        "  beacon:\n"
+        "    pointing: nadir\n"
+        "    color: '#EC4899'\n",
+        encoding="utf-8",
+    )
+    loaded_sc = load_spacecraft(sc_yaml)
+    assert loaded_sc.activities["charging"].color is None
+    assert loaded_sc.activities["scan"].color == "#06b6d4"
+    assert loaded_sc.activities["beacon"].color == "#ec4899"
+
+    scen_yaml = tmp_path / "colored_scen.yaml"
+    scen_yaml.write_text(
+        "name: ColorScen\n"
+        "activities:\n"
+        "  custom_act:\n"
+        "    pointing: nadir\n"
+        "    color: Teal\n"
+        "events:\n"
+        "  - activity: imaging\n"
+        "    start_min: 5.0\n"
+        "    duration_min: 2.0\n"
+        "    color: Magenta\n"
+        "  - activity: custom_act\n"
+        "    start_min: 10.0\n"
+        "    duration_min: 2.0\n"
+        "    color: ''\n",
+        encoding="utf-8",
+    )
+    loaded_scen = load_scenario(scen_yaml)
+    assert loaded_scen.activities["custom_act"].color == "#14b8a6"
+    assert loaded_scen.events[0].color == "#ec4899"
+    assert loaded_scen.events[1].color is None
+    loaded_scen.validate_against(spacecraft_cfg)
+
+    bad_sc = dataclasses.replace(
+        spacecraft_cfg,
+        activities={**spacecraft_cfg.activities, "bad": ActivityTemplate(name="bad", color="not-a-color")},
+    )
+    with pytest.raises(ValueError, match="invalid color"):
+        bad_sc.validate()
+
+    basic = load_preset("basic")
+    bad_ev = ScheduledEvent(activity="imaging", start_sec=60.0, duration_sec=60.0, color="#123")
+    with pytest.raises(ValueError, match="invalid color"):
+        dataclasses.replace(basic, events=[bad_ev]).validate_against(spacecraft_cfg)
+
+    bad_yaml = tmp_path / "bad_color.yaml"
+    bad_yaml.write_text(
+        "events:\n  - activity: imaging\n    start_min: 5.0\n    duration_min: 2.0\n    color: nope\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Invalid color"):
+        load_scenario(bad_yaml)
