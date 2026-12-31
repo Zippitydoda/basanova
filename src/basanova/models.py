@@ -37,7 +37,7 @@ class _BoundedSafeLoader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
         self._alias_count = 0
         self._node_count = 0
 
-    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node | None:
+    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node:
         """Compose a single YAML node while enforcing alias and total-node limits."""
         if self.check_event(yaml.AliasEvent):
             self._alias_count += 1
@@ -46,7 +46,8 @@ class _BoundedSafeLoader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
         self._node_count += 1
         if self._node_count > MAX_YAML_NODES:
             raise ValueError(f"YAML node count exceeds safety limit of {MAX_YAML_NODES}")
-        return super().compose_node(parent, index)
+        node: Any = super().compose_node(parent, index)
+        return node
 
 
 def _reject_json_constant(constant: str) -> Any:
