@@ -87,14 +87,24 @@ def cached_realtime_viz_html(
     return build_realtime_visualizer_html(_result)
 
 
+def active_theme_type() -> str:
+    """Return the active Streamlit theme mode ('dark' or 'light'), defaulting to 'light'."""
+    try:
+        theme_obj = getattr(st.context, "theme", None)
+        return "dark" if getattr(theme_obj, "type", "light") == "dark" else "light"
+    except (AttributeError, RuntimeError):
+        return "light"
+
+
 @st.cache_data(show_spinner=False, max_entries=32)
 def cached_telemetry_figure(
     _result: SimulationResult,
     sim_key: str,  # pylint: disable=unused-argument
     x_mode: str,
+    theme: str = "light",
 ) -> go.Figure:
-    """Build and cache the 3-panel telemetry Plotly figure keyed by simulation config and X-axis mode."""
-    return build_telemetry_figure(_result, x_mode=x_mode)
+    """Build and cache the 3-panel telemetry Plotly figure keyed by simulation config, X-axis mode, and theme."""
+    return build_telemetry_figure(_result, x_mode=x_mode, theme=theme)
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
@@ -102,9 +112,10 @@ def cached_comparison_figure(
     _named_runs: list[tuple[str, SimulationResult]],
     compare_key: str,  # pylint: disable=unused-argument
     x_mode: str,
+    theme: str = "light",
 ) -> go.Figure:
-    """Build and cache the multi-run comparison figure keyed by selected runs and X-axis mode."""
-    return build_comparison_figure(_named_runs, x_mode=x_mode)
+    """Build and cache the multi-run comparison figure keyed by selected runs, X-axis mode, and theme."""
+    return build_comparison_figure(_named_runs, x_mode=x_mode, theme=theme)
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
@@ -112,9 +123,10 @@ def cached_capacity_sweep_figure(
     _sweep: CapacitySweepResult,
     sweep_key: str,  # pylint: disable=unused-argument
     min_soc_limit_pct: float,
+    theme: str = "light",
 ) -> go.Figure:
-    """Build and cache the pass-capacity sweep chart keyed by sweep parameters."""
-    return build_capacity_sweep_figure(_sweep, min_soc_limit_pct=min_soc_limit_pct)
+    """Build and cache the pass-capacity sweep chart keyed by sweep parameters and theme."""
+    return build_capacity_sweep_figure(_sweep, min_soc_limit_pct=min_soc_limit_pct, theme=theme)
 
 
 @st.cache_data(show_spinner=False, ttl="5m", max_entries=4)

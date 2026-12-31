@@ -14,6 +14,7 @@ from ..dashboard_helpers import config_cache_key
 from ..models import SpacecraftConfig
 from ..verification import build_constant_load_benchmark_configs, verification_summary_rows
 from .cache import (
+    active_theme_type,
     cached_capacity_sweep_figure,
     cached_pass_capacity_sweep,
     cached_telemetry_figure,
@@ -47,17 +48,16 @@ def _render_capacity_truncation_notice(
 def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig) -> None:
     """Render the interactive per-orbit pass-capacity sweep controls, table, and chart."""
     with st.container(border=True):
-        st.subheader("Per-orbit pass capacity", icon=":material/speed:")
+        st.subheader("Per-orbit pass capacity", icon=":material/speed:", anchor=False)
         st.caption(
             "Sweeps 0 to N full Imaging + Processing + Downlink cycles per orbit using your "
-            "current sidebar spacecraft sizing, orbit geometry, and initial SoC."
+            "current spacecraft sizing, orbit geometry, and initial SoC from Sections 1–2."
         )
 
         with st.form(StateKeys.CAPACITY_FORM, border=False):
-            cols = st.columns(4)
-            timing = PassTimingSpec(
-                imaging_min=float(
-                    cols[0].number_input(
+            with st.grid(4, min_column_width=170):
+                imaging_min = float(
+                    st.number_input(
                         "Imaging pass (min)",
                         min_value=1.0,
                         max_value=20.0,
@@ -66,9 +66,9 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
                         key=StateKeys.CAP_IMAGING_MIN,
                         persist_state="page",
                     )
-                ),
-                processing_min=float(
-                    cols[1].number_input(
+                )
+                processing_min = float(
+                    st.number_input(
                         "Processing (min)",
                         min_value=1.0,
                         max_value=20.0,
@@ -77,9 +77,9 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
                         key=StateKeys.CAP_PROCESSING_MIN,
                         persist_state="page",
                     )
-                ),
-                downlink_min=float(
-                    cols[2].number_input(
+                )
+                downlink_min = float(
+                    st.number_input(
                         "Downlink pass (min)",
                         min_value=1.0,
                         max_value=20.0,
@@ -88,18 +88,22 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
                         key=StateKeys.CAP_DOWNLINK_MIN,
                         persist_state="page",
                     )
-                ),
-            )
-            max_passes = int(
-                cols[3].number_input(
-                    "Max passes to test",
-                    min_value=1,
-                    max_value=8,
-                    value=5,
-                    step=1,
-                    key=StateKeys.CAP_MAX_PASSES,
-                    persist_state="page",
                 )
+                max_passes = int(
+                    st.number_input(
+                        "Max passes to test",
+                        min_value=1,
+                        max_value=8,
+                        value=5,
+                        step=1,
+                        key=StateKeys.CAP_MAX_PASSES,
+                        persist_state="page",
+                    )
+                )
+            timing = PassTimingSpec(
+                imaging_min=imaging_min,
+                processing_min=processing_min,
+                downlink_min=downlink_min,
             )
             run_clicked = st.form_submit_button(
                 "Run pass capacity sweep",
@@ -212,7 +216,12 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
     with st.container(border=True):
         st.markdown("**SoC & margin vs. pass workload**")
         st.plotly_chart(
-            cached_capacity_sweep_figure(sweep, sweep_cache_key, active_spacecraft.battery.min_soc_pct),
+            cached_capacity_sweep_figure(
+                sweep,
+                sweep_cache_key,
+                active_spacecraft.battery.min_soc_pct,
+                theme=active_theme_type(),
+            ),
             key=StateKeys.CAPACITY_SWEEP_CHART,
             alt=(
                 f"Minimum and final battery SoC versus passes per orbit; "
@@ -225,7 +234,7 @@ def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig)
 def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -> None:
     """Render the closed-form hand-calculation benchmark comparison tab."""
     with st.container(border=True):
-        st.subheader("Closed-form vs. Basilisk verification", icon=":material/verified:")
+        st.subheader("Closed-form vs. Basilisk verification", icon=":material/verified:", anchor=False)
         st.caption(
             "Runs a 1-orbit, constant-load, sun-pointing equatorial benchmark at your current "
             "altitude, solar wattage, and battery capacity against closed-form orbital equations."
@@ -310,6 +319,7 @@ def render_verify_tab(active_spacecraft: SpacecraftConfig, altitude_km: float) -
                     benchmark_result,
                     config_cache_key(verify_spacecraft, verify_scenario),
                     "minutes",
+                    theme=active_theme_type(),
                 ),
                 key=StateKeys.VERIFY_CHART,
                 alt=(

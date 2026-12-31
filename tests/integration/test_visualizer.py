@@ -512,3 +512,38 @@ def test_dead_low_battery_overrides_custom_event_color(
     fig = build_telemetry_figure(res)
     dead_traces = [tr for tr in fig.data if tr.name == "Act: dead (low battery)"]
     assert dead_traces and all(tr.fillcolor == "#991b1b" for tr in dead_traces)
+
+
+def test_plotly_figures_dark_theme_uses_high_contrast_strokes(
+    spacecraft_cfg: SpacecraftConfig,
+    load_preset: Callable[[str], ScenarioConfig],
+) -> None:
+    """Verify telemetry, comparison, and capacity-sweep figures switch to dark theme and light strokes."""
+    res = run_simulation(spacecraft_cfg, load_preset("easy"), num_orbits=1.0)
+    sweep = run_pass_capacity_sweep(
+        spacecraft_cfg,
+        CapacitySweepConfig(
+            orbit=OrbitSpec(altitude_km=500.0, num_orbits=1.0, time_step_sec=20.0),
+            max_passes=2,
+        ),
+    )
+
+    fig_tel = build_telemetry_figure(res, x_mode="minutes", theme="dark")
+    fig_comp = build_comparison_figure([("Easy", res)], x_mode="orbits", theme="dark")
+    fig_cap = build_capacity_sweep_figure(sweep, min_soc_limit_pct=30.0, theme="dark")
+
+    for fig in (fig_tel, fig_comp, fig_cap):
+        assert fig.layout.paper_bgcolor == "rgba(0,0,0,0)"
+        assert fig.layout.plot_bgcolor == "rgba(0,0,0,0)"
+        assert fig.layout.template.layout.paper_bgcolor == "rgb(17,17,17)"
+
+    soc_trace = next(tr for tr in fig_tel.data if tr.name == "Battery SoC (%)")
+    tilt_trace = next(tr for tr in fig_tel.data if tr.name == "Sun-Tilt Angle (°)")
+    assert soc_trace.line.color not in {"#0f172a", "#334155"}
+    assert tilt_trace.line.color not in {"#0f172a", "#334155"}
+    assert soc_trace.line.color == "#38bdf8"
+    assert tilt_trace.line.color == "#cbd5e1"
+
+    cap_line = fig_cap.data[0]
+    assert cap_line.line.color == "#e2e8f0"
+    assert cap_line.line.color != "#0f172a"

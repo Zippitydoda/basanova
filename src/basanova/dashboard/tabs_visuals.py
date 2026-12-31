@@ -7,7 +7,7 @@ import streamlit as st
 from ..dashboard_helpers import config_cache_key
 from ..models import ScenarioConfig, SpacecraftConfig
 from ..results import SimulationResult
-from .cache import cached_realtime_viz_html, cached_telemetry_figure
+from .cache import active_theme_type, cached_realtime_viz_html, cached_telemetry_figure
 from .state import SidebarConfig, StateKeys
 
 
@@ -21,7 +21,7 @@ def render_viz_tab(
     sim_key = config_cache_key(active_spacecraft, active_scenario)
 
     with st.container(border=True):
-        st.markdown("**4. 3D orbit visualizer**")
+        st.subheader("3D orbit visualizer", icon=":material/public:", anchor=False)
         st.caption(
             f"{active_scenario.name} · {cfg.orbit.altitude_km:.0f} km · i={cfg.orbit.inclination_deg:.1f}°"
         )
@@ -43,11 +43,11 @@ def render_telemetry_tab(result: SimulationResult) -> None:
     sim_key = config_cache_key(result.spacecraft, result.scenario)
 
     with st.container(border=True):
-        st.markdown("**4. Telemetry & power**")
+        st.subheader("Telemetry & power", icon=":material/show_chart:", anchor=False)
         st.caption("Battery SoC, solar generation, total bus load, and orbital eclipse intervals")
         summary = result.summary
         st.plotly_chart(
-            cached_telemetry_figure(result, sim_key, "minutes"),
+            cached_telemetry_figure(result, sim_key, "minutes", theme=active_theme_type()),
             key=StateKeys.TELEMETRY_CHART,
             alt=(
                 f"Telemetry for {result.scenario.name}: lowest SoC {summary.min_soc_pct:.1f}%, "
