@@ -1,4 +1,5 @@
 """Pure data transformation helpers for the interactive mission dashboard."""
+# pylint: disable=too-many-lines
 
 from __future__ import annotations
 
@@ -26,12 +27,22 @@ from .models import (
 )
 from .results import SimulationResult
 from .telemetry_utils import (
+    AUTO_COLOR_LABEL,
     color_hex_to_label,
     normalize_color_value,
     pick_contrasting_activity_color,
 )
 
 MAX_ORBIT_SELECTOR_ITEMS = 500
+EVENT_TABLE_COLUMNS = [
+    "orbit",
+    "start_min",
+    "duration_min",
+    "activity",
+    "color",
+    "label",
+    "_base_idx",
+]
 COMPONENT_TABLE_COLUMNS = [
     "component",
     "mode",
@@ -127,17 +138,19 @@ def apply_bus_overrides(  # pylint: disable=too-many-arguments
     return updated
 
 
+def _format_orbit_value(orbit_val: str | int | list[int]) -> str:
+    if isinstance(orbit_val, list):
+        return ",".join(str(x) for x in orbit_val)
+    return str(orbit_val)
+
+
 def events_to_dataframe(events: list[ScheduledEvent]) -> pd.DataFrame:
     """Convert ScheduledEvent list into an editable DataFrame for st.data_editor."""
     rows = []
     for idx, event in enumerate(events):
-        if isinstance(event.orbit, list):
-            orbit_str = ",".join(str(x) for x in event.orbit)
-        else:
-            orbit_str = str(event.orbit)
         rows.append(
             {
-                "orbit": orbit_str,
+                "orbit": _format_orbit_value(event.orbit),
                 "start_min": round(event.start_sec / 60.0, 2),
                 "duration_min": round(event.duration_sec / 60.0, 2),
                 "activity": event.activity,
@@ -147,10 +160,70 @@ def events_to_dataframe(events: list[ScheduledEvent]) -> pd.DataFrame:
             }
         )
     if not rows:
-        return pd.DataFrame(
-            columns=["orbit", "start_min", "duration_min", "activity", "color", "label", "_base_idx"]
+        return pd.DataFrame(columns=EVENT_TABLE_COLUMNS)
+    return pd.DataFrame(rows, columns=EVENT_TABLE_COLUMNS)
+
+
+def _parse_event_minutes(raw_val: float, field_name: str, *, allow_zero: bool) -> float:
+    bound = ">= 0.0" if allow_zero else "> 0.0"
+    if raw_val is None or isinstance(raw_val, bool):
+        raise ValueError(f"Event {field_name} must be a finite number {bound}, got {raw_val!r}.")
+    try:
+        val = float(raw_val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Event {field_name} must be a finite number {bound}, got {raw_val!r}."
+        ) from exc
+    if not math.isfinite(val) or (val < 0.0 if allow_zero else val <= 0.0):
+        raise ValueError(f"Event {field_name} must be a finite number {bound}, got {raw_val!r}.")
+    return val
+
+
+def append_event_to_dataframe(  # pylint: disable=too-many-arguments
+    events_df: pd.DataFrame,
+    *,
+    orbit: str,
+    start_min: float,
+    duration_min: float,
+    activity: str,
+    color: str = AUTO_COLOR_LABEL,
+    label: str = "",
+) -> pd.DataFrame:
+    """Validate and append a new scheduled event row to the mission schedule DataFrame."""
+    existing_count = 0 if events_df is None else len(events_df)
+    if existing_count + 1 > MAX_EVENTS:
+        raise ValueError(
+            f"Scheduled event row count ({existing_count + 1}) exceeds safety limit of {MAX_EVENTS}."
         )
-    return pd.DataFrame(rows)
+
+    orbit_text = _format_orbit_value(_parse_orbit_field(orbit))
+    start_f = _parse_event_minutes(start_min, "start_min", allow_zero=True)
+    duration_f = _parse_event_minutes(duration_min, "duration_min", allow_zero=False)
+
+    activity_name = _clean_optional_str(activity)
+    if not activity_name:
+        raise ValueError("Event activity cannot be blank.")
+
+    color_label = color_hex_to_label(normalize_color_value(color))
+    clean_label = _clean_optional_str(label) or activity_name
+
+    new_row = pd.DataFrame(
+        [
+            {
+                "orbit": orbit_text,
+                "start_min": start_f,
+                "duration_min": duration_f,
+                "activity": activity_name,
+                "color": color_label,
+                "label": clean_label,
+                "_base_idx": None,
+            }
+        ],
+        columns=EVENT_TABLE_COLUMNS,
+    )
+    if events_df is None or events_df.empty:
+        return new_row
+    return pd.concat([events_df.copy(), new_row], ignore_index=True)
 
 
 def _parse_orbit_field(raw_val: Any) -> str | int | list[int]:

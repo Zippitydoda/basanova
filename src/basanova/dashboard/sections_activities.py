@@ -15,7 +15,6 @@ from ..models import ActivityTemplate, ComponentSpec, SpacecraftConfig
 from .state import (
     ACTIVITY_STATE,
     COMPONENT_STATE,
-    CREATE_NEW_ACTIVITY_OPTION,
     DASHBOARD_STATE,
     DEFAULT_COMPONENT_MODE_OPTION,
     StateKeys,
@@ -31,7 +30,11 @@ def _format_component_mode_option(mode_opt: str, *, spec: ComponentSpec) -> str:
     return f"{mode_opt} ({spec.power_for_mode(mode_opt):g} W)"
 
 
-def _render_component_mode_overrides(active_components: dict[str, ComponentSpec]) -> dict[str, str]:
+def _render_component_mode_overrides(
+    active_components: dict[str, ComponentSpec],
+    *,
+    key_prefix: str = StateKeys.ACTIVITY_COMP_MODE_PREFIX,
+) -> dict[str, str]:
     st.markdown("**Component mode overrides**")
     st.caption("Leave on default to use each component's baseline mode from Section 3.")
 
@@ -43,11 +46,94 @@ def _render_component_mode_overrides(active_components: dict[str, ComponentSpec]
                 options=[DEFAULT_COMPONENT_MODE_OPTION, *comp.modes.keys()],
                 format_func=partial(_format_component_mode_option, spec=comp),
                 filter_mode=None,
-                key=f"{StateKeys.ACTIVITY_COMP_MODE_PREFIX}{comp_name}",
+                key=f"{key_prefix}{comp_name}",
             )
             if chosen and chosen != DEFAULT_COMPONENT_MODE_OPTION:
                 selected_modes[comp_name] = str(chosen)
     return selected_modes
+
+
+@st.dialog("Add activity")
+def _open_add_activity_dialog(
+    active_activities: dict[str, ActivityTemplate],
+    active_components: dict[str, ComponentSpec],
+) -> None:
+    row1 = st.columns(2)
+    name_val = row1[0].text_input(
+        "Activity name",
+        key=StateKeys.ADD_ACT_NAME,
+        placeholder="e.g. science_burst",
+    )
+    desc_val = row1[1].text_input(
+        "Description",
+        key=StateKeys.ADD_ACT_DESCRIPTION,
+        placeholder="Brief description of attitude and payload profile",
+    )
+
+    row2 = st.columns(3)
+    pointing_val = row2[0].selectbox(
+        "Pointing",
+        options=list(POINTING_OPTIONS),
+        filter_mode=None,
+        key=StateKeys.ADD_ACT_POINTING,
+    )
+    boresight_val = row2[1].selectbox(
+        "Boresight",
+        options=list(BORESIGHT_OPTIONS),
+        filter_mode=None,
+        key=StateKeys.ADD_ACT_BORESIGHT,
+    )
+    off_sun_val = row2[2].number_input(
+        "Off-sun angle (°)",
+        min_value=0.0,
+        max_value=180.0,
+        value=0.0,
+        step=1.0,
+        help="Used when pointing is 'off_sun'",
+        key=StateKeys.ADD_ACT_OFF_SUN_DEG,
+    )
+
+    selected_modes = _render_component_mode_overrides(
+        active_components,
+        key_prefix=StateKeys.ADD_ACT_COMP_MODE_PREFIX,
+    )
+
+    if st.button(
+        "Create activity",
+        type="primary",
+        icon=":material/add:",
+        key=StateKeys.ADD_ACT_SUBMIT_BTN,
+    ):
+        template = ActivityTemplate(
+            name=name_val.strip(),
+            pointing=str(pointing_val),
+            boresight=str(boresight_val),
+            component_modes=selected_modes,
+            off_sun_deg=float(off_sun_val),
+            description=desc_val.strip(),
+            color=None,
+        )
+        try:
+            updated_activities = upsert_activity_template(
+                active_activities,
+                active_components,
+                original_name=None,
+                template=template,
+            )
+        except ValueError as exc:
+            st.error(
+                str(exc),
+                title="Cannot add activity",
+                icon=":material/error:",
+            )
+        else:
+            ACTIVITY_STATE.record_save(
+                updated_activities,
+                original_name=None,
+                saved_name=template.name,
+                baseline_default_activity=DASHBOARD_STATE.base_scenario.default_activity,
+            )
+            st.rerun()
 
 
 def _commit_activity_save(
@@ -56,12 +142,11 @@ def _commit_activity_save(
     active_components: dict[str, ComponentSpec],
     template: ActivityTemplate,
 ) -> None:
-    original_name = None if selected == CREATE_NEW_ACTIVITY_OPTION else selected
     try:
         updated_activities = upsert_activity_template(
             active_activities,
             active_components,
-            original_name=original_name,
+            original_name=selected,
             template=template,
         )
     except ValueError as exc:
@@ -69,7 +154,7 @@ def _commit_activity_save(
     else:
         ACTIVITY_STATE.record_save(
             updated_activities,
-            original_name=original_name,
+            original_name=selected,
             saved_name=template.name,
             baseline_default_activity=DASHBOARD_STATE.base_scenario.default_activity,
         )
@@ -118,26 +203,32 @@ def _render_activity_form(
 
         selected_modes = _render_component_mode_overrides(active_components)
 
-        if st.form_submit_button(
-            "Save activity",
-            type="primary",
-            icon=":material/check:",
-        ):
-            existing_color = (
-                active_activities[selected].color
-                if selected != CREATE_NEW_ACTIVITY_OPTION and selected in active_activities
-                else None
+        with st.container(horizontal=True, vertical_alignment="center"):
+            save_clicked = st.form_submit_button(
+                "Save activity",
+                type="primary",
+                icon=":material/check:",
             )
-            template = ActivityTemplate(
-                name=name_val.strip(),
-                pointing=str(pointing_val),
-                boresight=str(boresight_val),
-                component_modes=selected_modes,
-                off_sun_deg=float(off_sun_val),
-                description=desc_val.strip(),
-                color=existing_color,
+            add_clicked = st.form_submit_button(
+                "Add activity",
+                icon=":material/add:",
             )
-            _commit_activity_save(selected, active_activities, active_components, template)
+
+    if save_clicked:
+        existing_color = active_activities[selected].color if selected in active_activities else None
+        template = ActivityTemplate(
+            name=name_val.strip(),
+            pointing=str(pointing_val),
+            boresight=str(boresight_val),
+            component_modes=selected_modes,
+            off_sun_deg=float(off_sun_val),
+            description=desc_val.strip(),
+            color=existing_color,
+        )
+        _commit_activity_save(selected, active_activities, active_components, template)
+    elif add_clicked:
+        ACTIVITY_STATE.clear_error()
+        _open_add_activity_dialog(active_activities, active_components)
 
 
 def _render_activity_actions(
@@ -145,18 +236,15 @@ def _render_activity_actions(
     active_activities: dict[str, ActivityTemplate],
     base_spacecraft: SpacecraftConfig,
 ) -> None:
-    is_creating = selected == CREATE_NEW_ACTIVITY_OPTION
     protected_default = ACTIVITY_STATE.resolve_default_activity(
         DASHBOARD_STATE.base_scenario.default_activity
     )
-    is_protected = (not is_creating) and (selected == protected_default)
-    delete_disabled = is_creating or is_protected
+    is_protected = selected == protected_default
+    delete_disabled = is_protected or not selected
     if is_protected:
         delete_help = (
             f"'{protected_default}' is the scenario's baseline default activity and cannot be deleted."
         )
-    elif is_creating:
-        delete_help = "Select an existing activity to delete."
     else:
         delete_help = f"Delete activity '{selected}'."
 
@@ -222,7 +310,7 @@ def render_activity_definitions_section(base_spacecraft: SpacecraftConfig) -> No
         )
 
         ACTIVITY_STATE.sync_selector(active_activities)
-        selector_options = [*active_activities.keys(), CREATE_NEW_ACTIVITY_OPTION]
+        selector_options = list(active_activities.keys())
         selected = str(
             st.selectbox(
                 "Activity to edit",

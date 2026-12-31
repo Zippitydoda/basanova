@@ -17,7 +17,6 @@ from basanova.dashboard import (
     VISUAL_TELEMETRY,
 )
 from basanova.dashboard.state import (
-    CREATE_NEW_ACTIVITY_OPTION,
     cached_load_scenario,
     cached_load_spacecraft,
     cached_realtime_viz_html,
@@ -530,16 +529,14 @@ def test_activity_definitions_create_export_validation_and_persistence(project_r
     _add_lidar_component(at)
     assert not at.exception
 
-    # Create a new activity 'lidar_scan' using the custom component mode
-    at.selectbox(key="activity_selector").select(CREATE_NEW_ACTIVITY_OPTION).run()
-    assert at.button(key="delete_activity_btn").disabled is True
-
-    at.text_input(key="activity_name").set_value("lidar_scan")
-    at.text_input(key="activity_description").set_value("High-power lidar sweep")
-    at.selectbox(key="activity_pointing").select("nadir")
-    at.selectbox(key="activity_boresight").select("camera")
-    at.selectbox(key="activity_comp_mode_lidar_payload").select("active")
-    _click_button_by_label(at, "Save activity")
+    # Create a new activity 'lidar_scan' via the Add activity dialog
+    _click_button_by_label(at, "Add activity")
+    at.text_input(key="add_act_name").set_value("lidar_scan")
+    at.text_input(key="add_act_description").set_value("High-power lidar sweep")
+    at.selectbox(key="add_act_pointing").select("nadir")
+    at.selectbox(key="add_act_boresight").select("camera")
+    at.selectbox(key="add_act_comp_mode_lidar_payload").select("active")
+    at.button(key="add_act_submit_btn").click().run()
     assert not at.exception
     assert not at.error
     assert at.session_state["active_activities"]["lidar_scan"].component_modes == {
@@ -557,15 +554,16 @@ def test_activity_definitions_create_export_validation_and_persistence(project_r
     assert "lidar_scan:" in yaml_text
     assert "lidar_payload: active" in yaml_text
 
-    # Duplicate activity name shows inline error and preserves last valid state
-    at.selectbox(key="activity_selector").select(CREATE_NEW_ACTIVITY_OPTION).run()
-    at.text_input(key="activity_name").set_value("lidar_scan")
-    _click_button_by_label(at, "Save activity")
+    # Duplicate activity name shows inline error inside dialog and preserves last valid state
+    _click_button_by_label(at, "Add activity")
+    at.text_input(key="add_act_name").set_value("lidar_scan")
+    at.button(key="add_act_submit_btn").click().run()
     assert not at.exception
     assert any(
-        "Activity definition error" in (getattr(err.proto, "title", "") or err.value)
+        "Cannot add activity" in (getattr(err.proto, "title", "") or err.value)
         for err in at.error
     )
+    assert any(btn.key == "add_act_submit_btn" for btn in at.button)
 
     # Preset-switch and Reset preset persistence
     at.selectbox(key="preset_selector").select("too_much").run()
@@ -620,10 +618,10 @@ def test_activity_definitions_cross_section_reset_reconciliation(project_root: P
     assert not at.exception
 
     _add_lidar_component(at)
-    at.selectbox(key="activity_selector").select(CREATE_NEW_ACTIVITY_OPTION).run()
-    at.text_input(key="activity_name").set_value("lidar_scan")
-    at.selectbox(key="activity_comp_mode_lidar_payload").select("active")
-    _click_button_by_label(at, "Save activity")
+    _click_button_by_label(at, "Add activity")
+    at.text_input(key="add_act_name").set_value("lidar_scan")
+    at.selectbox(key="add_act_comp_mode_lidar_payload").select("active")
+    at.button(key="add_act_submit_btn").click().run()
     assert not at.exception
 
     # Section 3 Reset to YAML defaults prunes lidar_payload from lidar_scan with toast
@@ -772,9 +770,9 @@ def test_schedule_color_column_and_new_activity_auto_color(project_root: Path) -
     assert rebuilt[0].color == "#06b6d4"
 
     # Creating a new activity auto-assigns a contrasting hex color; editing preserves it
-    at.selectbox(key="activity_selector").select(CREATE_NEW_ACTIVITY_OPTION).run()
-    at.text_input(key="activity_name").set_value("custom_color_act")
-    _click_button_by_label(at, "Save activity")
+    _click_button_by_label(at, "Add activity")
+    at.text_input(key="add_act_name").set_value("custom_color_act")
+    at.button(key="add_act_submit_btn").click().run()
     assert not at.exception
     assert not at.error
     assigned_color = at.session_state["active_activities"]["custom_color_act"].color
@@ -784,3 +782,102 @@ def test_schedule_color_column_and_new_activity_auto_color(project_root: Path) -
     _click_button_by_label(at, "Save activity")
     assert not at.exception
     assert at.session_state["active_activities"]["custom_color_act"].color == assigned_color
+
+
+def test_add_activity_button_placement_selector_and_dialog(project_root: Path) -> None:
+    """Verify Add activity button placement, simplified selector, validation, and auto-color creation."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=45)
+    at.run()
+    assert not at.exception
+
+    # "Add activity" sits directly next to "Save activity" in Section 4's form
+    button_labels = [b.label for b in at.button]
+    assert button_labels.index("Add activity") == button_labels.index("Save activity") + 1
+
+    # Selector lists only existing activities (no "+ Create new activity" option)
+    base_sc = cached_load_spacecraft(str(default_spacecraft_path()))
+    selector_opts = list(at.selectbox(key="activity_selector").options)
+    assert selector_opts == list(base_sc.activities.keys())
+    assert "+ Create new activity" not in selector_opts
+
+    # Blank and duplicate names show inline errors inside the dialog and keep it open
+    _click_button_by_label(at, "Add activity")
+    assert any(btn.key == "add_act_submit_btn" for btn in at.button)
+
+    at.text_input(key="add_act_name").set_value("   ")
+    at.button(key="add_act_submit_btn").click().run()
+    assert any("Cannot add activity" in (getattr(e.proto, "title", "") or e.value) for e in at.error)
+    assert any(btn.key == "add_act_submit_btn" for btn in at.button)
+
+    at.text_input(key="add_act_name").set_value("imaging")
+    at.button(key="add_act_submit_btn").click().run()
+    assert any("Cannot add activity" in (getattr(e.proto, "title", "") or e.value) for e in at.error)
+    assert any(btn.key == "add_act_submit_btn" for btn in at.button)
+
+    # Creating a valid activity closes the dialog, assigns a contrasting color, and selects it
+    at.text_input(key="add_act_name").set_value("science_burst")
+    at.text_input(key="add_act_description").set_value("High-rate payload burst")
+    at.selectbox(key="add_act_pointing").select("off_sun")
+    at.number_input(key="add_act_off_sun_deg").set_value(25.0)
+    at.button(key="add_act_submit_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert not any(btn.key == "add_act_submit_btn" for btn in at.button)
+    created = at.session_state["active_activities"]["science_burst"]
+    assert created.off_sun_deg == 25.0
+    assert isinstance(created.color, str) and created.color.startswith("#")
+    assert at.session_state["activity_selector"] == "science_burst"
+
+
+def test_add_event_button_placement_pending_edits_and_dialog(project_root: Path) -> None:
+    """Verify Add event button placement, pending edit validation/preservation, and modal event creation."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=45)
+    at.run()
+    assert not at.exception
+
+    # "Add event" sits directly next to "Apply schedule edits" in Section 5's form
+    button_labels = [b.label for b in at.button]
+    assert button_labels.index("Add event") == button_labels.index("Apply schedule edits") + 1
+
+    # Invalid pending table edit blocks opening the modal and shows inline Schedule error
+    valid_df = at.session_state["events_df"].copy()
+    bad_df = valid_df.copy()
+    bad_df.loc[0, "orbit"] = "bad_orbit"
+    at.session_state["events_df"] = bad_df
+    _click_button_by_label(at, "Add event")
+    assert not at.exception
+    assert any("Schedule error" in (getattr(e.proto, "title", "") or e.value) for e in at.error)
+    assert not any(btn.key == "add_event_submit_btn" for btn in at.button)
+
+    # Valid pending edit is preserved when clicking "Add event" and opening the modal
+    edited_df = valid_df.copy()
+    edited_df.loc[0, "label"] = "Edited pass"
+    at.session_state["events_df"] = edited_df
+    _click_button_by_label(at, "Add event")
+    assert not at.exception
+    assert not at.error
+    assert at.session_state["events_df"].loc[0, "label"] == "Edited pass"
+    assert any(btn.key == "add_event_submit_btn" for btn in at.button)
+
+    # Invalid orbit inside the modal shows inline error and keeps the modal open
+    at.text_input(key="add_event_orbit").set_value("not_an_orbit")
+    at.button(key="add_event_submit_btn").click().run()
+    assert any("Cannot add event" in (getattr(e.proto, "title", "") or e.value) for e in at.error)
+    assert any(btn.key == "add_event_submit_btn" for btn in at.button)
+
+    # Valid event submission closes dialog, updates schedule with color, and re-simulates cleanly
+    initial_count = len(at.session_state["events_df"])
+    at.text_input(key="add_event_orbit").set_value("1")
+    at.number_input(key="add_event_start_min").set_value(45.0)
+    at.number_input(key="add_event_duration_min").set_value(5.0)
+    at.selectbox(key="add_event_activity").select("imaging")
+    at.selectbox(key="add_event_color").select("Cyan")
+    at.text_input(key="add_event_label").set_value("Modal pass")
+    at.button(key="add_event_submit_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert not any(btn.key == "add_event_submit_btn" for btn in at.button)
+    assert len(at.session_state["events_df"]) == initial_count + 1
+    assert at.session_state["events_df"].iloc[-1]["color"] == "Cyan"
+    assert at.session_state["events_df"].iloc[-1]["label"] == "Modal pass"
+    assert _metric_value_by_label(at, "Mission verdict") in {"HEALTHY", "DEAD"}

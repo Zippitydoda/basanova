@@ -42,7 +42,6 @@ from .cache import (
 __all__ = [
     "ACTIVITY_STATE",
     "COMPONENT_STATE",
-    "CREATE_NEW_ACTIVITY_OPTION",
     "DASHBOARD_STATE",
     "DEFAULT_COMPONENT_MODE_OPTION",
     "DEFAULT_SLIDER_BOUNDS",
@@ -76,7 +75,6 @@ __all__ = [
 
 MAX_PINNED_RUNS = 12
 MAX_PIN_LABEL_CHARS = 120
-CREATE_NEW_ACTIVITY_OPTION = "+ Create new activity"
 DEFAULT_COMPONENT_MODE_OPTION = ""
 
 ORBIT_TYPE_PRESETS: dict[str, tuple[float, float]] = {
@@ -169,6 +167,8 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     MIN_SOC_LIMIT = "min_soc_limit"
     PRESET_BOUNDS = "preset_bounds"
     EVENTS_DF = "events_df"
+    SCHEDULE_ERROR = "schedule_error"
+    CLEAR_SCHEDULE_EDITOR = "clear_schedule_editor"
     COMP_DF = "comp_df"
     COMPONENT_RESOLUTION = "component_resolution"
     COMPONENT_ERROR = "component_error"
@@ -190,6 +190,13 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     ACTIVITY_OFF_SUN_DEG = "activity_off_sun_deg"
     ACTIVITY_DESCRIPTION = "activity_description"
     ACTIVITY_COMP_MODE_PREFIX = "activity_comp_mode_"
+    ADD_ACT_NAME = "add_act_name"
+    ADD_ACT_DESCRIPTION = "add_act_description"
+    ADD_ACT_POINTING = "add_act_pointing"
+    ADD_ACT_BORESIGHT = "add_act_boresight"
+    ADD_ACT_OFF_SUN_DEG = "add_act_off_sun_deg"
+    ADD_ACT_COMP_MODE_PREFIX = "add_act_comp_mode_"
+    ADD_ACT_SUBMIT_BTN = "add_act_submit_btn"
     DELETE_ACTIVITY_BTN = "delete_activity_btn"
     RESET_ACTIVITIES_BTN = "reset_activities_btn"
     PINNED_RUNS = "pinned_runs"
@@ -202,6 +209,13 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     ANALYSIS_VERIFY_EXP = "analysis_verify_exp"
     ANALYSIS_VIEW = "analysis_view"
     SCHEDULE_EDITOR = "schedule_editor"
+    ADD_EVENT_ORBIT = "add_event_orbit"
+    ADD_EVENT_START_MIN = "add_event_start_min"
+    ADD_EVENT_DURATION_MIN = "add_event_duration_min"
+    ADD_EVENT_ACTIVITY = "add_event_activity"
+    ADD_EVENT_COLOR = "add_event_color"
+    ADD_EVENT_LABEL = "add_event_label"
+    ADD_EVENT_SUBMIT_BTN = "add_event_submit_btn"
     COMPONENT_EDITOR = "component_editor"
     ADD_COMP_ACTION = "add_comp_action"
     ADD_COMP_NAME = "add_comp_name"
@@ -339,6 +353,8 @@ class DashboardState:
             for key, (d_lo, d_hi) in DEFAULT_SLIDER_BOUNDS.items()
         }
         st.session_state[StateKeys.EVENTS_DF] = events_to_dataframe(scenario.events)
+        st.session_state.pop(StateKeys.SCHEDULE_ERROR, None)
+        st.session_state[StateKeys.CLEAR_SCHEDULE_EDITOR] = True
         if StateKeys.COMP_DF not in st.session_state:
             st.session_state[StateKeys.COMP_DF] = components_to_dataframe(base_spacecraft)
         st.session_state.pop(StateKeys.PRESET_LOAD_ERROR, None)
@@ -374,6 +390,24 @@ class DashboardState:
                 if StateKeys.ACTIVE_PRESET in st.session_state:
                     st.session_state[StateKeys.PRESET_SELECTOR] = self.active_preset
 
+    @property
+    def schedule_error(self) -> str | None:
+        """Return the current inline validation error for Section 5, if any."""
+        err: str | None = st.session_state.get(StateKeys.SCHEDULE_ERROR)
+        return err
+
+    def set_schedule_error(self, message: str | None) -> None:
+        """Record or clear the inline validation error for Section 5."""
+        if message is None:
+            st.session_state.pop(StateKeys.SCHEDULE_ERROR, None)
+        else:
+            st.session_state[StateKeys.SCHEDULE_ERROR] = message
+
+    def prepare_schedule_editor(self) -> None:
+        """Clear pending schedule data-editor delta state if a programmatic update occurred."""
+        if st.session_state.pop(StateKeys.CLEAR_SCHEDULE_EDITOR, False):
+            st.session_state.pop(StateKeys.SCHEDULE_EDITOR, None)
+
     def update_schedule(
         self,
         events_df: Any,
@@ -383,6 +417,8 @@ class DashboardState:
     ) -> None:
         """Replace schedule (and optionally component) tables in session_state."""
         st.session_state[StateKeys.EVENTS_DF] = events_df
+        st.session_state.pop(StateKeys.SCHEDULE_ERROR, None)
+        st.session_state[StateKeys.CLEAR_SCHEDULE_EDITOR] = True
         if comp_df is not None:
             st.session_state[StateKeys.COMP_DF] = comp_df
         if rerun:
@@ -585,14 +621,14 @@ class ActivitySpecState:
         st.session_state.pop(StateKeys.ACTIVITY_ERROR, None)
 
     def sync_selector(self, active_activities: dict[str, ActivityTemplate]) -> str:
-        """Ensure ACTIVITY_SELECTOR holds a valid option and return the selected option."""
-        options = [*active_activities.keys(), CREATE_NEW_ACTIVITY_OPTION]
+        """Ensure ACTIVITY_SELECTOR holds a valid existing activity key and return it."""
+        options = list(active_activities.keys())
         pending = st.session_state.pop(StateKeys.PENDING_ACTIVITY_SELECTOR, None)
         if pending in options:
             st.session_state[StateKeys.ACTIVITY_SELECTOR] = pending
         current = st.session_state.get(StateKeys.ACTIVITY_SELECTOR)
         if current not in options:
-            current = options[0]
+            current = options[0] if options else ""
             st.session_state[StateKeys.ACTIVITY_SELECTOR] = current
         return str(current)
 
@@ -694,10 +730,9 @@ class ActivitySpecState:
         """Commit an activity deletion, strip referencing schedule rows, and queue any warning."""
         st.session_state[StateKeys.ACTIVE_ACTIVITIES] = dict(updated_activities)
         st.session_state.pop(StateKeys.ACTIVITY_ERROR, None)
-        st.session_state[StateKeys.PENDING_ACTIVITY_SELECTOR] = next(
-            iter(updated_activities.keys()),
-            CREATE_NEW_ACTIVITY_OPTION,
-        )
+        first_remaining = next(iter(updated_activities.keys()), None)
+        if first_remaining is not None:
+            st.session_state[StateKeys.PENDING_ACTIVITY_SELECTOR] = first_remaining
 
         updated_df, removed_count = reconcile_schedule_df_for_activity_change(
             DASHBOARD_STATE.events_df,
@@ -749,10 +784,9 @@ class ActivitySpecState:
 
         if warnings:
             self.add_warnings(warnings)
-        st.session_state[StateKeys.PENDING_ACTIVITY_SELECTOR] = next(
-            iter(reconciled.keys()),
-            CREATE_NEW_ACTIVITY_OPTION,
-        )
+        first_activity = next(iter(reconciled.keys()), None)
+        if first_activity is not None:
+            st.session_state[StateKeys.PENDING_ACTIVITY_SELECTOR] = first_activity
         self._bump_version()
 
 

@@ -15,10 +15,12 @@ pd = pytest.importorskip("pandas")
 from basanova.dashboard_helpers import (
     ACTIVITY_SUMMARY_COLUMNS,
     COMPONENT_TABLE_COLUMNS,
+    EVENT_TABLE_COLUMNS,
     MAX_ORBIT_SELECTOR_ITEMS,
     ComponentTableResolution,
     ScenarioUpdate,
     activities_to_summary_dataframe,
+    append_event_to_dataframe,
     append_mode_to_component_dataframe,
     append_new_component_to_dataframe,
     apply_bus_overrides,
@@ -39,6 +41,7 @@ from basanova.dashboard_helpers import (
     upsert_activity_template,
 )
 from basanova.models import (
+    MAX_EVENTS,
     MAX_ORBITS,
     ActivityTemplate,
     ComponentSpec,
@@ -218,14 +221,8 @@ def test_dataframe_to_events_fallback_matching_list_orbits_and_skipped_rows() ->
     ]
     # Test empty events_to_dataframe schema and dataframe_to_events on empty table
     empty_df = events_to_dataframe([])
-    assert list(empty_df.columns) == [
-        "orbit",
-        "start_min",
-        "duration_min",
-        "activity",
-        "color",
-        "label",
-        "_base_idx",
+    assert list(empty_df.columns) == EVENT_TABLE_COLUMNS == [
+        "orbit", "start_min", "duration_min", "activity", "color", "label", "_base_idx",
     ]
     assert not dataframe_to_events(empty_df)
 
@@ -1268,3 +1265,142 @@ def test_upsert_activity_auto_color_preservation_and_yaml_roundtrip(
     out_file.write_text(spacecraft_to_yaml(updated_sc), encoding="utf-8")
     reloaded = load_spacecraft(out_file)
     assert reloaded.activities["custom_scan_v2"].color == color1
+
+
+def test_append_event_to_dataframe_valid_and_roundtrip() -> None:
+    """Appending events normalizes fields, handles empty schedules, and round-trips cleanly."""
+    # Starting from an empty schedule with default color and blank label
+    empty_df = events_to_dataframe([])
+    df1 = append_event_to_dataframe(
+        empty_df,
+        orbit="  1, 3 ",
+        start_min=0.0,
+        duration_min=5.5,
+        activity="  imaging  ",
+    )
+    assert empty_df.empty  # input DataFrame not mutated
+    assert list(df1.columns) == EVENT_TABLE_COLUMNS
+    assert len(df1) == 1
+    row0 = df1.iloc[0]
+    assert row0["orbit"] == "1,3"
+    assert row0["start_min"] == pytest.approx(0.0)
+    assert row0["duration_min"] == pytest.approx(5.5)
+    assert row0["activity"] == "imaging"
+    assert row0["color"] == AUTO_COLOR_LABEL
+    assert row0["label"] == "imaging"
+    assert pd.isna(row0["_base_idx"])
+
+    # Append a second event with named color, custom label, and absolute orbit
+    df2 = append_event_to_dataframe(
+        df1,
+        orbit=" ABSOLUTE ",
+        start_min=15.0,
+        duration_min=10.0,
+        activity="downlinking",
+        color="cyan",
+        label="  X-Band Pass  ",
+    )
+    assert len(df1) == 1
+    assert len(df2) == 2
+    row1 = df2.iloc[1]
+    assert row1["orbit"] == "absolute"
+    assert row1["color"] == "Cyan"
+    assert row1["label"] == "X-Band Pass"
+    assert pd.isna(row1["_base_idx"])
+
+    # Round-trip through dataframe_to_events
+    rebuilt = dataframe_to_events(df2)
+    assert len(rebuilt) == 2
+    assert rebuilt[0].orbit == [1, 3]
+    assert rebuilt[0].start_sec == pytest.approx(0.0)
+    assert rebuilt[0].duration_sec == pytest.approx(330.0)
+    assert rebuilt[0].color is None
+    assert rebuilt[1].orbit == "absolute"
+    assert rebuilt[1].start_sec == pytest.approx(900.0)
+    assert rebuilt[1].duration_sec == pytest.approx(600.0)
+    assert rebuilt[1].color == "#06b6d4"
+    assert rebuilt[1].label == "X-Band Pass"
+
+
+def test_append_event_to_dataframe_preserves_existing_base_metadata() -> None:
+    """Appending to a populated schedule keeps existing _base_idx metadata intact."""
+    base_events = [
+        ScheduledEvent(
+            activity="imaging",
+            start_sec=120.0,
+            duration_sec=180.0,
+            orbit=2,
+            pointing="ground_target",
+            target_lon_deg=45.0,
+            label="Base Target",
+        )
+    ]
+    base_df = events_to_dataframe(base_events)
+    updated_df = append_event_to_dataframe(
+        base_df,
+        orbit="2",
+        start_min=10.0,
+        duration_min=4.0,
+        activity="downlinking",
+        color="#ec4899",
+        label="New DL",
+    )
+    assert len(updated_df) == 2
+    assert updated_df.loc[1, "orbit"] == "2"
+    assert updated_df.loc[1, "color"] == "Magenta"
+
+    rebuilt = dataframe_to_events(updated_df, base_events=base_events)
+    assert len(rebuilt) == 2
+    assert rebuilt[0].pointing == "ground_target"
+    assert rebuilt[0].target_lon_deg == pytest.approx(45.0)
+    assert rebuilt[1].pointing is None
+    assert rebuilt[1].orbit == 2
+    assert rebuilt[1].color == "#ec4899"
+
+
+@pytest.mark.parametrize("bad_orbit", ["abc", "0", "-1", "1.5", "1, bad", ","])
+def test_append_event_to_dataframe_invalid_orbit(bad_orbit: str) -> None:
+    """Reject malformed orbit selectors with ValueError."""
+    with pytest.raises(ValueError, match="Invalid orbit selector"):
+        append_event_to_dataframe(
+            events_to_dataframe([]),
+            orbit=bad_orbit,
+            start_min=1.0,
+            duration_min=2.0,
+            activity="imaging",
+        )
+
+
+def test_append_event_to_dataframe_validation_errors() -> None:
+    """Reject invalid start_min, duration_min, activity, color, and MAX_EVENTS overflow."""
+    empty_df = events_to_dataframe([])
+
+    for bad_start in (-0.1, float("nan"), float("inf"), float("-inf"), True):
+        with pytest.raises(ValueError, match="start_min"):
+            append_event_to_dataframe(
+                empty_df, orbit="all", start_min=bad_start, duration_min=5.0, activity="imaging"
+            )
+
+    for bad_dur in (0.0, -2.0, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="duration_min"):
+            append_event_to_dataframe(
+                empty_df, orbit="all", start_min=1.0, duration_min=bad_dur, activity="imaging"
+            )
+
+    with pytest.raises(ValueError, match="activity"):
+        append_event_to_dataframe(
+            empty_df, orbit="all", start_min=1.0, duration_min=5.0, activity="   "
+        )
+
+    with pytest.raises(ValueError, match="Invalid color"):
+        append_event_to_dataframe(
+            empty_df, orbit="all", start_min=1.0, duration_min=5.0, activity="imaging", color="chartreuse"
+        )
+
+    full_df = pd.DataFrame(
+        [{"orbit": "all", "start_min": 0.0, "duration_min": 1.0, "activity": "imaging"}] * MAX_EVENTS
+    )
+    with pytest.raises(ValueError, match="safety limit"):
+        append_event_to_dataframe(
+            full_df, orbit="all", start_min=1.0, duration_min=5.0, activity="imaging"
+        )
