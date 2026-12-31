@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -18,9 +19,11 @@ from ..dashboard_helpers import (
     components_to_dataframe,
     dataframe_to_events,
     events_to_dataframe,
+    reconcile_activities_against_components,
     reconcile_scenario_component_refs,
+    reconcile_schedule_df_for_activity_change,
 )
-from ..models import OrbitSpec, ScenarioConfig, SpacecraftConfig
+from ..models import ActivityTemplate, ComponentSpec, OrbitSpec, ScenarioConfig, SpacecraftConfig
 from ..results import SimulationResult
 from .cache import (
     PRESET_ORDER,
@@ -37,13 +40,17 @@ from .cache import (
 )
 
 __all__ = [
+    "ACTIVITY_STATE",
     "COMPONENT_STATE",
+    "CREATE_NEW_ACTIVITY_OPTION",
     "DASHBOARD_STATE",
+    "DEFAULT_COMPONENT_MODE_OPTION",
     "DEFAULT_SLIDER_BOUNDS",
     "MAX_PIN_LABEL_CHARS",
     "MAX_PINNED_RUNS",
     "ORBIT_TYPE_PRESETS",
     "PRESET_ORDER",
+    "ActivitySpecState",
     "BusSizingSettings",
     "ComponentSpecState",
     "DashboardState",
@@ -69,6 +76,8 @@ __all__ = [
 
 MAX_PINNED_RUNS = 12
 MAX_PIN_LABEL_CHARS = 120
+CREATE_NEW_ACTIVITY_OPTION = "+ Create new activity"
+DEFAULT_COMPONENT_MODE_OPTION = ""
 
 ORBIT_TYPE_PRESETS: dict[str, tuple[float, float]] = {
     "equatorial": (0.0, 0.0),
@@ -165,6 +174,24 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     COMPONENT_ERROR = "component_error"
     COMPONENT_WARNINGS = "component_warnings"
     CLEAR_COMPONENT_EDITOR = "clear_component_editor"
+    ACTIVE_ACTIVITIES = "active_activities"
+    ACTIVITY_ERROR = "activity_error"
+    ACTIVITY_WARNINGS = "activity_warnings"
+    ACTIVITY_SELECTOR = "activity_selector"
+    PENDING_ACTIVITY_SELECTOR = "pending_activity_selector"
+    ACTIVITY_EDITOR_SYNC_KEY = "activity_editor_sync_key"
+    ACTIVITY_VERSION = "activity_version"
+    ACTIVITY_DEFAULT_RENAMES = "activity_default_renames"
+    ACTIVITY_SUMMARY_DF = "activity_summary_df"
+    ACTIVITY_FORM = "activity_definitions_form"
+    ACTIVITY_NAME = "activity_name"
+    ACTIVITY_POINTING = "activity_pointing"
+    ACTIVITY_BORESIGHT = "activity_boresight"
+    ACTIVITY_OFF_SUN_DEG = "activity_off_sun_deg"
+    ACTIVITY_DESCRIPTION = "activity_description"
+    ACTIVITY_COMP_MODE_PREFIX = "activity_comp_mode_"
+    DELETE_ACTIVITY_BTN = "delete_activity_btn"
+    RESET_ACTIVITIES_BTN = "reset_activities_btn"
     PINNED_RUNS = "pinned_runs"
     COMPARE_DISPLAYED_RUNS = "compare_displayed_runs"
     PIN_LABEL_SOURCE = "pin_label_source"
@@ -176,6 +203,16 @@ class StateKeys:  # pylint: disable=too-few-public-methods
     ANALYSIS_VIEW = "analysis_view"
     SCHEDULE_EDITOR = "schedule_editor"
     COMPONENT_EDITOR = "component_editor"
+    ADD_COMP_ACTION = "add_comp_action"
+    ADD_COMP_NAME = "add_comp_name"
+    ADD_COMP_NOTES = "add_comp_notes"
+    ADD_COMP_MODES_EDITOR = "add_comp_modes_editor"
+    ADD_MODE_COMPONENT = "add_mode_component"
+    ADD_MODE_NAME = "add_mode_name"
+    ADD_MODE_WATTS = "add_mode_watts"
+    ADD_MODE_IS_DEFAULT = "add_mode_is_default"
+    ADD_MODE_IS_ECLIPSE = "add_mode_is_eclipse"
+    ADD_COMP_SUBMIT_BTN = "add_comp_submit_btn"
     RESET_PRESET_BTN = "reset_preset_btn"
     RESET_COMPONENTS_BTN = "reset_components_btn"
     DOWNLOAD_SPACECRAFT_YAML_BTN = "download_spacecraft_yaml_btn"
@@ -426,6 +463,13 @@ class ComponentSpecState:
         res: ComponentTableResolution | None = st.session_state.get(StateKeys.COMPONENT_RESOLUTION)
         return res
 
+    def active_components(self, base_spacecraft: SpacecraftConfig) -> dict[str, ComponentSpec]:
+        """Return active component specs (custom edits if present, else YAML defaults)."""
+        res = self.resolution
+        if res is not None:
+            return dict(res.components)
+        return dict(base_spacecraft.components)
+
     @property
     def error(self) -> str | None:
         """Return the current inline validation error for Section 3, if any."""
@@ -460,16 +504,261 @@ class ComponentSpecState:
                 st.session_state.pop(StateKeys.COMPONENT_WARNINGS, None)
 
     def reset_to_yaml(self, base_spacecraft: SpacecraftConfig) -> None:
-        """Reset component table, active resolution, and errors back to YAML defaults."""
+        """Reset component table, active resolution, and reconcile active activities against YAML."""
         st.session_state[StateKeys.COMP_DF] = components_to_dataframe(base_spacecraft)
         st.session_state.pop(StateKeys.COMPONENT_RESOLUTION, None)
         st.session_state.pop(StateKeys.COMPONENT_ERROR, None)
         st.session_state.pop(StateKeys.COMPONENT_WARNINGS, None)
         st.session_state[StateKeys.CLEAR_COMPONENT_EDITOR] = True
 
+        if ACTIVITY_STATE.is_customized:
+            reconciled, warnings = reconcile_activities_against_components(
+                ACTIVITY_STATE.active_activities(base_spacecraft),
+                base_spacecraft.components,
+            )
+            ACTIVITY_STATE.sync_after_component_edit(reconciled)
+            if warnings:
+                st.session_state[StateKeys.COMPONENT_WARNINGS] = list(warnings)
+        else:
+            ACTIVITY_STATE.sync_after_component_edit(base_spacecraft.activities)
+
+
+class ActivitySpecState:
+    """Typed facade encapsulating Section 4 activity-definitions session_state mutations."""
+
+    def active_activities(self, base_spacecraft: SpacecraftConfig) -> dict[str, ActivityTemplate]:
+        """Return active activity templates (custom edits if present, else reconciled or YAML defaults)."""
+        stored: dict[str, ActivityTemplate] | None = st.session_state.get(StateKeys.ACTIVE_ACTIVITIES)
+        if stored is not None:
+            return dict(stored)
+        res = COMPONENT_STATE.resolution
+        if res is not None:
+            return dict(res.activities)
+        return dict(base_spacecraft.activities)
+
+    @property
+    def is_customized(self) -> bool:
+        """Return True when Section 4 has user-customized activities stored in session state."""
+        return StateKeys.ACTIVE_ACTIVITIES in st.session_state
+
+    @property
+    def error(self) -> str | None:
+        """Return the current inline validation error for Section 4, if any."""
+        err: str | None = st.session_state.get(StateKeys.ACTIVITY_ERROR)
+        return err
+
+    def pop_warnings(self) -> list[str]:
+        """Return and clear any queued warning toasts for Section 4."""
+        warnings: list[str] = st.session_state.pop(StateKeys.ACTIVITY_WARNINGS, [])
+        return warnings
+
+    def add_warnings(self, warnings: list[str]) -> None:
+        """Queue warning toast messages for Section 4."""
+        if not warnings:
+            return
+        existing: list[str] = list(st.session_state.get(StateKeys.ACTIVITY_WARNINGS, []))
+        existing.extend(warnings)
+        st.session_state[StateKeys.ACTIVITY_WARNINGS] = existing
+
+    def resolve_default_activity(self, baseline_default: str) -> str:
+        """Return the active default_activity name, tracking renames of ``baseline_default``."""
+        renames: dict[str, str] = st.session_state.get(StateKeys.ACTIVITY_DEFAULT_RENAMES, {})
+        return renames.get(baseline_default, baseline_default)
+
+    def _bump_version(self) -> int:
+        version = int(st.session_state.get(StateKeys.ACTIVITY_VERSION, 0)) + 1
+        st.session_state[StateKeys.ACTIVITY_VERSION] = version
+        return version
+
+    def sync_after_component_edit(self, reconciled_activities: dict[str, ActivityTemplate]) -> None:
+        """Keep Section 4 editor synced after Section 3 component edits, updating custom activities if present."""
+        if self.is_customized:
+            st.session_state[StateKeys.ACTIVE_ACTIVITIES] = dict(reconciled_activities)
+        self._bump_version()
+
+    def record_error(self, message: str) -> None:
+        """Record an inline validation error for Section 4 while keeping last valid state."""
+        st.session_state[StateKeys.ACTIVITY_ERROR] = message
+
+    def clear_error(self) -> None:
+        """Clear any inline validation error for Section 4."""
+        st.session_state.pop(StateKeys.ACTIVITY_ERROR, None)
+
+    def sync_selector(self, active_activities: dict[str, ActivityTemplate]) -> str:
+        """Ensure ACTIVITY_SELECTOR holds a valid option and return the selected option."""
+        options = [*active_activities.keys(), CREATE_NEW_ACTIVITY_OPTION]
+        pending = st.session_state.pop(StateKeys.PENDING_ACTIVITY_SELECTOR, None)
+        if pending in options:
+            st.session_state[StateKeys.ACTIVITY_SELECTOR] = pending
+        current = st.session_state.get(StateKeys.ACTIVITY_SELECTOR)
+        if current not in options:
+            current = options[0]
+            st.session_state[StateKeys.ACTIVITY_SELECTOR] = current
+        return str(current)
+
+    def sync_editor_fields(
+        self,
+        selected: str,
+        active_activities: dict[str, ActivityTemplate],
+        active_components: dict[str, ComponentSpec],
+    ) -> None:
+        """Populate form widget keys whenever selection or activity/component version changes."""
+        version = int(st.session_state.get(StateKeys.ACTIVITY_VERSION, 0))
+        sync_token = (selected, version)
+        template = active_activities.get(selected)
+
+        if st.session_state.get(StateKeys.ACTIVITY_EDITOR_SYNC_KEY) != sync_token:
+            st.session_state[StateKeys.ACTIVITY_EDITOR_SYNC_KEY] = sync_token
+            self._populate_editor_fields(template, active_components)
+            return
+
+        for comp_name, comp in active_components.items():
+            key = f"{StateKeys.ACTIVITY_COMP_MODE_PREFIX}{comp_name}"
+            cur = st.session_state.get(key)
+            if cur is None or (cur != DEFAULT_COMPONENT_MODE_OPTION and cur not in comp.modes):
+                st.session_state[key] = self._valid_mode_option(template, comp_name, comp)
+
+    @staticmethod
+    def _valid_mode_option(
+        template: ActivityTemplate | None,
+        comp_name: str,
+        comp: ComponentSpec,
+    ) -> str:
+        if template is None:
+            return DEFAULT_COMPONENT_MODE_OPTION
+        mode_val = template.component_modes.get(comp_name, DEFAULT_COMPONENT_MODE_OPTION)
+        if mode_val != DEFAULT_COMPONENT_MODE_OPTION and mode_val not in comp.modes:
+            return DEFAULT_COMPONENT_MODE_OPTION
+        return mode_val
+
+    def _populate_editor_fields(
+        self,
+        template: ActivityTemplate | None,
+        active_components: dict[str, ComponentSpec],
+    ) -> None:
+        if template is not None:
+            st.session_state[StateKeys.ACTIVITY_NAME] = template.name
+            st.session_state[StateKeys.ACTIVITY_POINTING] = template.pointing
+            st.session_state[StateKeys.ACTIVITY_BORESIGHT] = template.boresight
+            st.session_state[StateKeys.ACTIVITY_OFF_SUN_DEG] = float(template.off_sun_deg)
+            st.session_state[StateKeys.ACTIVITY_DESCRIPTION] = template.description
+        else:
+            st.session_state[StateKeys.ACTIVITY_NAME] = ""
+            st.session_state[StateKeys.ACTIVITY_POINTING] = "sun"
+            st.session_state[StateKeys.ACTIVITY_BORESIGHT] = "panel"
+            st.session_state[StateKeys.ACTIVITY_OFF_SUN_DEG] = 0.0
+            st.session_state[StateKeys.ACTIVITY_DESCRIPTION] = ""
+        for comp_name, comp in active_components.items():
+            st.session_state[f"{StateKeys.ACTIVITY_COMP_MODE_PREFIX}{comp_name}"] = (
+                self._valid_mode_option(template, comp_name, comp)
+            )
+
+    def record_save(
+        self,
+        updated_activities: dict[str, ActivityTemplate],
+        *,
+        original_name: str | None,
+        saved_name: str,
+        baseline_default_activity: str,
+    ) -> None:
+        """Commit a validated activity save/rename and update schedule rows and default tracking."""
+        st.session_state[StateKeys.ACTIVE_ACTIVITIES] = dict(updated_activities)
+        st.session_state.pop(StateKeys.ACTIVITY_ERROR, None)
+        st.session_state[StateKeys.PENDING_ACTIVITY_SELECTOR] = saved_name
+
+        if original_name is not None and original_name != saved_name:
+            updated_df, _ = reconcile_schedule_df_for_activity_change(
+                DASHBOARD_STATE.events_df,
+                old_name=original_name,
+                new_name=saved_name,
+            )
+            st.session_state[StateKeys.EVENTS_DF] = updated_df
+            renames: dict[str, str] = dict(st.session_state.get(StateKeys.ACTIVITY_DEFAULT_RENAMES, {}))
+            current_default = renames.get(baseline_default_activity, baseline_default_activity)
+            if original_name == current_default:
+                renames[baseline_default_activity] = saved_name
+            for base_key, mapped_val in list(renames.items()):
+                if mapped_val == original_name:
+                    renames[base_key] = saved_name
+            if renames:
+                st.session_state[StateKeys.ACTIVITY_DEFAULT_RENAMES] = renames
+
+        self._bump_version()
+
+    def record_delete(
+        self,
+        updated_activities: dict[str, ActivityTemplate],
+        *,
+        deleted_name: str,
+    ) -> None:
+        """Commit an activity deletion, strip referencing schedule rows, and queue any warning."""
+        st.session_state[StateKeys.ACTIVE_ACTIVITIES] = dict(updated_activities)
+        st.session_state.pop(StateKeys.ACTIVITY_ERROR, None)
+        st.session_state[StateKeys.PENDING_ACTIVITY_SELECTOR] = next(
+            iter(updated_activities.keys()),
+            CREATE_NEW_ACTIVITY_OPTION,
+        )
+
+        updated_df, removed_count = reconcile_schedule_df_for_activity_change(
+            DASHBOARD_STATE.events_df,
+            old_name=deleted_name,
+            new_name=None,
+        )
+        st.session_state[StateKeys.EVENTS_DF] = updated_df
+        if removed_count > 0:
+            noun = "row" if removed_count == 1 else "rows"
+            self.add_warnings(
+                [
+                    f"Removed {removed_count} scheduled {noun} referencing deleted activity '{deleted_name}'."
+                ]
+            )
+        self._bump_version()
+
+    def reset_to_yaml(self, base_spacecraft: SpacecraftConfig) -> None:
+        """Reset activities to YAML defaults reconciled against current active Section 3 components."""
+        active_components = COMPONENT_STATE.active_components(base_spacecraft)
+        reconciled, warnings = reconcile_activities_against_components(
+            base_spacecraft.activities,
+            active_components,
+        )
+        if COMPONENT_STATE.resolution is None:
+            st.session_state.pop(StateKeys.ACTIVE_ACTIVITIES, None)
+        else:
+            st.session_state[StateKeys.ACTIVE_ACTIVITIES] = reconciled
+        st.session_state.pop(StateKeys.ACTIVITY_ERROR, None)
+        st.session_state.pop(StateKeys.ACTIVITY_DEFAULT_RENAMES, None)
+
+        current_df = DASHBOARD_STATE.events_df
+        if current_df is not None and not current_df.empty and "activity" in current_df.columns:
+            valid_names = set(reconciled.keys())
+            removed_total = 0
+            for act_name in list(dict.fromkeys(current_df["activity"].dropna().astype(str))):
+                if act_name not in valid_names:
+                    current_df, count = reconcile_schedule_df_for_activity_change(
+                        current_df,
+                        old_name=act_name,
+                        new_name=None,
+                    )
+                    removed_total += count
+            if removed_total > 0:
+                st.session_state[StateKeys.EVENTS_DF] = current_df
+                noun = "row" if removed_total == 1 else "rows"
+                warnings.append(
+                    f"Removed {removed_total} scheduled {noun} referencing custom activities removed on reset."
+                )
+
+        if warnings:
+            self.add_warnings(warnings)
+        st.session_state[StateKeys.PENDING_ACTIVITY_SELECTOR] = next(
+            iter(reconciled.keys()),
+            CREATE_NEW_ACTIVITY_OPTION,
+        )
+        self._bump_version()
+
 
 DASHBOARD_STATE = DashboardState()
 COMPONENT_STATE = ComponentSpecState()
+ACTIVITY_STATE = ActivitySpecState()
 
 
 def load_preset_into_state(preset_key: str, path: Path, base_spacecraft: SpacecraftConfig) -> None:
@@ -489,13 +778,14 @@ def assemble_active_configs(
     """Assemble validated active spacecraft and scenario configs from dashboard state."""
     base_scenario = DASHBOARD_STATE.base_scenario
     resolution = COMPONENT_STATE.resolution
+    active_activities = ACTIVITY_STATE.active_activities(base_spacecraft)
     active_spacecraft = apply_bus_overrides(
         base_spacecraft,
         max_solar_power_w=cfg.bus.max_solar_w,
         battery_capacity_wh=cfg.bus.battery_wh,
         min_soc_pct=cfg.bus.min_soc_limit,
         components_override=resolution.components if resolution is not None else None,
-        activities_override=resolution.activities if resolution is not None else None,
+        activities_override=active_activities,
     )
     active_events = dataframe_to_events(
         DASHBOARD_STATE.events_df,
@@ -514,6 +804,12 @@ def assemble_active_configs(
             events=active_events,
         ),
     )
+    active_default_activity = ACTIVITY_STATE.resolve_default_activity(base_scenario.default_activity)
+    if active_default_activity != active_scenario.default_activity:
+        active_scenario = dataclasses.replace(
+            active_scenario,
+            default_activity=active_default_activity,
+        )
     if resolution is not None:
         active_scenario, _ = reconcile_scenario_component_refs(active_scenario, resolution)
     return active_spacecraft, active_scenario

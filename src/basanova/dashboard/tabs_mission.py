@@ -7,13 +7,13 @@ from typing import Any
 import streamlit as st
 
 from ..dashboard_helpers import comparison_summary_df, config_cache_key
-from ..models import SpacecraftConfig
+from ..models import ActivityTemplate
 from .cache import cached_comparison_figure
 from .state import DASHBOARD_STATE, StateKeys
 
 
-def _schedule_column_config(base_spacecraft: SpacecraftConfig) -> dict[str, Any]:
-    activity_options = list(base_spacecraft.activities.keys())
+def _schedule_column_config(active_activities: dict[str, ActivityTemplate]) -> dict[str, Any]:
+    activity_options = list(active_activities.keys())
     default_activity = (
         "imaging"
         if "imaging" in activity_options
@@ -51,10 +51,10 @@ def _schedule_column_config(base_spacecraft: SpacecraftConfig) -> dict[str, Any]
     }
 
 
-def render_schedule_section(base_spacecraft: SpacecraftConfig) -> None:
-    """Render Section 4 (Mission schedule) with the live mission activity schedule editor."""
+def render_schedule_section(active_activities: dict[str, ActivityTemplate]) -> None:
+    """Render Section 5 (Mission schedule) with the live mission activity schedule editor."""
     with st.container(border=True):
-        st.subheader("4. Mission schedule", icon=":material/edit_calendar:", anchor=False)
+        st.subheader("5. Mission schedule", icon=":material/edit_calendar:", anchor=False)
         st.caption("Edit scheduled mission activities, then apply changes to re-simulate.")
 
         with st.form(StateKeys.SCHEDULE_FORM, border=False):
@@ -64,7 +64,7 @@ def render_schedule_section(base_spacecraft: SpacecraftConfig) -> None:
                 hide_index=True,
                 key=StateKeys.SCHEDULE_EDITOR,
                 column_order=("orbit", "start_min", "duration_min", "activity", "label"),
-                column_config=_schedule_column_config(base_spacecraft),
+                column_config=_schedule_column_config(active_activities),
                 alt="Editable mission activity schedule by orbit, start time, duration, and activity",
             )
             if st.form_submit_button(

@@ -6,9 +6,18 @@ from typing import Any
 
 import streamlit as st
 
-from ..dashboard_helpers import resolve_component_table_edits, spacecraft_to_yaml
+from ..dashboard_helpers import (
+    append_mode_to_component_dataframe,
+    append_new_component_to_dataframe,
+    default_new_component_modes_df,
+    resolve_component_table_edits,
+    spacecraft_to_yaml,
+)
 from ..models import SpacecraftConfig
-from .state import COMPONENT_STATE, DASHBOARD_STATE, StateKeys
+from .state import ACTIVITY_STATE, COMPONENT_STATE, DASHBOARD_STATE, StateKeys
+
+ADD_ACTION_NEW = "New component"
+ADD_ACTION_MODE = "Add mode to existing"
 
 
 def _component_column_config() -> dict[str, Any]:
@@ -26,6 +35,139 @@ def _component_column_config() -> dict[str, Any]:
         "is_eclipse": st.column_config.CheckboxColumn("Eclipse mode", default=False),
         "notes": st.column_config.TextColumn("Notes", default=""),
     }
+
+
+def _new_component_modes_column_config() -> dict[str, Any]:
+    return {
+        "mode": st.column_config.TextColumn("Mode", required=True),
+        "watts": st.column_config.NumberColumn(
+            "Power draw (W)",
+            min_value=0.0,
+            step=1.0,
+            format="%.1f",
+            required=True,
+        ),
+        "is_default": st.column_config.CheckboxColumn("Default mode", default=False),
+        "is_eclipse": st.column_config.CheckboxColumn("Eclipse mode", default=False),
+    }
+
+
+def _render_new_component_dialog_fields() -> tuple[str, str, Any]:
+    component_name = st.text_input(
+        "Component name",
+        placeholder="e.g. star_tracker_2",
+        key=StateKeys.ADD_COMP_NAME,
+    )
+    notes = st.text_input(
+        "Notes (optional)",
+        placeholder="What this subsystem does",
+        key=StateKeys.ADD_COMP_NOTES,
+    )
+    modes_df = st.data_editor(
+        default_new_component_modes_df(),
+        num_rows="dynamic",
+        hide_index=True,
+        key=StateKeys.ADD_COMP_MODES_EDITOR,
+        column_order=("mode", "watts", "is_default", "is_eclipse"),
+        column_config=_new_component_modes_column_config(),
+        alt="Starter operating modes and power draw in watts for the new spacecraft component",
+    )
+    return component_name, notes, modes_df
+
+
+def _render_add_mode_dialog_fields(
+    existing_components: list[str],
+) -> tuple[str, str, float, bool, bool]:
+    target_component = st.selectbox(
+        "Component",
+        options=existing_components,
+        filter_mode=None,
+        key=StateKeys.ADD_MODE_COMPONENT,
+    )
+    mode_name = st.text_input(
+        "Mode name",
+        placeholder="e.g. boost",
+        key=StateKeys.ADD_MODE_NAME,
+    )
+    watts = st.number_input(
+        "Power draw (W)",
+        min_value=0.0,
+        max_value=500.0,
+        value=10.0,
+        step=1.0,
+        key=StateKeys.ADD_MODE_WATTS,
+    )
+    with st.container(horizontal=True):
+        is_default = st.checkbox("Set as default mode", key=StateKeys.ADD_MODE_IS_DEFAULT)
+        is_eclipse = st.checkbox("Set as eclipse mode", key=StateKeys.ADD_MODE_IS_ECLIPSE)
+    return str(target_component), mode_name, float(watts), is_default, is_eclipse
+
+
+def _build_added_component_df(
+    new_fields: tuple[str, str, Any] | None,
+    mode_fields: tuple[str, str, float, bool, bool] | None,
+) -> Any:
+    if new_fields is not None:
+        comp_name, notes, modes_df = new_fields
+        return append_new_component_to_dataframe(
+            DASHBOARD_STATE.comp_df,
+            component_name=comp_name,
+            notes=notes,
+            modes_df=modes_df,
+        )
+    assert mode_fields is not None
+    target_comp, mode_name, watts, is_default, is_eclipse = mode_fields
+    return append_mode_to_component_dataframe(
+        DASHBOARD_STATE.comp_df,
+        component_name=target_comp,
+        mode_name=mode_name,
+        watts=watts,
+        is_default=is_default,
+        is_eclipse=is_eclipse,
+    )
+
+
+@st.dialog("Add spacecraft component")
+def _open_add_component_dialog(base_spacecraft: SpacecraftConfig) -> None:
+    action = st.segmented_control(
+        "What would you like to add?",
+        options=[ADD_ACTION_NEW, ADD_ACTION_MODE],
+        default=ADD_ACTION_NEW,
+        required=True,
+        key=StateKeys.ADD_COMP_ACTION,
+    )
+
+    if action == ADD_ACTION_NEW:
+        new_fields = _render_new_component_dialog_fields()
+        mode_fields = None
+    else:
+        existing_components = list(COMPONENT_STATE.active_components(base_spacecraft).keys())
+        new_fields = None
+        mode_fields = _render_add_mode_dialog_fields(existing_components)
+
+    if st.button(
+        "Add to spacecraft",
+        type="primary",
+        icon=":material/add:",
+        key=StateKeys.ADD_COMP_SUBMIT_BTN,
+    ):
+        try:
+            updated_df = _build_added_component_df(new_fields, mode_fields)
+            resolution = resolve_component_table_edits(
+                updated_df,
+                base_spacecraft,
+                active_activities=ACTIVITY_STATE.active_activities(base_spacecraft),
+            )
+        except ValueError as exc:
+            st.error(
+                str(exc),
+                title="Cannot add component",
+                icon=":material/error:",
+            )
+        else:
+            COMPONENT_STATE.record_update(resolution=resolution)
+            ACTIVITY_STATE.sync_after_component_edit(resolution.activities)
+            st.rerun()
 
 
 def render_component_spec_section(base_spacecraft: SpacecraftConfig) -> Any:
@@ -57,18 +199,33 @@ def render_component_spec_section(base_spacecraft: SpacecraftConfig) -> Any:
                     "operating mode, power draw in watts, default mode, eclipse mode, and notes"
                 ),
             )
-            if st.form_submit_button(
-                "Apply component edits",
-                type="primary",
-                icon=":material/check:",
-            ):
-                try:
-                    resolution = resolve_component_table_edits(edited_components_df, base_spacecraft)
-                except ValueError as exc:
-                    COMPONENT_STATE.record_update(error=str(exc))
-                else:
-                    COMPONENT_STATE.record_update(resolution=resolution)
+            with st.container(horizontal=True, vertical_alignment="center"):
+                apply_clicked = st.form_submit_button(
+                    "Apply component edits",
+                    type="primary",
+                    icon=":material/check:",
+                )
+                add_clicked = st.form_submit_button(
+                    "Add component",
+                    icon=":material/add:",
+                )
+
+        if apply_clicked or add_clicked:
+            try:
+                resolution = resolve_component_table_edits(
+                    edited_components_df,
+                    base_spacecraft,
+                    active_activities=ACTIVITY_STATE.active_activities(base_spacecraft),
+                )
+            except ValueError as exc:
+                COMPONENT_STATE.record_update(error=str(exc))
+            else:
+                COMPONENT_STATE.record_update(resolution=resolution)
+                ACTIVITY_STATE.sync_after_component_edit(resolution.activities)
+                if apply_clicked:
                     st.rerun()
+                else:
+                    _open_add_component_dialog(base_spacecraft)
 
         comp_error = COMPONENT_STATE.error
         if comp_error:

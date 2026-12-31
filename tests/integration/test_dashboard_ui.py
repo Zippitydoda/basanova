@@ -17,6 +17,7 @@ from basanova.dashboard import (
     VISUAL_TELEMETRY,
 )
 from basanova.dashboard.state import (
+    CREATE_NEW_ACTIVITY_OPTION,
     cached_load_scenario,
     cached_load_spacecraft,
     cached_realtime_viz_html,
@@ -24,7 +25,7 @@ from basanova.dashboard.state import (
     detect_orbit_type,
     discover_presets,
 )
-from basanova.dashboard_helpers import config_cache_key
+from basanova.dashboard_helpers import config_cache_key, spacecraft_to_yaml
 from basanova.paths import default_spacecraft_path
 
 
@@ -369,18 +370,19 @@ def test_dashboard_catches_runtime_and_malformed_preset_errors(
 def test_component_spec_section_crud_validation_persistence_reset_and_download(
     project_root: Path,
 ) -> None:
-    """Verify 4-section order, component add/edit/rename/delete, validation, persistence, reset, and YAML export."""
+    """Verify 5-section order, component add/edit/rename/delete, validation, persistence, reset, and YAML export."""
     at = AppTest.from_file(str(project_root / "app.py"), default_timeout=40)
     at.run()
     assert not at.exception
 
-    # Verify the 4 numbered setup sections render in order
+    # Verify all 5 numbered setup sections render in order
     subheaders = [str(sh.value) for sh in at.subheader]
     expected_sections = [
         "1. Solar array & battery sizing",
         "2. Orbit & geometry",
         "3. Spacecraft component spec",
-        "4. Mission schedule",
+        "4. Activity definitions",
+        "5. Mission schedule",
     ]
     positions = [subheaders.index(title) for title in expected_sections]
     assert positions == sorted(positions)
@@ -429,7 +431,7 @@ def test_component_spec_section_crud_validation_persistence_reset_and_download(
 
     # 3. Delete an activity-referenced component mode -> warns via toast, still simulates cleanly
     deleted_df = at.session_state["comp_df"].copy()
-    deleted_df = deleted_df[~((deleted_df["component"] == "xband_radio") & (deleted_df["mode"] == "tx"))]
+    deleted_df = deleted_df[~((deleted_df["component"] == "radio") & (deleted_df["mode"] == "high"))]
     at.session_state["comp_df"] = deleted_df.reset_index(drop=True)
     _click_button_by_label(at, "Apply component edits")
     assert not at.exception
@@ -477,3 +479,252 @@ def test_component_spec_section_crud_validation_persistence_reset_and_download(
     assert "lidar_payload" not in set(at.session_state["comp_df"]["component"])
     reset_load_wh = _parse_wh_metric(_metric_value_by_label(at, "Total bus load"))
     assert abs(reset_load_wh - baseline_load_wh) < 1.0
+
+
+def test_activity_definitions_crud_schedule_sync_persistence_and_cross_reset(
+    project_root: Path,
+) -> None:
+    """Verify Section 4 create/edit/rename/delete, schedule sync, persistence, YAML export, and cross-resets."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=45)
+    at.run()
+    assert not at.exception
+
+    # 1. Baseline default_activity ('charging') is protected from deletion
+    at.selectbox(key="activity_selector").select("charging").run()
+    assert not at.exception
+    assert at.button(key="delete_activity_btn").disabled is True
+
+    # 2. Add custom component 'lidar_payload' in Section 3 (off=0W default, active=55W)
+    comp_df = at.session_state["comp_df"].copy()
+    lidar_rows = pd.DataFrame(
+        [
+            {
+                "component": "lidar_payload",
+                "mode": "off",
+                "watts": 0.0,
+                "is_default": True,
+                "is_eclipse": False,
+                "notes": "Custom lidar",
+                "_orig_component": "",
+                "_orig_mode": "",
+            },
+            {
+                "component": "lidar_payload",
+                "mode": "active",
+                "watts": 55.0,
+                "is_default": False,
+                "is_eclipse": False,
+                "notes": "Custom lidar",
+                "_orig_component": "",
+                "_orig_mode": "",
+            },
+        ]
+    )
+    at.session_state["comp_df"] = pd.concat([comp_df, lidar_rows], ignore_index=True)
+    _click_button_by_label(at, "Apply component edits")
+    assert not at.exception
+    assert "lidar_payload" in at.session_state["component_resolution"].components
+
+    # 3. Create a new activity 'lidar_scan' using the custom component mode
+    at.selectbox(key="activity_selector").select(CREATE_NEW_ACTIVITY_OPTION).run()
+    assert not at.exception
+    assert at.button(key="delete_activity_btn").disabled is True
+
+    at.text_input(key="activity_name").set_value("lidar_scan")
+    at.text_input(key="activity_description").set_value("High-power lidar sweep")
+    at.selectbox(key="activity_pointing").select("nadir")
+    at.selectbox(key="activity_boresight").select("camera")
+    at.selectbox(key="activity_comp_mode_lidar_payload").select("active")
+    _click_button_by_label(at, "Save activity")
+    assert not at.exception
+    assert not at.error
+    assert "lidar_scan" in at.session_state["active_activities"]
+    assert at.session_state["active_activities"]["lidar_scan"].component_modes == {"lidar_payload": "active"}
+
+    # Verify exported spacecraft.yaml includes the new activity
+    base_sc = cached_load_spacecraft(str(default_spacecraft_path()))
+    exported_sc = base_sc
+    from basanova.dashboard_helpers import apply_bus_overrides  # pylint: disable=import-outside-toplevel
+
+    exported_sc = apply_bus_overrides(
+        base_sc,
+        components_override=at.session_state["component_resolution"].components,
+        activities_override=at.session_state["active_activities"],
+    )
+    yaml_text = spacecraft_to_yaml(exported_sc)
+    assert "lidar_scan:" in yaml_text
+    assert "lidar_payload: active" in yaml_text
+
+    # 4. Duplicate activity name shows inline error and preserves last valid state
+    at.selectbox(key="activity_selector").select(CREATE_NEW_ACTIVITY_OPTION).run()
+    at.text_input(key="activity_name").set_value("lidar_scan")
+    _click_button_by_label(at, "Save activity")
+    assert not at.exception
+    assert any(
+        "Activity definition error" in (getattr(err.proto, "title", "") or err.value)
+        for err in at.error
+    )
+    assert "lidar_scan" in at.session_state["active_activities"]
+
+    # 5. Preset-switch and Reset preset persistence
+    at.selectbox(key="preset_selector").select("too_much").run()
+    assert not at.exception
+    assert "lidar_scan" in at.session_state["active_activities"]
+
+    at.button(key="reset_preset_btn").click().run()
+    assert not at.exception
+    assert "lidar_scan" in at.session_state["active_activities"]
+
+    at.selectbox(key="preset_selector").select("easy").run()
+    assert not at.exception
+    assert "lidar_scan" in at.session_state["active_activities"]
+
+    # 6. Rename 'imaging' -> 'hi_res_imaging' updates Section 5 schedule rows
+    assert "imaging" in set(at.session_state["events_df"]["activity"])
+    at.selectbox(key="activity_selector").select("imaging").run()
+    at.text_input(key="activity_name").set_value("hi_res_imaging")
+    _click_button_by_label(at, "Save activity")
+    assert not at.exception
+    assert not at.error
+    assert "hi_res_imaging" in at.session_state["active_activities"]
+    assert "imaging" not in at.session_state["active_activities"]
+    assert "hi_res_imaging" in set(at.session_state["events_df"]["activity"])
+    assert "imaging" not in set(at.session_state["events_df"]["activity"])
+
+    # Rename baseline default_activity ('charging' -> 'sun_charge') keeps simulation healthy and protected
+    at.selectbox(key="activity_selector").select("charging").run()
+    at.text_input(key="activity_name").set_value("sun_charge")
+    _click_button_by_label(at, "Save activity")
+    assert not at.exception
+    assert not at.error
+    assert "sun_charge" in at.session_state["active_activities"]
+    assert at.button(key="delete_activity_btn").disabled is True
+    assert _metric_value_by_label(at, "Mission verdict") == "HEALTHY"
+
+    # 7. Delete 'downlinking' strips referencing schedule rows and emits warning toast
+    assert "downlinking" in set(at.session_state["events_df"]["activity"])
+    at.selectbox(key="activity_selector").select("downlinking").run()
+    assert at.button(key="delete_activity_btn").disabled is False
+    at.button(key="delete_activity_btn").click().run()
+    assert not at.exception
+    assert "downlinking" not in at.session_state["active_activities"]
+    assert "downlinking" not in set(at.session_state["events_df"]["activity"])
+    assert len(at.toast) >= 1
+
+    # 8. Cross-reset: Section 3 Reset to YAML defaults prunes lidar_payload from lidar_scan with toast
+    at.button(key="reset_components_btn").click().run()
+    assert not at.exception
+    assert "lidar_scan" in at.session_state["active_activities"]
+    assert at.session_state["active_activities"]["lidar_scan"].component_modes == {}
+    assert len(at.toast) >= 1
+
+    # 9. Cross-reset: Delete radio.high in Section 3, then Section 4 Reset activities reconciles with toast
+    pruned_comp_df = at.session_state["comp_df"].copy()
+    pruned_comp_df = pruned_comp_df[
+        ~((pruned_comp_df["component"] == "radio") & (pruned_comp_df["mode"] == "high"))
+    ].reset_index(drop=True)
+    at.session_state["comp_df"] = pruned_comp_df
+    _click_button_by_label(at, "Apply component edits")
+    assert not at.exception
+
+    at.button(key="reset_activities_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert "lidar_scan" not in at.session_state["active_activities"]
+    assert "charging" in at.session_state["active_activities"]
+    assert "downlinking" in at.session_state["active_activities"]
+    assert "radio" not in at.session_state["active_activities"]["downlinking"].component_modes
+    assert len(at.toast) >= 1
+    assert _metric_value_by_label(at, "Mission verdict") == "HEALTHY"
+
+
+def test_add_component_dialog_new_component_add_mode_and_validation(project_root: Path) -> None:
+    """Verify Add component button placement, pending edit preservation, new component/mode modal, and validation."""
+    at = AppTest.from_file(str(project_root / "app.py"), default_timeout=45)
+    at.run()
+    assert not at.exception
+
+    # 1. "Add component" button sits directly next to "Apply component edits" in Section 3's form
+    button_labels = [b.label for b in at.button]
+    assert "Apply component edits" in button_labels
+    assert "Add component" in button_labels
+    assert button_labels.index("Add component") == button_labels.index("Apply component edits") + 1
+
+    # 2. Invalid pending table edit blocks dialog and shows inline Section 3 error
+    valid_comp_df = at.session_state["comp_df"].copy()
+    invalid_df = pd.concat([valid_comp_df, valid_comp_df.iloc[[0]]], ignore_index=True)
+    at.session_state["comp_df"] = invalid_df
+    _click_button_by_label(at, "Add component")
+    assert not at.exception
+    assert any(
+        "Component specification error" in (getattr(err.proto, "title", "") or err.value)
+        for err in at.error
+    )
+    assert not any(btn.key == "add_comp_submit_btn" for btn in at.button)
+
+    # 3. Valid pending table edit is preserved when clicking "Add component" and opening the modal
+    edited_df = valid_comp_df.copy()
+    edited_df.loc[(edited_df["component"] == "radio") & (edited_df["mode"] == "low"), "watts"] = 12.5
+    at.session_state["comp_df"] = edited_df
+    _click_button_by_label(at, "Add component")
+    assert not at.exception
+    assert not at.error
+    assert at.session_state["component_resolution"].components["radio"].modes["low"] == 12.5
+    assert any(btn.key == "add_comp_submit_btn" for btn in at.button)
+
+    # 4. Validation error inside dialog (duplicate/blank name) stays in dialog with inline error
+    at.text_input(key="add_comp_name").set_value("camera")
+    at.button(key="add_comp_submit_btn").click().run()
+    assert not at.exception
+    assert any(
+        "Cannot add component" in (getattr(err.proto, "title", "") or err.value)
+        for err in at.error
+    )
+    assert any(btn.key == "add_comp_submit_btn" for btn in at.button)
+
+    # 5. Add a brand-new component via the dialog
+    at.text_input(key="add_comp_name").set_value("star_tracker_2")
+    at.text_input(key="add_comp_notes").set_value("Redundant attitude sensor")
+    at.button(key="add_comp_submit_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert not any(btn.key == "add_comp_submit_btn" for btn in at.button)
+    star_tracker = at.session_state["component_resolution"].components["star_tracker_2"]
+    assert star_tracker.modes == {"off": 0.0, "active": 25.0}
+    assert star_tracker.default_mode == "off"
+    assert star_tracker.eclipse_mode is None
+    assert star_tracker.notes == "Redundant attitude sensor"
+
+    # 6. Re-open dialog, switch to "Add mode to existing", test duplicate error then add valid mode
+    _click_button_by_label(at, "Add component")
+    assert not at.exception
+    assert any(btn.key == "add_comp_submit_btn" for btn in at.button)
+
+    at.segmented_control(key="add_comp_action").select("Add mode to existing").run()
+    assert not at.exception
+
+    at.selectbox(key="add_mode_component").select("star_tracker_2")
+    at.text_input(key="add_mode_name").set_value("active")
+    at.button(key="add_comp_submit_btn").click().run()
+    assert not at.exception
+    assert any(
+        "Cannot add component" in (getattr(err.proto, "title", "") or err.value)
+        for err in at.error
+    )
+    assert any(btn.key == "add_comp_submit_btn" for btn in at.button)
+
+    at.selectbox(key="add_mode_component").select("star_tracker_2")
+    at.text_input(key="add_mode_name").set_value("boost")
+    at.number_input(key="add_mode_watts").set_value(42.0)
+    at.checkbox(key="add_mode_is_default").set_value(True)
+    at.checkbox(key="add_mode_is_eclipse").set_value(True)
+    at.button(key="add_comp_submit_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert not any(btn.key == "add_comp_submit_btn" for btn in at.button)
+    updated_st = at.session_state["component_resolution"].components["star_tracker_2"]
+    assert updated_st.modes["boost"] == 42.0
+    assert updated_st.default_mode == "boost"
+    assert updated_st.eclipse_mode == "boost"
+    assert updated_st.notes == "Redundant attitude sensor"
+    assert _metric_value_by_label(at, "Mission verdict") in {"HEALTHY", "DEAD"}

@@ -12,6 +12,7 @@ from ..models import ScenarioConfig, SpacecraftConfig
 from ..paths import default_spacecraft_path
 from ..results import SimulationResult
 from .cache import cached_load_spacecraft, cached_run_simulation, discover_presets
+from .sections_activities import render_activity_definitions_section
 from .sections_components import (
     render_component_spec_section,
     render_spacecraft_download_into,
@@ -23,6 +24,7 @@ from .sections_setup import (
 )
 from .sidebar import render_sidebar, render_sidebar_footer
 from .state import (
+    ACTIVITY_STATE,
     DASHBOARD_STATE,
     OrbitSummaryInfo,
     SidebarConfig,
@@ -295,7 +297,8 @@ def run_dashboard() -> None:
     bus_cfg = render_solar_battery_section()
     orbit_cfg, orbit_metrics_slot = render_orbit_geometry_section()
     yaml_download_slot = render_component_spec_section(base_spacecraft)
-    render_schedule_section(base_spacecraft)
+    render_activity_definitions_section(base_spacecraft)
+    render_schedule_section(ACTIVITY_STATE.active_activities(base_spacecraft))
     cfg = SidebarConfig(selected_preset=selected_preset, orbit=orbit_cfg, bus=bus_cfg)
 
     with st.skeleton(height=360):

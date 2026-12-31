@@ -15,6 +15,8 @@ import yaml
 from .models import (
     MAX_EVENTS,
     MAX_ORBITS,
+    VALID_BORESIGHTS,
+    VALID_POINTING_MODES,
     ActivityTemplate,
     ComponentSpec,
     OrbitSpec,
@@ -34,6 +36,16 @@ COMPONENT_TABLE_COLUMNS = [
     "notes",
     "_orig_component",
     "_orig_mode",
+]
+ACTIVITY_SUMMARY_COLUMNS = [
+    "Activity",
+    "Pointing",
+    "Boresight",
+    "Off-sun (°)",
+    "Component overrides",
+    "Sunlit load (W)",
+    "Eclipse load (W)",
+    "Description",
 ]
 
 
@@ -458,24 +470,189 @@ def _reconcile_component_modes(
     return updated, warnings
 
 
-def resolve_component_table_edits(
-    df: pd.DataFrame,
-    base_spacecraft: SpacecraftConfig,
-) -> ComponentTableResolution:
-    """Validate an edited component table, apply gentle defaults, and reconcile activity references."""
-    components, mode_renames = _parse_component_rows(df)
-
+def reconcile_activities_against_components(
+    activities: dict[str, ActivityTemplate],
+    components: dict[str, ComponentSpec],
+    mode_renames: dict[tuple[str, str], tuple[str, str]] | None = None,
+) -> tuple[dict[str, ActivityTemplate], list[str]]:
+    """Reconcile activity component-mode overrides against components and optional renames."""
+    renames = mode_renames or {}
     reconciled_activities: dict[str, ActivityTemplate] = {}
     warnings: list[str] = []
-    for act_name, act in base_spacecraft.activities.items():
+    for act_name, act in activities.items():
         new_modes, act_warnings = _reconcile_component_modes(
             act.component_modes,
             components,
-            mode_renames,
+            renames,
             f"Activity '{act_name}'",
         )
         warnings.extend(act_warnings)
         reconciled_activities[act_name] = dataclasses.replace(act, component_modes=new_modes)
+    return reconciled_activities, warnings
+
+
+def activities_to_summary_dataframe(
+    activities: dict[str, ActivityTemplate],
+    components: dict[str, ComponentSpec],
+) -> pd.DataFrame:
+    """Build a summary table of activity definitions with sunlit and eclipse bus loads."""
+    rows = []
+    for act_name, act in activities.items():
+        overrides = (
+            ", ".join(f"{comp_name}: {mode_name}" for comp_name, mode_name in act.component_modes.items())
+            if act.component_modes
+            else "—"
+        )
+        sunlit_w = sum(
+            comp.power_for_mode(act.component_modes.get(comp.name, comp.default_mode))
+            for comp in components.values()
+        )
+        eclipse_w = sum(
+            comp.power_for_mode(
+                act.component_modes.get(comp.name, comp.eclipse_mode or comp.default_mode)
+            )
+            for comp in components.values()
+        )
+        rows.append(
+            {
+                "Activity": act_name,
+                "Pointing": act.pointing,
+                "Boresight": act.boresight,
+                "Off-sun (°)": float(act.off_sun_deg),
+                "Component overrides": overrides,
+                "Sunlit load (W)": round(sunlit_w, 1),
+                "Eclipse load (W)": round(eclipse_w, 1),
+                "Description": act.description,
+            }
+        )
+    if not rows:
+        return pd.DataFrame(columns=ACTIVITY_SUMMARY_COLUMNS)
+    return pd.DataFrame(rows, columns=ACTIVITY_SUMMARY_COLUMNS)
+
+
+def _validate_activity_template(
+    template: ActivityTemplate,
+    components: dict[str, ComponentSpec],
+) -> ActivityTemplate:
+    new_name = template.name.strip()
+    if not new_name:
+        raise ValueError("Activity name cannot be blank.")
+    if template.pointing not in VALID_POINTING_MODES:
+        valid = ", ".join(sorted(VALID_POINTING_MODES))
+        raise ValueError(
+            f"Activity '{new_name}' has invalid pointing '{template.pointing}'; expected one of [{valid}]."
+        )
+    if template.boresight not in VALID_BORESIGHTS:
+        valid = ", ".join(sorted(VALID_BORESIGHTS))
+        raise ValueError(
+            f"Activity '{new_name}' has invalid boresight '{template.boresight}'; expected one of [{valid}]."
+        )
+    if isinstance(template.off_sun_deg, bool) or not math.isfinite(float(template.off_sun_deg)):
+        raise ValueError(f"Activity '{new_name}' off_sun_deg must be a finite number.")
+
+    clean_modes: dict[str, str] = {}
+    for comp_name, mode_name in template.component_modes.items():
+        if comp_name not in components:
+            raise ValueError(f"Activity '{new_name}' references unknown component '{comp_name}'.")
+        if mode_name not in components[comp_name].modes:
+            valid_modes = ", ".join(sorted(components[comp_name].modes))
+            raise ValueError(
+                f"Activity '{new_name}' references unknown mode '{mode_name}' for component "
+                f"'{comp_name}'; valid modes: [{valid_modes}]."
+            )
+        clean_modes[comp_name] = mode_name
+
+    return ActivityTemplate(
+        name=new_name,
+        pointing=template.pointing,
+        boresight=template.boresight,
+        component_modes=clean_modes,
+        off_sun_deg=float(template.off_sun_deg),
+        description=template.description.strip(),
+    )
+
+
+def upsert_activity_template(
+    activities: dict[str, ActivityTemplate],
+    components: dict[str, ComponentSpec],
+    *,
+    original_name: str | None,
+    template: ActivityTemplate,
+) -> dict[str, ActivityTemplate]:
+    """Validate and create, update, or rename an ActivityTemplate while preserving dict order."""
+    clean_template = _validate_activity_template(template, components)
+    new_name = clean_template.name
+
+    if original_name is not None and original_name not in activities:
+        raise ValueError(f"Activity '{original_name}' does not exist.")
+    if (original_name is None or new_name != original_name) and new_name in activities:
+        raise ValueError(f"Activity '{new_name}' already exists.")
+
+    if original_name is None:
+        return {**activities, new_name: clean_template}
+
+    updated: dict[str, ActivityTemplate] = {}
+    for existing_name, existing_act in activities.items():
+        if existing_name == original_name:
+            updated[new_name] = clean_template
+        else:
+            updated[existing_name] = existing_act
+    return updated
+
+
+def delete_activity_template(
+    activities: dict[str, ActivityTemplate],
+    name: str,
+    *,
+    protected_names: set[str] | None = None,
+) -> dict[str, ActivityTemplate]:
+    """Delete an ActivityTemplate by name, rejecting missing or protected activities."""
+    if protected_names and name in protected_names:
+        raise ValueError(f"Activity '{name}' is protected and cannot be deleted.")
+    if name not in activities:
+        raise ValueError(f"Activity '{name}' does not exist.")
+    return {act_name: act for act_name, act in activities.items() if act_name != name}
+
+
+def reconcile_schedule_df_for_activity_change(
+    events_df: pd.DataFrame,
+    *,
+    old_name: str,
+    new_name: str | None,
+) -> tuple[pd.DataFrame, int]:
+    """Update or drop rows in a schedule DataFrame when an activity is renamed or deleted."""
+    if events_df is None or events_df.empty or "activity" not in events_df.columns:
+        return (events_df.copy() if events_df is not None else pd.DataFrame()), 0
+
+    updated = events_df.copy()
+    mask = updated["activity"] == old_name
+    count = int(mask.sum())
+
+    if new_name is not None:
+        if new_name == old_name or count == 0:
+            return updated, 0
+        updated.loc[mask, "activity"] = new_name
+        return updated, count
+
+    filtered = updated.loc[~mask].reset_index(drop=True)
+    return filtered, count
+
+
+def resolve_component_table_edits(
+    df: pd.DataFrame,
+    base_spacecraft: SpacecraftConfig,
+    active_activities: dict[str, ActivityTemplate] | None = None,
+) -> ComponentTableResolution:
+    """Validate an edited component table, apply gentle defaults, and reconcile activity references."""
+    components, mode_renames = _parse_component_rows(df)
+    source_activities = (
+        active_activities if active_activities is not None else base_spacecraft.activities
+    )
+    reconciled_activities, warnings = reconcile_activities_against_components(
+        source_activities,
+        components,
+        mode_renames=mode_renames,
+    )
 
     normalized_df = _components_dict_to_dataframe(components)
     return ComponentTableResolution(
@@ -485,6 +662,133 @@ def resolve_component_table_edits(
         normalized_df=normalized_df,
         warnings=warnings,
     )
+
+
+def default_new_component_modes_df() -> pd.DataFrame:
+    """Return a starter operating-modes DataFrame for the Add Component dialog."""
+    return pd.DataFrame(
+        [
+            {"mode": "off", "watts": 0.0, "is_default": True, "is_eclipse": False},
+            {"mode": "active", "watts": 25.0, "is_default": False, "is_eclipse": False},
+        ],
+        columns=["mode", "watts", "is_default", "is_eclipse"],
+    )
+
+
+def append_new_component_to_dataframe(
+    comp_df: pd.DataFrame,
+    *,
+    component_name: str,
+    notes: str,
+    modes_df: pd.DataFrame,
+) -> pd.DataFrame:
+    """Validate and append a new component's operating modes to the component table DataFrame."""
+    name = _clean_optional_str(component_name)
+    if not name:
+        raise ValueError("Component name cannot be blank.")
+    if comp_df is not None and not comp_df.empty and "component" in comp_df.columns:
+        existing_components = {_clean_optional_str(val) for val in comp_df["component"]}
+        if name in existing_components:
+            raise ValueError(f"Component '{name}' already exists.")
+    if modes_df is None or modes_df.empty:
+        raise ValueError("Provide at least one operating mode for the new component.")
+
+    clean_notes = _clean_optional_str(notes)
+    rows = [
+        {
+            "component": name,
+            "mode": _clean_optional_str(row.get("mode")),
+            "watts": row.get("watts"),
+            "is_default": _parse_bool_flag(row.get("is_default")),
+            "is_eclipse": _parse_bool_flag(row.get("is_eclipse")),
+            "notes": clean_notes,
+            "_orig_component": "",
+            "_orig_mode": "",
+        }
+        for _, row in modes_df.iterrows()
+    ]
+    new_rows_df = pd.DataFrame(rows, columns=COMPONENT_TABLE_COLUMNS)
+    if comp_df is None or comp_df.empty:
+        return new_rows_df
+    return pd.concat([comp_df.copy(), new_rows_df], ignore_index=True)
+
+
+def _parse_mode_watts(raw_val: Any, comp: str, mode: str) -> float:
+    if raw_val is None or isinstance(raw_val, bool) or (not isinstance(raw_val, str) and pd.isna(raw_val)):
+        raise ValueError(f"Wattage for '{comp}' / '{mode}' must be a finite number >= 0.")
+    try:
+        watts_f = float(raw_val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Wattage for '{comp}' / '{mode}' must be a finite number >= 0, got {raw_val!r}."
+        ) from exc
+    if not math.isfinite(watts_f) or watts_f < 0.0:
+        raise ValueError(f"Wattage for '{comp}' / '{mode}' must be finite and >= 0, got {watts_f}.")
+    return watts_f
+
+
+def _first_non_empty_note(df: pd.DataFrame, comp_mask: pd.Series) -> str:
+    if "notes" not in df.columns:
+        return ""
+    for raw_note in df.loc[comp_mask, "notes"]:
+        cleaned = _clean_optional_str(raw_note)
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def append_mode_to_component_dataframe(  # pylint: disable=too-many-arguments
+    comp_df: pd.DataFrame,
+    *,
+    component_name: str,
+    mode_name: str,
+    watts: float,
+    is_default: bool = False,
+    is_eclipse: bool = False,
+) -> pd.DataFrame:
+    """Validate and append a new operating mode row to an existing component in the table DataFrame."""
+    comp = _clean_optional_str(component_name)
+    if not comp:
+        raise ValueError("Component name cannot be blank.")
+    if comp_df is None or comp_df.empty or "component" not in comp_df.columns:
+        raise ValueError(f"Component '{comp}' does not exist.")
+
+    updated = comp_df.copy()
+    comp_mask = updated["component"].map(_clean_optional_str) == comp
+    if not bool(comp_mask.any()):
+        raise ValueError(f"Component '{comp}' does not exist.")
+
+    mode = _clean_optional_str(mode_name)
+    if not mode:
+        raise ValueError("Mode name cannot be blank.")
+
+    existing_modes = {_clean_optional_str(val) for val in updated.loc[comp_mask, "mode"]}
+    if mode in existing_modes:
+        raise ValueError(f"Mode '{mode}' already exists for component '{comp}'.")
+
+    watts_f = _parse_mode_watts(watts, comp, mode)
+
+    if is_default:
+        updated.loc[comp_mask, "is_default"] = False
+    if is_eclipse:
+        updated.loc[comp_mask, "is_eclipse"] = False
+
+    new_row = pd.DataFrame(
+        [
+            {
+                "component": comp,
+                "mode": mode,
+                "watts": watts_f,
+                "is_default": bool(is_default),
+                "is_eclipse": bool(is_eclipse),
+                "notes": _first_non_empty_note(updated, comp_mask),
+                "_orig_component": "",
+                "_orig_mode": "",
+            }
+        ],
+        columns=COMPONENT_TABLE_COLUMNS,
+    )
+    return pd.concat([updated, new_row], ignore_index=True)
 
 
 def reconcile_scenario_component_refs(
