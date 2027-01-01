@@ -335,8 +335,9 @@ def format_verification_report(bench: HandCalcBenchmark) -> str:
     lines.extend(
         [
             "-" * 74,
-            "Note: The ~0.03 Wh (<0.01% SoC) residual reflects Basilisk's 3D conical",
-            "penumbra/umbra shadow model at 1 AU versus an idealized cylindrical shadow.",
+            "Note: The ~0.03 Wh (<0.01% SoC) residual reflects discrete timestep",
+            "sampling/period truncation (e.g. 0.98 s short at dt=2 s) plus Basilisk's",
+            "3D conical penumbra/umbra model versus an idealized cylindrical shadow.",
             "=" * 74,
         ]
     )

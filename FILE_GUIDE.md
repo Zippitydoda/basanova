@@ -21,7 +21,7 @@ The codebase is organized into strict, acyclic layers (enforced by automated tes
 | :--- | :--- |
 | `app.py` | Root Streamlit entry point (`streamlit run app.py`). Calls `basanova.dashboard.run_dashboard()` to launch the interactive Mission Studio web app. |
 | `run_power_sim.py` | Root CLI entry point (`python run_power_sim.py ...`). Delegates directly to `basanova.cli.main()` for running scenarios, `--verify`, and `--capacity-sweep` from the terminal. |
-| `pyproject.toml` | Package build and tooling configuration (`setuptools`, `src/` layout). Declares core dependencies (`bsk>=2.10,<3.0`, `numpy`, `pyyaml`), optional `[ui]` (`matplotlib`, `pandas`, `plotly`, `streamlit`) and `[dev]` (`pytest`, `pylint`, `mypy`) extras, the `basanova` console script, visualizer package-data assets, and settings for Pytest, Pylint (120-char lines), and Mypy. |
+| `pyproject.toml` | Package build and tooling configuration (`setuptools`, `src/` layout). Declares core dependencies (`bsk>=2.10,<3.0`, `numpy`, `pyyaml`), optional `[ui]` (`matplotlib`, `pandas`, `plotly`, `streamlit`), `[dev]` (`pytest`, `pylint`, `mypy`, `types-PyYAML`), and `[all]` (`basanova[ui,dev]`) extras, the `basanova` console script, visualizer package-data assets, and settings for Pytest, Pylint (120-char lines), and Mypy. |
 | `constraints.txt` | Cross-platform pinned versions for direct dependencies (`pip install -c constraints.txt -e ".[ui,dev]"`) without OS-specific packages. |
 | `requirements.txt` | Non-editable `.[ui]` dependency specification used by Streamlit Community Cloud to install `basanova` along with its UI extras and static visualizer assets from GitHub. |
 | `.python-version` | Pins the target Python version (`3.13`) for `uv`, `pyenv`, and GitHub Actions CI (Basilisk currently supports Python 3.10–3.14). |
@@ -29,6 +29,7 @@ The codebase is organized into strict, acyclic layers (enforced by automated tes
 | `.streamlit/config.toml` | Streamlit runtime and visual theme configuration: disables usage stats, sets `enableStaticServing = false`, and defines the mission-control orbital-blue dual light/dark Geist typography, spacing, and color palettes. |
 | `.github/workflows/ci.yml` | GitHub Actions CI pipeline triggered on pushes and pull requests to `main`. Installs `.[ui,dev]` on `ubuntu-latest` (Python from `.python-version`) and runs `pylint` (`10.00/10`), `mypy`, and `pytest -v`. |
 | `.agents/skills.json` | Configuration metadata referencing local agent skills used during development. |
+| `.devcontainer/devcontainer.json` | VS Code Dev Container / GitHub Codespaces configuration using `mcr.microsoft.com/devcontainers/python:1-3.11-bookworm` (within Basilisk's 3.10–3.14 range; `.python-version` pins `3.13` for local/CI), auto-installing `requirements.txt`, forwarding port `8501`, and launching `streamlit run app.py`. |
 | `README.md` | Top-level project documentation: architecture summary, installation, local dashboard & Streamlit Community Cloud deployment steps, CLI examples, scenario table, project structure, and physics equations/assumptions. |
 | `FILE_GUIDE.md` | This file-by-file architectural guide describing every tracked file, its responsibilities, and layer boundaries. |
 | `PROJECT_BRIEF.md` | Original project brief and requirements specification that guided feature scope and modeling goals. |

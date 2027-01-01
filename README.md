@@ -48,12 +48,12 @@ This editable install also registers the `basanova` CLI command (and `python -m 
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Inside the browser app (http://localhost:8501) you get a slim **Mission controls** sidebar (scenario preset selector, Reset Preset / Quiet Orbit, **Save run to comparison**, and live orbital summary) paired with a top-to-bottom workflow on the main page (inputs -> Mission Verdict & KPIs -> visuals -> collapsible analysis):
+Inside the browser app (http://localhost:8501) you get a slim **Mission controls** sidebar (scenario preset selector, **Reset preset** / **Quiet orbit**, **Save run to comparison**, and live orbital summary) paired with a top-to-bottom workflow on the main page (inputs -> Mission Verdict & KPIs -> visuals -> collapsible analysis):
 
 1. **Solar array & battery sizing**:
    - Peak solar power, battery capacity, and initial/minimum safe SoC sliders (using 3D cosine solar loss).
 2. **Orbit & geometry**:
-   - Altitude, Orbit Plane Presets (Equatorial i=0°, Mid-Inclination ISS i=51.6°, Polar Noon-Midnight i=90°, Omega=0°, Sun-Sync Dawn-Dusk i=97.4°, Omega=90° which clears Earth's shadow completely, and Custom Inclination / RAAN), number of orbits (responsive `st.grid`), and live derived orbital period / sunlit / eclipse metrics.
+   - Altitude, Orbit plane preset (`Equatorial (i=0°)`, `Mid-inclination ISS (i=51.6°)`, `Polar noon-midnight (i=90°, Ω=0°)`, `Sun-sync dawn-dusk (i=97.4°, Ω=90°)` — `97.4°` is the 500 km SSO inclination and clears Earth's shadow across 200–2000 km with the fixed `+X` Sun, and `Custom inclination / RAAN`), number of orbits (responsive `st.grid`), and live derived orbital period / sunlit / eclipse metrics.
 3. **Spacecraft component spec**:
    - Inline-editable component power draw table (`num_rows="fixed"`), **Apply component edits**, **Add component** modal (new component or new mode on existing), **Delete component** modal (whole component or single mode), **Reset to YAML defaults**, and drop-in **Download `spacecraft.yaml`**.
 4. **Activity definitions**:
@@ -158,7 +158,7 @@ For a file-by-file breakdown of responsibilities and layer boundaries, see [FILE
 - `requirements.txt` — Non-editable `.[ui]` package specification for Streamlit Community Cloud.
 - `configs/` — Baseline `spacecraft.yaml` and starter mission `scenarios/*.yaml`.
 - `src/basanova/`:
-  - `__init__.py` — Headless public library API (`load_spacecraft`, `load_scenario`, `run_simulation`, `verify_constant_load_single_orbit`, `run_pass_capacity_sweep`).
+  - `__init__.py`, `__main__.py` — Headless public library API (`load_spacecraft`, `load_scenario`, `run_simulation`, `verify_constant_load_single_orbit`, `run_pass_capacity_sweep`) and `python -m basanova` CLI entry point.
   - `constants.py` — Shared physical Earth/solar constants, circular orbital parameters, and orbit interval expansion.
   - `paths.py` — Wheel-safe resolution for `configs/` (`BASANOVA_CONFIG_DIR` env override, CWD, or repo root).
   - `models.py`, `results.py` — Pure-Python config dataclasses/loaders and simulation result schemas.
@@ -181,8 +181,8 @@ For a file-by-file breakdown of responsibilities and layer boundaries, see [FILE
 ## Physics, Equations & Modeling Assumptions
 
 - **Circular Two-Body Orbit:** Orbital radius $r = R_E + h$ and period $T = 2\pi\sqrt{r^3 / \mu_E}$, integrated by Basilisk `Spacecraft` + Earth point-mass gravity.
-- **Sun & Eclipse Geometry:** Fixed Sun at 1 AU along $+X$ (with `normalize_solar_distance: true` by default so LEO solar flux stays normalized to exact 1 AU). Basilisk `Eclipse` computes a 3D conical umbra/penumbra `shadowFactor` $\in [0, 1]$, compared against the idealized cylindrical shadow fraction $f_{\text{ecl}} = \frac{1}{\pi}\arcsin(R_E / r)$ in `--verify`.
-- **3D Attitude & Solar Cosine Loss:** Off-sun activities orient the camera/antenna boresight to the nadir or ground target via TRIAD and interpolate slews via rest-to-rest S-curve quaternion SLERP. `SimpleSolarPanel` computes $P_{\text{solar}} = \text{shadowFactor} \cdot P_{\max} \cdot \max(0, \hat{n}_N \cdot \hat{s}_N)$.
+- **Sun & Eclipse Geometry:** Fixed Sun at 1 AU along $+X$ (with `normalize_solar_distance: true` by default so LEO solar flux stays normalized to exact 1 AU). Basilisk `Eclipse` computes a 3D conical umbra/penumbra `shadowFactor` $\in [0, 1]$, compared in `--verify` against the equatorial ($\beta = 0$) circular cylindrical shadow fraction $f_{\text{ecl}} = \frac{1}{\pi}\arcsin(R_E / r)$. For general inclined/RAAN orbits with beta angle $\beta$, cylindrical eclipse occurs only when $|\beta| < \arcsin(R_E / r)$, with $f_{\text{ecl}} = \frac{1}{\pi}\arccos\!\left(\sqrt{1 - (R_E / r)^2}/\cos\beta\right)$ (used to place dawn shadow-exit start phases).
+- **3D Attitude & Solar Cosine Loss:** Earth-pointing modes (`nadir`, `ground_target`) orient the camera/antenna boresight via TRIAD while rolling the solar array toward the Sun; `off_sun` pointing tilts the solar array normal away from the Sun by `off_sun_deg`; and `slew` interpolates rest-to-rest cubic S-curve quaternion SLERP between neighboring attitudes. `SimpleSolarPanel` computes $P_{\text{solar}} = \text{shadowFactor} \cdot P_{\max} \cdot \max(0, \hat{n}_N \cdot \hat{s}_N)$ exactly when `normalize_solar_distance: true` (`false` applies the inverse-square $(1\text{ AU} / d)^2$ distance factor). Internally, panel area is derived as $A = P_{\max} / (S_0 \cdot \eta)$, so `solar_array.efficiency` cancels out and `max_power_w` directly sets peak sunlit output.
 - **Battery Energy Integration:** `SimpleBattery` integrates net bus power $P_{\text{net}} = P_{\text{solar}} - \sum_i P_i$ over each timestep, clamped to $[0, E_{\text{cap}}]$.
 - **Post-Breach Survival Verdict vs. Continuous Telemetry:** Crossing below `min_soc_pct` (default 30%) immediately latches the mission verdict (`healthy=False`, `limit_broken=True`, `first_breach_time_min`) and switches charts and the 3D cockpit to `dead (low battery)`. However, Basilisk intentionally continues integrating solar generation and component loads unlatched down to `[0, E_cap]` (`depleted_zero`) rather than flatlining at 30%. This preserves exact energy conservation and lets you distinguish a shallow transient dip (e.g., 29.5%) from complete battery exhaustion at 0%.
 - **Key Simplifications:** 100% battery charge/discharge efficiency (no Coulombic or DC-DC converter loss), no solar cell thermal/degradation derating, circular orbit without $J_2$ or atmospheric drag, fixed inertial Sun direction and non-rotating inertial Earth surface ground-target pins, and kinematic attitude slews (reaction wheel power is modeled in the power budget without torque-saturation dynamics).
