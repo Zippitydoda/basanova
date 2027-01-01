@@ -17,6 +17,7 @@ from .sections_components import (
     render_component_spec_section,
     render_spacecraft_download_into,
 )
+from .sections_schedule import render_schedule_section
 from .sections_setup import (
     render_orbit_geometry_section,
     render_orbit_metrics_into,
@@ -26,14 +27,13 @@ from .sidebar import render_sidebar, render_sidebar_footer
 from .state import (
     ACTIVITY_STATE,
     DASHBOARD_STATE,
+    MissionConfig,
     OrbitSummaryInfo,
-    SidebarConfig,
     StateKeys,
     assemble_active_configs,
     init_session_state,
 )
-from .tabs_analysis import render_capacity_tab, render_verify_tab
-from .tabs_mission import render_compare_tab, render_schedule_section
+from .tabs_analysis import render_capacity_tab, render_compare_tab, render_verify_tab
 from .tabs_visuals import render_telemetry_tab, render_viz_tab
 
 VISUAL_VIZ = ":material/public: 3D orbit visualizer"
@@ -62,7 +62,7 @@ def _sparkline(series: np.ndarray, max_points: int = 48) -> list[float]:
 def _render_mission_badges(
     result: SimulationResult,
     active_scenario: ScenarioConfig,
-    cfg: SidebarConfig,
+    cfg: MissionConfig,
     orbit_info: OrbitSummaryInfo,
 ) -> None:
     summary = result.summary
@@ -87,7 +87,7 @@ def _render_mission_badges(
 def _render_kpis(
     result: SimulationResult,
     active_scenario: ScenarioConfig,
-    cfg: SidebarConfig,
+    cfg: MissionConfig,
     orbit_info: OrbitSummaryInfo,
 ) -> None:
     summary = result.summary
@@ -205,7 +205,7 @@ def _render_kpis(
         )
 
 
-def _render_analysis_drawer(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig) -> None:
+def _render_analysis_drawer(active_spacecraft: SpacecraftConfig, cfg: MissionConfig) -> None:
     analysis_exp = st.expander(
         "Analysis & verification",
         icon=":material/analytics:",
@@ -236,7 +236,7 @@ def _render_analysis_drawer(active_spacecraft: SpacecraftConfig, cfg: SidebarCon
 
 def build_active_simulation(
     base_spacecraft: SpacecraftConfig,
-    cfg: SidebarConfig,
+    cfg: MissionConfig,
     presets: dict[str, Path],
 ) -> tuple[SpacecraftConfig, ScenarioConfig, SimulationResult]:
     """Assemble active configs from dashboard state, execute Basilisk, and guard UI errors."""
@@ -299,7 +299,7 @@ def run_dashboard() -> None:
     yaml_download_slot = render_component_spec_section(base_spacecraft)
     render_activity_definitions_section(base_spacecraft)
     render_schedule_section(ACTIVITY_STATE.active_activities(base_spacecraft))
-    cfg = SidebarConfig(selected_preset=selected_preset, orbit=orbit_cfg, bus=bus_cfg)
+    cfg = MissionConfig(selected_preset=selected_preset, orbit=orbit_cfg, bus=bus_cfg)
 
     with st.skeleton(height=360):
         active_spacecraft, active_scenario, result = build_active_simulation(base_spacecraft, cfg, presets)

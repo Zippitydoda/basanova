@@ -9,7 +9,7 @@ import streamlit as st
 from .state import (
     DASHBOARD_STATE,
     BusSizingSettings,
-    OrbitSidebarSettings,
+    OrbitSettings,
     OrbitSummaryInfo,
     StateKeys,
 )
@@ -61,7 +61,7 @@ def render_solar_battery_section() -> BusSizingSettings:
     )
 
 
-def render_orbit_geometry_section() -> tuple[OrbitSidebarSettings, Any]:
+def render_orbit_geometry_section() -> tuple[OrbitSettings, Any]:
     """Render Section 2 (Orbit & geometry) and return orbit settings plus a slot for derived metrics."""
     DASHBOARD_STATE.sync_orbit_type_from_angles()
     with st.container(border=True):
@@ -112,7 +112,7 @@ def render_orbit_geometry_section() -> tuple[OrbitSidebarSettings, Any]:
 
         orbit_metrics_slot = st.empty()
 
-    orbit_cfg = OrbitSidebarSettings(
+    orbit_cfg = OrbitSettings(
         altitude_km=float(altitude_km),
         inclination_deg=float(inclination_deg),
         raan_deg=float(raan_deg),

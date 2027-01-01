@@ -13,8 +13,8 @@ from .state import (
     DASHBOARD_STATE,
     MAX_PIN_LABEL_CHARS,
     MAX_PINNED_RUNS,
+    MissionConfig,
     OrbitSummaryInfo,
-    SidebarConfig,
     StateKeys,
 )
 
@@ -72,7 +72,7 @@ def render_sidebar(base_spacecraft: SpacecraftConfig, presets: dict[str, Path]) 
 
 def render_sidebar_footer(
     result: SimulationResult,
-    cfg: SidebarConfig,
+    cfg: MissionConfig,
     orbit_info: OrbitSummaryInfo,
 ) -> None:
     """Render run comparison pinning and live orbital summary at the bottom of the sidebar."""

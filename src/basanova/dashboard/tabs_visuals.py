@@ -8,14 +8,14 @@ from ..dashboard_helpers import config_cache_key
 from ..models import ScenarioConfig, SpacecraftConfig
 from ..results import SimulationResult
 from .cache import active_theme_type, cached_realtime_viz_html, cached_telemetry_figure
-from .state import SidebarConfig, StateKeys
+from .state import MissionConfig, StateKeys
 
 
 def render_viz_tab(
     result: SimulationResult,
     active_spacecraft: SpacecraftConfig,
     active_scenario: ScenarioConfig,
-    cfg: SidebarConfig,
+    cfg: MissionConfig,
 ) -> None:
     """Render the isolated HTML5 Canvas 3D/2D orbit and attitude visualizer."""
     sim_key = config_cache_key(active_spacecraft, active_scenario)

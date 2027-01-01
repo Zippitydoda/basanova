@@ -1,4 +1,4 @@
-"""Dashboard tabs for per-orbit pass-capacity sweeps and analytical verification benchmarks."""
+"""Dashboard tabs for run comparison, pass-capacity sweeps, and analytical verification."""
 
 from __future__ import annotations
 
@@ -10,17 +10,87 @@ from ..capacity import (
     PassTimingSpec,
     usable_orbit_min,
 )
-from ..dashboard_helpers import config_cache_key
+from ..dashboard_helpers import comparison_summary_df, config_cache_key
 from ..models import SpacecraftConfig
 from ..verification import build_constant_load_benchmark_configs, verification_summary_rows
 from .cache import (
     active_theme_type,
     cached_capacity_sweep_figure,
+    cached_comparison_figure,
     cached_pass_capacity_sweep,
     cached_telemetry_figure,
     cached_verify,
 )
-from .state import DASHBOARD_STATE, SidebarConfig, StateKeys
+from .state import DASHBOARD_STATE, MissionConfig, StateKeys
+
+
+def _render_compare_results() -> None:
+    pinned_runs = DASHBOARD_STATE.pinned_runs
+    all_labels = [label for label, _ in pinned_runs]
+    filter_cols = st.columns([4, 1], vertical_alignment="bottom")
+    chosen_labels = filter_cols[0].multiselect(
+        "Displayed runs",
+        options=all_labels,
+        default=all_labels,
+        filter_mode=None,
+        key=StateKeys.COMPARE_DISPLAYED_RUNS,
+    )
+    filter_cols[1].button(
+        "Clear all pinned runs",
+        icon=":material/delete_sweep:",
+        width="stretch",
+        key=StateKeys.CLEAR_PINNED_RUNS_BTN,
+        on_click=DASHBOARD_STATE.clear_pinned_runs,
+    )
+
+    filtered_runs = [(label, result) for label, result in pinned_runs if label in chosen_labels]
+    if filtered_runs:
+        compare_key = "|".join(
+            f"{label}:{config_cache_key(result.spacecraft, result.scenario)}" for label, result in filtered_runs
+        )
+        with st.container(border=True):
+            st.markdown("**Run summary table**")
+            st.dataframe(
+                comparison_summary_df(filtered_runs),
+                hide_index=True,
+                key=StateKeys.COMPARE_SUMMARY_DF,
+                column_config={
+                    "Min SoC (%)": st.column_config.ProgressColumn(
+                        "Min SoC", min_value=0.0, max_value=100.0, format="%.1f%%"
+                    ),
+                    "Final SoC (%)": st.column_config.ProgressColumn(
+                        "Final SoC", min_value=0.0, max_value=100.0, format="%.1f%%"
+                    ),
+                },
+                alt=f"Side-by-side power and SoC summary across {len(filtered_runs)} pinned runs",
+            )
+        with st.container(border=True):
+            st.markdown("**Overlaid battery & solar comparison**")
+            st.plotly_chart(
+                cached_comparison_figure(
+                    filtered_runs,
+                    compare_key,
+                    "orbits",
+                    theme=active_theme_type(),
+                ),
+                key=StateKeys.COMPARE_CHART,
+                alt=f"Overlaid battery SoC and solar generation comparison across {len(filtered_runs)} pinned runs",
+            )
+
+
+@st.fragment
+def render_compare_tab() -> None:
+    """Render pinned-runs summary table and overlaid multi-run comparison plots."""
+    if not DASHBOARD_STATE.pinned_runs:
+        st.info(
+            "Adjust parameters and click **Save run to comparison** in the sidebar to compare "
+            "multiple runs side by side.",
+            title="No runs pinned yet",
+            icon=":material/bookmarks:",
+        )
+        return
+
+    _render_compare_results()
 
 
 def _render_capacity_truncation_notice(
@@ -45,7 +115,7 @@ def _render_capacity_truncation_notice(
 
 
 @st.fragment
-def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: SidebarConfig) -> None:
+def render_capacity_tab(active_spacecraft: SpacecraftConfig, cfg: MissionConfig) -> None:
     """Render the interactive per-orbit pass-capacity sweep controls, table, and chart."""
     with st.container(border=True):
         st.subheader("Per-orbit pass capacity", icon=":material/speed:", anchor=False)

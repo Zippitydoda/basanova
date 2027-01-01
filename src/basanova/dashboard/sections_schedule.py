@@ -1,4 +1,4 @@
-"""Dashboard sections for live mission schedule editing and multi-run comparison."""
+"""Main-page Section 5 for editing the mission activity schedule, colors, and event modals."""
 
 from __future__ import annotations
 
@@ -10,8 +10,6 @@ import streamlit as st
 from ..dashboard_helpers import (
     NewEventInput,
     append_event_to_dataframe,
-    comparison_summary_df,
-    config_cache_key,
     dataframe_to_events,
     delete_events_from_dataframe,
 )
@@ -23,9 +21,7 @@ from ..telemetry_utils import (
     default_activity_color,
     normalize_color_value,
 )
-from .cache import active_theme_type, cached_comparison_figure
 from .state import DASHBOARD_STATE, StateKeys
-
 
 _COLOR_OPTION_BADGES: dict[str, str] = {
     "Cyan": "🔵",
@@ -400,72 +396,3 @@ def render_schedule_section(active_activities: dict[str, ActivityTemplate]) -> N
             key=StateKeys.DELETE_EVENT_BTN,
         ):
             _open_delete_event_dialog()
-
-
-def _render_compare_results() -> None:
-    pinned_runs = DASHBOARD_STATE.pinned_runs
-    all_labels = [label for label, _ in pinned_runs]
-    filter_cols = st.columns([4, 1], vertical_alignment="bottom")
-    chosen_labels = filter_cols[0].multiselect(
-        "Displayed runs",
-        options=all_labels,
-        default=all_labels,
-        filter_mode=None,
-        key=StateKeys.COMPARE_DISPLAYED_RUNS,
-    )
-    filter_cols[1].button(
-        "Clear all pinned runs",
-        icon=":material/delete_sweep:",
-        width="stretch",
-        key=StateKeys.CLEAR_PINNED_RUNS_BTN,
-        on_click=DASHBOARD_STATE.clear_pinned_runs,
-    )
-
-    filtered_runs = [(label, result) for label, result in pinned_runs if label in chosen_labels]
-    if filtered_runs:
-        compare_key = "|".join(
-            f"{label}:{config_cache_key(result.spacecraft, result.scenario)}" for label, result in filtered_runs
-        )
-        with st.container(border=True):
-            st.markdown("**Run summary table**")
-            st.dataframe(
-                comparison_summary_df(filtered_runs),
-                hide_index=True,
-                key=StateKeys.COMPARE_SUMMARY_DF,
-                column_config={
-                    "Min SoC (%)": st.column_config.ProgressColumn(
-                        "Min SoC", min_value=0.0, max_value=100.0, format="%.1f%%"
-                    ),
-                    "Final SoC (%)": st.column_config.ProgressColumn(
-                        "Final SoC", min_value=0.0, max_value=100.0, format="%.1f%%"
-                    ),
-                },
-                alt=f"Side-by-side power and SoC summary across {len(filtered_runs)} pinned runs",
-            )
-        with st.container(border=True):
-            st.markdown("**Overlaid battery & solar comparison**")
-            st.plotly_chart(
-                cached_comparison_figure(
-                    filtered_runs,
-                    compare_key,
-                    "orbits",
-                    theme=active_theme_type(),
-                ),
-                key=StateKeys.COMPARE_CHART,
-                alt=f"Overlaid battery SoC and solar generation comparison across {len(filtered_runs)} pinned runs",
-            )
-
-
-@st.fragment
-def render_compare_tab() -> None:
-    """Render pinned-runs summary table and overlaid multi-run comparison plots."""
-    if not DASHBOARD_STATE.pinned_runs:
-        st.info(
-            "Adjust parameters and click **Save run to comparison** in the sidebar to compare "
-            "multiple runs side by side.",
-            title="No runs pinned yet",
-            icon=":material/bookmarks:",
-        )
-        return
-
-    _render_compare_results()

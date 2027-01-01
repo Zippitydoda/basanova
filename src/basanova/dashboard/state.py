@@ -54,9 +54,9 @@ __all__ = [
     "BusSizingSettings",
     "ComponentSpecState",
     "DashboardState",
-    "OrbitSidebarSettings",
+    "MissionConfig",
+    "OrbitSettings",
     "OrbitSummaryInfo",
-    "SidebarConfig",
     "StateKeys",
     "assemble_active_configs",
     "cached_capacity_sweep_figure",
@@ -87,7 +87,7 @@ ORBIT_TYPE_PRESETS: dict[str, tuple[float, float]] = {
 
 
 @dataclass(frozen=True)
-class OrbitSidebarSettings:
+class OrbitSettings:
     """Orbit parameters selected in the dashboard."""
 
     altitude_km: float
@@ -125,11 +125,11 @@ class BusSizingSettings:
 
 
 @dataclass(frozen=True)
-class SidebarConfig:
+class MissionConfig:
     """Grouped dashboard selections for the active simulation."""
 
     selected_preset: str
-    orbit: OrbitSidebarSettings
+    orbit: OrbitSettings
     bus: BusSizingSettings
 
 
@@ -848,7 +848,7 @@ def init_session_state(base_spacecraft: SpacecraftConfig, presets: dict[str, Pat
 
 def assemble_active_configs(
     base_spacecraft: SpacecraftConfig,
-    cfg: SidebarConfig,
+    cfg: MissionConfig,
 ) -> tuple[SpacecraftConfig, ScenarioConfig]:
     """Assemble validated active spacecraft and scenario configs from dashboard state."""
     base_scenario = DASHBOARD_STATE.base_scenario
