@@ -7,6 +7,7 @@ from typing import Any
 import streamlit as st
 
 from ..dashboard_helpers import (
+    NewModeInput,
     append_mode_to_component_dataframe,
     append_new_component_to_dataframe,
     default_new_component_modes_df,
@@ -123,11 +124,13 @@ def _build_added_component_df(
     target_comp, mode_name, watts, is_default, is_eclipse = mode_fields
     return append_mode_to_component_dataframe(
         DASHBOARD_STATE.comp_df,
-        component_name=target_comp,
-        mode_name=mode_name,
-        watts=watts,
-        is_default=is_default,
-        is_eclipse=is_eclipse,
+        NewModeInput(
+            component_name=target_comp,
+            mode_name=mode_name,
+            watts=watts,
+            is_default=is_default,
+            is_eclipse=is_eclipse,
+        ),
     )
 
 

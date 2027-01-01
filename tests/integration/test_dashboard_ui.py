@@ -26,6 +26,7 @@ from basanova.dashboard.state import (
     discover_presets,
 )
 from basanova.dashboard_helpers import (
+    BusOverrides,
     apply_bus_overrides,
     config_cache_key,
     dataframe_to_events,
@@ -548,8 +549,10 @@ def test_activity_definitions_create_export_validation_and_persistence(project_r
     base_sc = cached_load_spacecraft(str(default_spacecraft_path()))
     exported_sc = apply_bus_overrides(
         base_sc,
-        components_override=at.session_state["component_resolution"].components,
-        activities_override=at.session_state["active_activities"],
+        BusOverrides(
+            components_override=at.session_state["component_resolution"].components,
+            activities_override=at.session_state["active_activities"],
+        ),
     )
     yaml_text = spacecraft_to_yaml(exported_sc)
     assert "lidar_scan:" in yaml_text

@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from ..dashboard_helpers import (
+    NewEventInput,
     append_event_to_dataframe,
     comparison_summary_df,
     config_cache_key,
@@ -244,12 +245,14 @@ def _open_add_event_dialog(active_activities: dict[str, ActivityTemplate]) -> No
         try:
             updated_df = append_event_to_dataframe(
                 DASHBOARD_STATE.events_df,
-                orbit=orbit_val,
-                start_min=float(start_min),
-                duration_min=float(duration_min),
-                activity=activity_val,
-                color=AUTO_COLOR_LABEL if color_val == act_default_color else color_val,
-                label=label_val,
+                NewEventInput(
+                    orbit=orbit_val,
+                    start_min=float(start_min),
+                    duration_min=float(duration_min),
+                    activity=activity_val,
+                    color=AUTO_COLOR_LABEL if color_val == act_default_color else color_val,
+                    label=label_val,
+                ),
             )
         except ValueError as exc:
             st.error(

@@ -17,7 +17,10 @@ from basanova.dashboard_helpers import (
     COMPONENT_TABLE_COLUMNS,
     EVENT_TABLE_COLUMNS,
     MAX_ORBIT_SELECTOR_ITEMS,
+    BusOverrides,
     ComponentTableResolution,
+    NewEventInput,
+    NewModeInput,
     ScenarioUpdate,
     activities_to_summary_dataframe,
     append_event_to_dataframe,
@@ -86,10 +89,12 @@ def test_dashboard_helpers_roundtrip_and_overrides(
     overrides = dataframe_to_component_overrides(comp_df)
     updated_sc = apply_bus_overrides(
         spacecraft_cfg,
-        max_solar_power_w=260.0,
-        battery_capacity_wh=600.0,
-        min_soc_pct=25.0,
-        component_watt_overrides=overrides,
+        BusOverrides(
+            max_solar_power_w=260.0,
+            battery_capacity_wh=600.0,
+            min_soc_pct=25.0,
+            component_watt_overrides=overrides,
+        ),
     )
     assert updated_sc.solar_array.max_power_w == 260.0
     assert updated_sc.battery.capacity_wh == 600.0
@@ -440,8 +445,10 @@ def test_resolve_component_table_add_and_gentle_defaults(spacecraft_cfg: Spacecr
 
     updated_sc = apply_bus_overrides(
         spacecraft_cfg,
-        components_override=res.components,
-        activities_override=res.activities,
+        BusOverrides(
+            components_override=res.components,
+            activities_override=res.activities,
+        ),
     )
     assert "star_camera" in updated_sc.components
     assert updated_sc.components["radio"].power_for_mode("beacon") == 5.0
@@ -482,8 +489,10 @@ def test_resolve_component_table_renames_and_deletes_reconcile_activities(
     # Resulting spacecraft passes full validation
     updated_sc = apply_bus_overrides(
         spacecraft_cfg,
-        components_override=res.components,
-        activities_override=res.activities,
+        BusOverrides(
+            components_override=res.components,
+            activities_override=res.activities,
+        ),
     )
     assert updated_sc.activities["imaging"].component_modes["camera"] == "burst"
 
@@ -561,8 +570,10 @@ def test_reconcile_scenario_component_refs(spacecraft_cfg: SpacecraftConfig) -> 
     res = resolve_component_table_edits(df, spacecraft_cfg)
     updated_sc = apply_bus_overrides(
         spacecraft_cfg,
-        components_override=res.components,
-        activities_override=res.activities,
+        BusOverrides(
+            components_override=res.components,
+            activities_override=res.activities,
+        ),
     )
 
     scenario = ScenarioConfig(
@@ -624,11 +635,13 @@ def test_spacecraft_to_yaml_roundtrip(
     )
     edited_sc = apply_bus_overrides(
         spacecraft_cfg,
-        max_solar_power_w=275.0,
-        battery_capacity_wh=640.0,
-        min_soc_pct=22.5,
-        components_override=custom_components,
-        activities_override=custom_activities,
+        BusOverrides(
+            max_solar_power_w=275.0,
+            battery_capacity_wh=640.0,
+            min_soc_pct=22.5,
+            components_override=custom_components,
+            activities_override=custom_activities,
+        ),
     )
 
     yaml_text = spacecraft_to_yaml(edited_sc)
@@ -750,8 +763,10 @@ def test_reconcile_activities_against_components_and_active_activities(
     # Resulting spacecraft passes full validation
     updated_sc = apply_bus_overrides(
         spacecraft_cfg,
-        components_override=res.components,
-        activities_override=res.activities,
+        BusOverrides(
+            components_override=res.components,
+            activities_override=res.activities,
+        ),
     )
     assert updated_sc.activities["beacon_pass"].component_modes == {"radio": "tx_high"}
 
@@ -1028,8 +1043,10 @@ def test_append_new_component_to_dataframe_roundtrip_and_immutability(
 
     updated_sc = apply_bus_overrides(
         spacecraft_cfg,
-        components_override=res.components,
-        activities_override=res.activities,
+        BusOverrides(
+            components_override=res.components,
+            activities_override=res.activities,
+        ),
     )
     assert updated_sc.components["lidar"].power_for_mode("scan") == pytest.approx(42.5)
 
@@ -1101,11 +1118,13 @@ def test_append_mode_to_component_dataframe_flags_notes_and_roundtrip(
     # Add a mode that becomes both the new default and new eclipse mode
     updated_df = append_mode_to_component_dataframe(
         base_df,
-        component_name="  heaters ",
-        mode_name="  boost ",
-        watts=35.0,
-        is_default=True,
-        is_eclipse=True,
+        NewModeInput(
+            component_name="  heaters ",
+            mode_name="  boost ",
+            watts=35.0,
+            is_default=True,
+            is_eclipse=True,
+        ),
     )
 
     assert len(base_df) == orig_len  # input DataFrame not mutated
@@ -1128,11 +1147,13 @@ def test_append_mode_to_component_dataframe_flags_notes_and_roundtrip(
     # Adding a non-default, non-eclipse mode leaves existing flags untouched
     second_df = append_mode_to_component_dataframe(
         updated_df,
-        component_name="heaters",
-        mode_name="standby",
-        watts=2.5,
-        is_default=False,
-        is_eclipse=False,
+        NewModeInput(
+            component_name="heaters",
+            mode_name="standby",
+            watts=2.5,
+            is_default=False,
+            is_eclipse=False,
+        ),
     )
     second_heaters = second_df[second_df["component"] == "heaters"]
     assert list(second_heaters.loc[second_heaters["is_default"], "mode"]) == ["boost"]
@@ -1156,50 +1177,38 @@ def test_append_mode_to_component_dataframe_validation_errors(
     with pytest.raises(ValueError, match="blank"):
         append_mode_to_component_dataframe(
             base_df,
-            component_name="   ",
-            mode_name="beacon",
-            watts=5.0,
+            NewModeInput(component_name="   ", mode_name="beacon", watts=5.0),
         )
 
     with pytest.raises(ValueError, match="does not exist"):
         append_mode_to_component_dataframe(
             base_df,
-            component_name="nonexistent_comp",
-            mode_name="beacon",
-            watts=5.0,
+            NewModeInput(component_name="nonexistent_comp", mode_name="beacon", watts=5.0),
         )
 
     with pytest.raises(ValueError, match="does not exist"):
         append_mode_to_component_dataframe(
             pd.DataFrame(columns=COMPONENT_TABLE_COLUMNS),
-            component_name="radio",
-            mode_name="beacon",
-            watts=5.0,
+            NewModeInput(component_name="radio", mode_name="beacon", watts=5.0),
         )
 
     with pytest.raises(ValueError, match="blank"):
         append_mode_to_component_dataframe(
             base_df,
-            component_name="radio",
-            mode_name="   ",
-            watts=5.0,
+            NewModeInput(component_name="radio", mode_name="   ", watts=5.0),
         )
 
     with pytest.raises(ValueError, match="already exists"):
         append_mode_to_component_dataframe(
             base_df,
-            component_name="radio",
-            mode_name="  high  ",
-            watts=50.0,
+            NewModeInput(component_name="radio", mode_name="  high  ", watts=50.0),
         )
 
     for bad_watts in (-0.1, float("nan"), float("inf"), float("-inf"), True):
         with pytest.raises(ValueError, match="[Ww]attage"):
             append_mode_to_component_dataframe(
                 base_df,
-                component_name="radio",
-                mode_name="beacon",
-                watts=bad_watts,
+                NewModeInput(component_name="radio", mode_name="beacon", watts=bad_watts),
             )
 
 
@@ -1263,7 +1272,7 @@ def test_upsert_activity_auto_color_preservation_and_yaml_roundtrip(
     )
     assert renamed["custom_scan_v2"].color == color1
 
-    updated_sc = apply_bus_overrides(spacecraft_cfg, activities_override=renamed)
+    updated_sc = apply_bus_overrides(spacecraft_cfg, BusOverrides(activities_override=renamed))
     out_file = tmp_path / "spacecraft_color.yaml"
     out_file.write_text(spacecraft_to_yaml(updated_sc), encoding="utf-8")
     reloaded = load_spacecraft(out_file)
@@ -1276,10 +1285,12 @@ def test_append_event_to_dataframe_valid_and_roundtrip() -> None:
     empty_df = events_to_dataframe([])
     df1 = append_event_to_dataframe(
         empty_df,
-        orbit="  1, 3 ",
-        start_min=0.0,
-        duration_min=5.5,
-        activity="  imaging  ",
+        NewEventInput(
+            orbit="  1, 3 ",
+            start_min=0.0,
+            duration_min=5.5,
+            activity="  imaging  ",
+        ),
     )
     assert empty_df.empty  # input DataFrame not mutated
     assert list(df1.columns) == EVENT_TABLE_COLUMNS
@@ -1296,12 +1307,14 @@ def test_append_event_to_dataframe_valid_and_roundtrip() -> None:
     # Append a second event with named color, custom label, and absolute orbit
     df2 = append_event_to_dataframe(
         df1,
-        orbit=" ABSOLUTE ",
-        start_min=15.0,
-        duration_min=10.0,
-        activity="downlinking",
-        color="cyan",
-        label="  X-Band Pass  ",
+        NewEventInput(
+            orbit=" ABSOLUTE ",
+            start_min=15.0,
+            duration_min=10.0,
+            activity="downlinking",
+            color="cyan",
+            label="  X-Band Pass  ",
+        ),
     )
     assert len(df1) == 1
     assert len(df2) == 2
@@ -1341,12 +1354,14 @@ def test_append_event_to_dataframe_preserves_existing_base_metadata() -> None:
     base_df = events_to_dataframe(base_events)
     updated_df = append_event_to_dataframe(
         base_df,
-        orbit="2",
-        start_min=10.0,
-        duration_min=4.0,
-        activity="downlinking",
-        color="#ec4899",
-        label="New DL",
+        NewEventInput(
+            orbit="2",
+            start_min=10.0,
+            duration_min=4.0,
+            activity="downlinking",
+            color="#ec4899",
+            label="New DL",
+        ),
     )
     assert len(updated_df) == 2
     assert updated_df.loc[1, "orbit"] == "2"
@@ -1367,10 +1382,12 @@ def test_append_event_to_dataframe_invalid_orbit(bad_orbit: str) -> None:
     with pytest.raises(ValueError, match="Invalid orbit selector"):
         append_event_to_dataframe(
             events_to_dataframe([]),
-            orbit=bad_orbit,
-            start_min=1.0,
-            duration_min=2.0,
-            activity="imaging",
+            NewEventInput(
+                orbit=bad_orbit,
+                start_min=1.0,
+                duration_min=2.0,
+                activity="imaging",
+            ),
         )
 
 
@@ -1381,23 +1398,33 @@ def test_append_event_to_dataframe_validation_errors() -> None:
     for bad_start in (-0.1, float("nan"), float("inf"), float("-inf"), True):
         with pytest.raises(ValueError, match="start_min"):
             append_event_to_dataframe(
-                empty_df, orbit="all", start_min=bad_start, duration_min=5.0, activity="imaging"
+                empty_df,
+                NewEventInput(orbit="all", start_min=bad_start, duration_min=5.0, activity="imaging"),
             )
 
     for bad_dur in (0.0, -2.0, float("nan"), float("inf"), True):
         with pytest.raises(ValueError, match="duration_min"):
             append_event_to_dataframe(
-                empty_df, orbit="all", start_min=1.0, duration_min=bad_dur, activity="imaging"
+                empty_df,
+                NewEventInput(orbit="all", start_min=1.0, duration_min=bad_dur, activity="imaging"),
             )
 
     with pytest.raises(ValueError, match="activity"):
         append_event_to_dataframe(
-            empty_df, orbit="all", start_min=1.0, duration_min=5.0, activity="   "
+            empty_df,
+            NewEventInput(orbit="all", start_min=1.0, duration_min=5.0, activity="   "),
         )
 
     with pytest.raises(ValueError, match="Invalid color"):
         append_event_to_dataframe(
-            empty_df, orbit="all", start_min=1.0, duration_min=5.0, activity="imaging", color="chartreuse"
+            empty_df,
+            NewEventInput(
+                orbit="all",
+                start_min=1.0,
+                duration_min=5.0,
+                activity="imaging",
+                color="chartreuse",
+            ),
         )
 
     full_df = pd.DataFrame(
@@ -1405,7 +1432,8 @@ def test_append_event_to_dataframe_validation_errors() -> None:
     )
     with pytest.raises(ValueError, match="safety limit"):
         append_event_to_dataframe(
-            full_df, orbit="all", start_min=1.0, duration_min=5.0, activity="imaging"
+            full_df,
+            NewEventInput(orbit="all", start_min=1.0, duration_min=5.0, activity="imaging"),
         )
 
 

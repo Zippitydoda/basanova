@@ -12,6 +12,7 @@ import streamlit as st
 
 from ..capacity import CapacitySweepResult
 from ..dashboard_helpers import (
+    BusOverrides,
     ComponentTableResolution,
     ScenarioUpdate,
     apply_bus_overrides,
@@ -855,11 +856,13 @@ def assemble_active_configs(
     active_activities = ACTIVITY_STATE.active_activities(base_spacecraft)
     active_spacecraft = apply_bus_overrides(
         base_spacecraft,
-        max_solar_power_w=cfg.bus.max_solar_w,
-        battery_capacity_wh=cfg.bus.battery_wh,
-        min_soc_pct=cfg.bus.min_soc_limit,
-        components_override=resolution.components if resolution is not None else None,
-        activities_override=active_activities,
+        BusOverrides(
+            max_solar_power_w=cfg.bus.max_solar_w,
+            battery_capacity_wh=cfg.bus.battery_wh,
+            min_soc_pct=cfg.bus.min_soc_limit,
+            components_override=resolution.components if resolution is not None else None,
+            activities_override=active_activities,
+        ),
     )
     active_events = dataframe_to_events(
         DASHBOARD_STATE.events_df,
