@@ -53,14 +53,18 @@ Inside the browser app (http://localhost:8501) you get a slim **Mission controls
 1. **Solar array & battery sizing**:
    - Peak solar power, battery capacity, and initial/minimum safe SoC sliders (using 3D cosine solar loss).
 2. **Orbit & geometry**:
-   - Altitude, Orbit Plane Presets (Equatorial i=0°, Mid-Inclination ISS i=51.6°, Polar Noon-Midnight i=90°, Omega=0°, Sun-Sync Dawn-Dusk i=97.4°, Omega=90° which clears Earth's shadow completely, and Custom Inclination / RAAN), number of orbits, and live derived orbital period / sunlit / eclipse metrics.
-3. **Schedule & components**:
-   - Live editable activity timeline and component-wattage tables.
-4. **3D orbit visualizer / Telemetry & power switcher** *(after the Mission Verdict & KPI summary)*:
+   - Altitude, Orbit Plane Presets (Equatorial i=0°, Mid-Inclination ISS i=51.6°, Polar Noon-Midnight i=90°, Omega=0°, Sun-Sync Dawn-Dusk i=97.4°, Omega=90° which clears Earth's shadow completely, and Custom Inclination / RAAN), number of orbits (responsive `st.grid`), and live derived orbital period / sunlit / eclipse metrics.
+3. **Spacecraft component spec**:
+   - Inline-editable component power draw table (`num_rows="fixed"`), **Apply component edits**, **Add component** modal (new component or new mode on existing), **Delete component** modal (whole component or single mode), **Reset to YAML defaults**, and drop-in **Download `spacecraft.yaml`**.
+4. **Activity definitions**:
+   - Read-only summary table showing pointing, boresight, overrides, and sunlit/eclipse bus loads (W), existing-activity editor with wattage-annotated mode dropdowns, **Save activity**, **Add activity** modal (auto-assigns a high-contrast default color), protected **Delete activity**, and **Reset activities to YAML defaults**.
+5. **Mission schedule**:
+   - Inline-editable schedule table (`num_rows="fixed"`) with `Activity` first and a unified circle-dot **Color** column (smart-follow defaults per activity), empty-schedule guidance banner after **Quiet orbit**, **Apply schedule edits**, **Add event** modal, and multi-select **Delete event** modal.
+6. **3D orbit visualizer / Telemetry & power switcher** *(after the Mission Verdict & KPI summary)*:
    - Toggle between **3D orbit visualizer** and **Telemetry & power** via a segmented switch so only one visual workspace is mounted at a time.
    - **3D orbit visualizer**: Lightweight HTML5 `<canvas>` cockpit with the solar-illuminated Earth globe, umbra shadow cylinder, sunbeams, activity-colored trajectory, surface pins, Solar Array Normal vector, Target / Downlink Beam, drag-to-rotate + `Ctrl+scroll` / corner zoom controls, 6-card live telemetry HUD, docked playback bar (Play/Pause, Reset, 3/6/15/30 min/s speed, scrubber, and **Hide/Show 2D map** toggle), and dark-themed companion 2D Ecliptic & Ground-Track map.
-   - **Telemetry & power**: Interactive 3-panel Plotly telemetry (SoC, Solar vs Load Power & Net Margin, Solar Tilt & Activity Timeline).
-5. **Analysis & verification** *(collapsible drawer at the bottom)*:
+   - **Telemetry & power**: Interactive theme-aware (light/dark) 3-panel Plotly telemetry (SoC, Solar vs Load Power & Net Margin, Solar Tilt & Activity Timeline).
+7. **Analysis & verification** *(collapsible drawer at the bottom)*:
    - Switch between **Compare runs** (pin up to 12 runs side by side), **Capacity sweep** (0..N Imaging + Processing + Downlink cycles/orbit), and **Hand-calc verification** (1-orbit constant-load closed-form benchmark).
 
 ### 2b. Deploy to Streamlit Community Cloud
@@ -69,7 +73,7 @@ Because this repository ships `requirements.txt` (`.[ui]`), you can host the int
 
 1. Push `main` to GitHub (`git push origin main`).
 2. Sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub and click **Create app**.
-3. Select repository `Zippitydoda/Spacecraft_Power_Simulator`, branch `main`, and main file path `app.py`.
+3. Select repository `Zippitydoda/basanova`, branch `main`, and main file path `app.py`.
 4. Open **Advanced settings**, choose **Python 3.13** (matching `.python-version`), and click **Deploy**.
 
 ### 3. Verify Against Closed-Form Hand Calculations (CLI)
@@ -165,7 +169,8 @@ For a file-by-file breakdown of responsibilities and layer boundaries, see [FILE
   - `verification.py` — Closed-form cylindrical-shadow analytical benchmark vs. Basilisk.
   - `capacity.py` — Per-orbit pass-capacity sweep runner and report formatter.
   - `cli.py` — Argument parser and CLI workflow (with lazy `[ui]` imports for plotting).
-  - `dashboard/` — Modular Streamlit UI package (`__init__.py`, `layout.py`, `cache.py`, `state.py`, `sidebar.py`, `sections_setup.py`, `tabs_visuals.py`, `tabs_mission.py`, `tabs_analysis.py`) and `dashboard_helpers.py` for pure-Python table transforms.
+  - `helpers/` — Pure-Python/Pandas domain helper modules (`_parsing.py`, `activities.py`, `components.py`, `schedule.py`, `configs.py`) re-exported via `dashboard_helpers.py`.
+  - `dashboard/` — Modular Streamlit UI package (`__init__.py`, `layout.py`, `cache.py`, `state/`, `sidebar.py`, `sections_setup.py`, `sections_components.py`, `sections_activities.py`, `sections_schedule.py`, `tabs_visuals.py`, `tabs_analysis.py`).
   - `plotly_charts.py`, `plotting.py`, `telemetry_utils.py` — Interactive Plotly telemetry/comparison charts, Matplotlib exports, and segment/decimation helpers.
   - `visualizer.py`, `_viz_player.py`, `_visualizer_template.py`, `assets/visualizer/` — Decoupled HTML5 Canvas 3D/2D cockpit serializer and static HTML/CSS/JS assets.
 - `.github/workflows/ci.yml` — Automated GitHub Actions CI (read-only `contents: read` permissions) running Pylint, Mypy, and `pytest`.
