@@ -90,7 +90,10 @@ def _audit_ast_call(py_path: Path, node: ast.Call, counts: dict[str, int]) -> No
 
 def test_modern_streamlit_architecture_and_accessibility_guards(project_root: Path) -> None:
     """AST-verify every dashboard chart/table/iframe supplies alt=, uses dynamic tabs, and avoids deprecated APIs."""
-    source_files = [project_root / "app.py", *sorted((project_root / "src" / "basanova" / "dashboard").glob("*.py"))]
+    source_files = [
+        project_root / "app.py",
+        *sorted((project_root / "src" / "basanova" / "dashboard").rglob("*.py")),
+    ]
     counts = {"iframe": 0, "fragment": 0, "lazy_expander": 0, "alt": 0, "select": 0}
 
     for py_path in source_files:

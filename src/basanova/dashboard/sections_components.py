@@ -17,7 +17,13 @@ from ..dashboard_helpers import (
     spacecraft_to_yaml,
 )
 from ..models import SpacecraftConfig
-from .state import ACTIVITY_STATE, COMPONENT_STATE, DASHBOARD_STATE, StateKeys
+from .state import (
+    ACTIVITY_STATE,
+    COMPONENT_STATE,
+    DASHBOARD_STATE,
+    StateKeys,
+    reset_components_to_yaml,
+)
 
 ADD_ACTION_NEW = "New component"
 ADD_ACTION_MODE = "Add mode to existing"
@@ -353,7 +359,7 @@ def render_component_spec_section(base_spacecraft: SpacecraftConfig) -> Any:
                 "Reset to YAML defaults",
                 icon=":material/restart_alt:",
                 key=StateKeys.RESET_COMPONENTS_BTN,
-                on_click=COMPONENT_STATE.reset_to_yaml,
+                on_click=reset_components_to_yaml,
                 args=(base_spacecraft,),
             )
             download_slot = st.empty()

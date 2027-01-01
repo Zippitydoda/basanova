@@ -86,16 +86,17 @@ def test_canvas_visualizer_never_imports_plotly() -> None:
 
 
 def test_dashboard_session_state_encapsulated_in_state_module(project_root: Path) -> None:
-    """Verify no dashboard module outside state.py accesses st.session_state directly."""
+    """Verify no dashboard module outside dashboard/state accesses st.session_state directly."""
     dashboard_dir = project_root / "src" / "basanova" / "dashboard"
-    for py_path in sorted(dashboard_dir.glob("*.py")):
-        if py_path.name == "state.py":
+    for py_path in sorted(dashboard_dir.rglob("*.py")):
+        rel = py_path.relative_to(dashboard_dir)
+        if rel.parts[0] == "state":
             continue
         tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr == "session_state":
                 raise AssertionError(
-                    f"Direct st.session_state access outside state.py in {py_path.name}:{node.lineno}"
+                    f"Direct st.session_state access outside dashboard/state in {rel}:{node.lineno}"
                 )
 
 
